@@ -20,6 +20,29 @@ use engine::{
 /// The bundles `--bundles` named, for every [`Files`] that is made after.
 static GIVEN: Mutex<Option<Arc<Bundles>>> = Mutex::new(None);
 
+/// Where folders were taken out of the bundles, see [`unpack`].
+static UNPACKED: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Takes the folder `name` out of a set of bundles into `into/name`, as files: for
+/// what reads and lists its folder by itself (the interface, the effects, the game
+/// data). Call it at every start: what is there already and is as it was packed
+/// stays, so it costs reading these files once. `None`: the set has no such folder.
+///
+/// From then on [`Reader::path`] finds there what is not in the folder of the assets.
+pub fn unpack(bundles: &Path, name: &str, into: &Path) -> anyhow::Result<Option<PathBuf>> {
+    let set = Bundles::open(bundles)
+        .with_context(|| format!("cannot open the bundles in {}", bundles.display()))?;
+    let (files, written) = set
+        .unpack(name, into)
+        .with_context(|| format!("cannot take {name} out of the bundles"))?;
+    if files == 0 {
+        return Ok(None);
+    }
+    tracing::info!(name, files, written, "taken out of the bundles");
+    *UNPACKED.lock().unwrap_or_else(PoisonError::into_inner) = Some(into.to_owned());
+    Ok(Some(into.join(name)))
+}
+
 /// The folder in a set of bundles that holds what was imported ahead of
 /// time: `mmo-bundle pack assets OUT --with import=.import`.
 const IMPORTED: &str = "import";
@@ -291,10 +314,16 @@ impl Reader {
 
     /// For what still opens its files by itself: the library of the effects and
     /// their pictures. The file counts as used. Such files have to be in the
-    /// folder; they are not looked for in bundles.
+    /// folder, or in one that [`unpack`] took out of the bundles.
     pub fn path(&self, asset: &str) -> PathBuf {
         self.note(asset);
-        self.files.file(asset)
+        let file = self.files.file(asset);
+        if file.exists() {
+            return file;
+        }
+        let unpacked = UNPACKED.lock().unwrap_or_else(PoisonError::into_inner);
+        let unpacked = unpacked.as_ref().map(|folder| folder.join(asset));
+        unpacked.filter(|file| file.exists()).unwrap_or(file)
     }
 }
 

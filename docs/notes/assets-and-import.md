@@ -242,3 +242,12 @@ workspace is opened anew.
 `RUST_LOG=warn,mmo_client=info,scenery=info,assets=info` with `--watch`:
 `assets: changed: ...` names the files, then either `followed the files`
 (put in where it stands) or `built the scenery` (the whole map again).
+
+### Tip: try the game as a player gets it, from bundles alone
+
+Pack into a folder outside the checkout and copy the client beside it
+(`crates/bundle/BUNDLES.md`, "A game of bundles alone"), then start it
+with that folder as the working directory. Inside the checkout it proves
+nothing: `assets` and `data` are found up to three folders above the
+program and win over the bundles. A full set with `--with import=.import`
+is about 850 MB: delete it afterwards.

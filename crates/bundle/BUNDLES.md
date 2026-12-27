@@ -48,22 +48,43 @@ like everything else.
 
 ## The client reads them
 
-`client/src/assets/files.rs` takes a file from `assets` if it is there,
-and else from the bundles: in a folder `bundles` beside `assets` that has
-a `bundles.json`, or in the folder `--bundles FOLDER` names. Without such
-a folder nothing changes. So a set can be tried without moving anything:
+`crates/assets` takes a file from `assets` if it is there, and else from
+the bundles: in a folder `bundles` that is found like `assets` (in the
+working directory, beside the program or up to three folders above it), or
+in the folder `--bundles FOLDER` names. Without such a folder nothing
+changes.
 
-```
-cargo run -p bundle -- pack assets OUT --with import=.import
-mmo-client --assets FOLDER --bundles OUT
-```
-
-where `FOLDER` holds only what is not read from bundles yet (see below).
 How a file is imported (`import.json`, `.meta`) is found in the bundles
 too, and what was packed under `import/` is used where the folder of the
 import has nothing: pictures and meshes are then neither decoded nor made.
 The numbers in `import/` only fit the program that made them: pack with
 the folder the same build has filled.
+
+## A game of bundles alone
+
+```
+cargo run -p bundle -- pack assets GAME/bundles --with import=.import --with data=data
+copy target\debug\mmo-client.exe GAME
+```
+
+`GAME` then needs neither `assets` nor `data`. Three folders are read and
+listed by the crates that own them, file by file, and the editor writes
+them: the interface (`ui`), the effects (`vfx`) and the game data (`data`).
+For these the client does not read from the bundles as it runs. At every
+start it takes them out, as files, into `unpacked` in the folder of the
+import (`GAME/.import/unpacked`), and uses them there
+(`Bundles::unpack`, `assets::unpack`, `interface::file::stand_for`). They
+are 7 MB in 382 files:
+
+* a file that is there and is what was packed (by its hash) stays;
+* one that is another, changed by hand or by an older game, is written again;
+* one that no bundle has is removed.
+
+So the folder is always what the bundles say, and a patch of `ui.bundle`,
+`vfx.bundle` or `data.bundle` shows at the next start. A folder that
+exists (`assets/ui`, `assets/vfx`, a `data` that is found or named with
+`--data`) is used as it is and nothing is taken out for it: that is what
+development has.
 
 ## In code
 
@@ -73,11 +94,12 @@ the folder the same build has filled.
 
 ## Not there yet
 
-* These are still read as files and have to be in `assets`: the effects
-  (`assets/vfx`, read and watched by `crates/vfx`, with their pictures) and
-  the interface (`assets/ui`: screens, components, panels and images, read
-  by `crates/interface`, which finds the folder by itself). The game data
-  (`data/`) is not part of the assets and is not packed.
+* The interface, the effects and the game data are taken out as files (see
+  above) and not read from the bundles directly. A player can read them
+  there; a changed one is put right at the next start, not while the game
+  runs. What the server decides does not depend on them.
+* The certificate the client trusts (`certs/ca.pem`) and the settings of the
+  player are files beside the game.
 * The editor reads files only.
 * The pictures are packed as PNG, and what was imported of them besides.
   A picture is known by the bytes of its file, so the client still reads

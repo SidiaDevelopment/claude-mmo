@@ -291,6 +291,43 @@ impl Bundles {
         Ok(bytes)
     }
 
+    /// Writes the files below `name/` into `into/name` as files, for what reads a
+    /// folder by itself. A file that is there already and is what was packed stays;
+    /// one that is another is written again; one that no bundle has is removed.
+    /// Returns how many there are and how many were written; nothing is touched
+    /// if no bundle has such a file.
+    pub fn unpack(&self, name: &str, into: &Path) -> io::Result<(usize, usize)> {
+        let begin = format!("{name}/");
+        let packed = self.files.range(begin.clone()..);
+        let packed = packed.take_while(|(path, _)| path.starts_with(&begin));
+        let packed: Vec<(&String, &Entry)> =
+            packed.map(|(path, (_, entry))| (path, entry)).collect();
+        if packed.is_empty() {
+            return Ok((0, 0));
+        }
+        let folder = into.join(name);
+        let mut written = 0;
+        for (path, entry) in &packed {
+            let file = into.join(path);
+            let same = std::fs::read(&file)
+                .is_ok_and(|bytes| *blake3::hash(&bytes).as_bytes() == entry.hash);
+            if same {
+                continue;
+            }
+            if let Some(parent) = file.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&file, self.read(path)?)?;
+            written += 1;
+        }
+        for (path, file) in files_under(&folder)? {
+            if !self.files.contains_key(&format!("{begin}{path}")) {
+                std::fs::remove_file(file)?;
+            }
+        }
+        Ok((packed.len(), written))
+    }
+
     /// Checks every bundle against the manifest. The names of those that are
     /// missing or not what the manifest says.
     pub fn damaged(folder: &Path) -> io::Result<Vec<String>> {
@@ -412,5 +449,33 @@ mod tests {
         // It says one file and has none.
         assert!(index(&b"MMOB\x01\0\0\0\x01\0\0\0\0\0\0\0"[..]).is_err());
         assert!(index(&b"MM"[..]).is_err());
+    }
+
+    #[test]
+    fn a_folder_is_taken_out_and_kept_as_it_was_packed() {
+        let assets = folder("unpack-assets");
+        put(&assets, "ui/hud.json", b"{}");
+        put(&assets, "ui/images/frame.png", &[7; 300]);
+        put(&assets, "uix/other.json", b"no");
+        let out = folder("unpack-out");
+        pack(&files_under(&assets).unwrap(), &out).unwrap();
+        let bundles = Bundles::open(&out).unwrap();
+        let into = folder("unpack-into");
+        assert_eq!(bundles.unpack("ui", &into).unwrap(), (2, 2));
+        assert_eq!(
+            std::fs::read(into.join("ui/images/frame.png")).unwrap(),
+            vec![7; 300]
+        );
+        assert!(!into.join("uix").exists());
+        // Nothing to do; then one file is changed and one is there that was not packed.
+        assert_eq!(bundles.unpack("ui", &into).unwrap(), (2, 0));
+        put(&into, "ui/hud.json", b"{ }");
+        put(&into, "ui/old/gone.json", b"{}");
+        assert_eq!(bundles.unpack("ui", &into).unwrap(), (2, 1));
+        assert_eq!(std::fs::read(into.join("ui/hud.json")).unwrap(), b"{}");
+        assert!(!into.join("ui/old/gone.json").exists());
+        // What no bundle has leaves the folder alone.
+        assert_eq!(bundles.unpack("data", &into).unwrap(), (0, 0));
+        assert!(!into.join("data").exists());
     }
 }

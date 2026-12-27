@@ -264,9 +264,12 @@ fn run(options: Options) -> anyhow::Result<()> {
             character: Some(showcase::HERO.to_owned()),
         }));
     }
-    let data = options.data.clone().or_else(GameData::locate_dir);
-    let data = data.context("cannot find the data directory; use --data")?;
+    // A game that was packed has `bundles` and neither `assets` nor `data`.
+    let packed = || locate("bundles").filter(|folder| folder.join("bundles.json").is_file());
+    let bundles = options.bundles.clone().or_else(packed);
     let assets = options.assets.clone().or_else(|| locate("assets"));
+    let beside = |bundles: &PathBuf| bundles.with_file_name("assets");
+    let assets = assets.or_else(|| bundles.as_ref().map(beside));
     let assets = assets.context("cannot find the assets directory; use --assets")?;
     // What is imported is made once and kept beside the assets. To measure
     // what that is worth: `MMO_IMPORT=off` uses every picture as it is.
@@ -274,15 +277,38 @@ fn run(options: Options) -> anyhow::Result<()> {
     if !as_they_are {
         engine::import::set_cache(Some(engine::import::cache_beside(&assets)));
     }
-    if let Some(folder) = &options.bundles {
+    if let Some(folder) = &bundles {
         assets::Files::use_bundles(folder)?;
+    }
+    // The interface, the effects and the game data read their folders by
+    // themselves: without those, they are taken out of the bundles.
+    let unpacked = engine::import::cache_beside(&assets).join("unpacked");
+    let taken_out = |name: &str| match &bundles {
+        Some(bundles) => assets::unpack(bundles, name, &unpacked),
+        None => Ok(None),
+    };
+    let data = options.data.clone().or_else(GameData::locate_dir);
+    let data = match data {
+        Some(data) => Some(data),
+        None => taken_out("data")?,
+    };
+    let data = data.context("cannot find the data directory; use --data")?;
+    let mut with_ids = assets.clone();
+    if !assets.join("ui").is_dir() {
+        if let Some(ui) = taken_out("ui")? {
+            interface::file::stand_for("assets/ui", ui);
+            with_ids.clone_from(&unpacked);
+        }
+    }
+    if !assets.join("vfx").is_dir() && taken_out("vfx")?.is_some() {
+        with_ids.clone_from(&unpacked);
     }
     let preferences = PreferencesFile::open(options.settings_file(&data));
     let graphics_interface = preferences.preferences().graphics.interface;
     let data_dir = data;
     let data = Arc::new(GameData::load(&data_dir)?);
     // Of effects and of what the panels are made of the game says itself what is wrong.
-    gamedata::assets::check(&data_dir, &assets).map_err(anyhow::Error::msg)?;
+    gamedata::assets::check(&data_dir, &with_ids).map_err(anyhow::Error::msg)?;
     let network = if options.showcase {
         Network::showcase(data.clone())
     } else {

@@ -142,7 +142,13 @@ in use when it changes is simply read when it is first needed.
   for the folder (`Reader::path`).
 * The screens, components, panels and images of the interface
   (`crates/interface`, which finds `assets/ui` by itself).
+* The game data (`data/`, `crates/gamedata`).
 * Animated models do not share decoded pictures with each other.
+
+The first three read and list folders. In a game of bundles alone the
+client takes these folders out of the bundles at the start
+(`assets::unpack`), and `Reader::path` and `interface::file::locate` find
+them there; see `crates/bundle/BUNDLES.md`.
 
 ## Bundles
 
@@ -152,8 +158,7 @@ folder, or the one `--bundles FOLDER` names (`Files::use_bundles`). The
 engine gets bytes from it and opens none of these files itself: a model
 with a function for the files it names, a sound, a picture. How files are
 imported and what was imported ahead of time come from the bundles as well
-(`engine::import::set_packed`). Only `assets/vfx` and `assets/ui` (the
-first two points above) have to be in the folder.
+(`engine::import::set_packed`).
 
 A picture is not decoded when it is read: `Reader::picture` and the
 pictures of a model know their size and what they are, and read their
