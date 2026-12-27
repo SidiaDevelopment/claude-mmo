@@ -147,16 +147,14 @@ pub fn files(folder: &Path, ending: &str) -> io::Result<Vec<PathBuf>> {
     let mut found = Vec::new();
     let mut open = vec![folder.to_owned()];
     while let Some(folder) = open.pop() {
-        let entries = match std::fs::read_dir(&folder) {
+        // A link to a folder is not followed: it could lead back here.
+        let entries = match vfs::read_dir(&folder) {
             Ok(entries) => entries,
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
             Err(e) => return Err(e),
         };
-        for entry in entries {
-            let entry = entry?;
-            let path = entry.path();
-            // A link to a folder is not followed: it could lead back here.
-            if entry.file_type()?.is_dir() {
+        for (path, is_folder) in entries {
+            if is_folder {
                 open.push(path);
             } else if path.extension().is_some_and(|x| x == ending) {
                 found.push(path);

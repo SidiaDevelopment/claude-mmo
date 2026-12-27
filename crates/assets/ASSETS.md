@@ -145,10 +145,10 @@ in use when it changes is simply read when it is first needed.
 * The game data (`data/`, `crates/gamedata`).
 * Animated models do not share decoded pictures with each other.
 
-The first three read and list folders. In a game of bundles alone the
-client takes these folders out of the bundles at the start
-(`assets::unpack`), and `Reader::path` and `interface::file::locate` find
-them there; see `crates/bundle/BUNDLES.md`.
+The first three read and list folders, through `crates/vfs`. In a game of
+bundles alone the client makes the bundles stand where these folders would
+be (`assets::mount`), and nothing is written out; see
+`crates/bundle/BUNDLES.md`.
 
 ## Bundles
 

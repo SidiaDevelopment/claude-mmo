@@ -20,27 +20,25 @@ use engine::{
 /// The bundles `--bundles` named, for every [`Files`] that is made after.
 static GIVEN: Mutex<Option<Arc<Bundles>>> = Mutex::new(None);
 
-/// Where folders were taken out of the bundles, see [`unpack`].
-static UNPACKED: Mutex<Option<PathBuf>> = Mutex::new(None);
-
-/// Takes the folder `name` out of a set of bundles into `into/name`, as files: for
-/// what reads and lists its folder by itself (the interface, the effects, the game
-/// data). Call it at every start: what is there already and is as it was packed
-/// stays, so it costs reading these files once. `None`: the set has no such folder.
-///
-/// From then on [`Reader::path`] finds there what is not in the folder of the assets.
-pub fn unpack(bundles: &Path, name: &str, into: &Path) -> anyhow::Result<Option<PathBuf>> {
+/// Makes the folder `name` of a set of bundles stand at `at`, for what reads and
+/// lists its folder by itself (the interface, the effects, the game data): these
+/// read through `vfs`, and get their files from the bundles from now on. Nothing
+/// is written anywhere. False: the set has no such folder, and nothing was done.
+pub fn mount(bundles: &Path, name: &str, at: &Path) -> anyhow::Result<bool> {
     let set = Bundles::open(bundles)
         .with_context(|| format!("cannot open the bundles in {}", bundles.display()))?;
-    let (files, written) = set
-        .unpack(name, into)
-        .with_context(|| format!("cannot take {name} out of the bundles"))?;
-    if files == 0 {
-        return Ok(None);
+    let files = set.below(name);
+    if files.is_empty() {
+        return Ok(false);
     }
-    tracing::info!(name, files, written, "taken out of the bundles");
-    *UNPACKED.lock().unwrap_or_else(PoisonError::into_inner) = Some(into.to_owned());
-    Ok(Some(into.join(name)))
+    tracing::info!(name, files = files.len(), at = %at.display(), "read from the bundles");
+    let from = name.to_owned();
+    vfs::mount(
+        at,
+        files,
+        Arc::new(move |path: &str| set.read(&format!("{from}/{path}"))),
+    );
+    Ok(true)
 }
 
 /// The folder in a set of bundles that holds what was imported ahead of
@@ -312,18 +310,12 @@ impl Reader {
         Ok(Arc::new(texture))
     }
 
-    /// For what still opens its files by itself: the library of the effects and
-    /// their pictures. The file counts as used. Such files have to be in the
-    /// folder, or in one that [`unpack`] took out of the bundles.
+    /// For what opens its files by itself: the library of the effects and their
+    /// pictures. The file counts as used. It is read through `vfs`: from the
+    /// folder, or from the bundles if [`mount`] made them stand there.
     pub fn path(&self, asset: &str) -> PathBuf {
         self.note(asset);
-        let file = self.files.file(asset);
-        if file.exists() {
-            return file;
-        }
-        let unpacked = UNPACKED.lock().unwrap_or_else(PoisonError::into_inner);
-        let unpacked = unpacked.as_ref().map(|folder| folder.join(asset));
-        unpacked.filter(|file| file.exists()).unwrap_or(file)
+        self.files.file(asset)
     }
 }
 

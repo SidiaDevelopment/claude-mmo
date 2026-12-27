@@ -537,12 +537,12 @@ pub fn refresh(ctx: &egui::Context) -> Option<String> {
     }
     watched.looked = Instant::now();
     let path = watched.path.clone()?;
-    let changed = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    let changed = vfs::modified(&path);
     if changed.is_none() || changed == watched.changed {
         return None;
     }
     watched.changed = changed;
-    let read = std::fs::read_to_string(&path).map_err(|error| error.to_string());
+    let read = vfs::read_to_string(&path).map_err(|error| error.to_string());
     match read.and_then(|text| Styles::parse(&text)) {
         Ok(styles) => {
             set(ctx, Arc::new(styles));

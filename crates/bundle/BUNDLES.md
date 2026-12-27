@@ -67,24 +67,27 @@ cargo run -p bundle -- pack assets GAME/bundles --with import=.import --with dat
 copy target\debug\mmo-client.exe GAME
 ```
 
-`GAME` then needs neither `assets` nor `data`. Three folders are read and
-listed by the crates that own them, file by file, and the editor writes
-them: the interface (`ui`), the effects (`vfx`) and the game data (`data`).
-For these the client does not read from the bundles as it runs. At every
-start it takes them out, as files, into `unpacked` in the folder of the
-import (`GAME/.import/unpacked`), and uses them there
-(`Bundles::unpack`, `assets::unpack`, `interface::file::stand_for`). They
-are 7 MB in 382 files:
+`GAME` then needs neither `assets` nor `data`, and the game writes nothing
+of itself there: no file of the game is ever taken out of the bundles.
 
-* a file that is there and is what was packed (by its hash) stays;
-* one that is another, changed by hand or by an older game, is written again;
-* one that no bundle has is removed.
+Three folders are read and listed by the crates that own them, file by
+file: the interface (`ui`), the effects (`vfx`) and the game data (`data`).
+These crates read through `crates/vfs`, which reads the disk like
+`std::fs` unless a folder was *mounted*. At the start the client mounts
+each of the three that is not there as a folder (`assets::mount`): from
+then on reading and listing below `assets/ui`, `assets/vfx` and `data`
+is answered from the bundles, in memory. A folder that exists
+(`assets/ui`, `assets/vfx`, a `data` that is found or named with `--data`)
+is used as it is: that is what development has.
 
-So the folder is always what the bundles say, and a patch of `ui.bundle`,
-`vfx.bundle` or `data.bundle` shows at the next start. A folder that
-exists (`assets/ui`, `assets/vfx`, a `data` that is found or named with
-`--data`) is used as it is and nothing is taken out for it: that is what
-development has.
+When the game has bundles and no `assets` folder, nothing is written into
+the folder of the import either (`engine::import::set_writes(false)`): what
+was packed under `import/` is used, and what is missing there is made again
+in every run. So pack with `--with import=.import`.
+
+What a packed game still has as files beside it: the program, the
+bundles, the settings of the player (`settings.json`) and the certificate
+it trusts (`certs/ca.pem`), which is to be compiled into the program.
 
 ## In code
 
@@ -94,12 +97,13 @@ development has.
 
 ## Not there yet
 
-* The interface, the effects and the game data are taken out as files (see
-  above) and not read from the bundles directly. A player can read them
-  there; a changed one is put right at the next start, not while the game
-  runs. What the server decides does not depend on them.
-* The certificate the client trusts (`certs/ca.pem`) and the settings of the
-  player are files beside the game.
+* A bundle is not encrypted: its list of files is at its front and the
+  files follow as they are, so a small program can take them out. Nothing
+  the game does puts them on the disk, but whoever wants the files gets
+  them. Encrypting the bundles with a key in the program would stop the
+  casual copy, not somebody who reads the key out of the program.
+* The certificate the client trusts (`certs/ca.pem`) is a file beside the
+  game.
 * The editor reads files only.
 * The pictures are packed as PNG, and what was imported of them besides.
   A picture is known by the bytes of its file, so the client still reads

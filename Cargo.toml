@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/ids",
+    "crates/vfs",
     "crates/protocol",
     "crates/rpc",
     "crates/gamedata",
@@ -45,6 +46,7 @@ publish = false
 # private dependencies in their own Cargo.toml.
 [workspace.dependencies]
 ids = { path = "crates/ids" }
+vfs = { path = "crates/vfs" }
 protocol = { path = "crates/protocol" }
 rpc = { path = "crates/rpc" }
 gamedata = { path = "crates/gamedata" }

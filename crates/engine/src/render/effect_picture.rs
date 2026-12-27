@@ -149,8 +149,8 @@ pub(crate) fn read_png(path: &Path) -> Result<((u32, u32), Vec<u8>), ModelError>
         path: path.to_owned(),
         reason,
     };
-    let file = std::fs::File::open(path).map_err(|e| unsupported(e.to_string()))?;
-    let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
+    let file = vfs::read(path).map_err(|e| unsupported(e.to_string()))?;
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(file));
     // Palettes and fewer or more than 8 bits become 8 bits for each channel.
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder

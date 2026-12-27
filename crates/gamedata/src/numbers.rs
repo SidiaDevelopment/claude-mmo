@@ -28,7 +28,7 @@ pub(crate) struct Entry {
 
 impl File {
     pub fn read(path: &Path) -> Result<Self, DataError> {
-        let text = std::fs::read_to_string(path).map_err(|source| DataError::Io {
+        let text = vfs::read_to_string(path).map_err(|source| DataError::Io {
             path: path.to_owned(),
             source,
         })?;
