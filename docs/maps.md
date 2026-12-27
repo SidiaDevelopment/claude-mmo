@@ -78,7 +78,10 @@ A thing is an instance of a **map component** (below):
 * Its height is the ground under it plus `lift`; nothing stores `y`.
 * Fields at their default are not written.
 * `group`: things that belong together (a stall and its crates) and are
-  selected and moved as one. `set`: values of the component changed for
+  selected and moved as one. The map lists its groups in `groups`, each
+  `{ n, in, name }`: `n` is the number that things and spots name, `in` the
+  group it lies in (a garden in its house), `name` only a label. Moving a
+  group moves all that lies in it. `set`: values of the component changed for
   this instance, as for interface components.
 
 ### Map components
@@ -111,6 +114,10 @@ differs.
   pure function in `gamedata` does that for server, client and bots alike.
   Nothing lists obstacles twice. `"soft": true` on one of them: players
   walk through it, the townsfolk's ways go around it (a bush, a crate).
+  `"rigid": true` on a box: its size stays when an instance is stretched,
+  as with the pieces of the town wall. It means nothing for a wall of a map.
+* `bare`: `[[x0, z0], [x1, z1]]`, the ground the component covers, in its
+  own axes. No grass grows there. Optional.
 * `marks` are named places on it: doors, seats, where somebody stands to
   work. Spots refer to them.
 * `behaviour` replaces what the client decided by model name (mill sails,
@@ -123,7 +130,8 @@ differs.
 
 A spot either stands free (`"at": [x, z], "yaw"`, and `beside`, the places
 from which one gets to it, for a seat) or belongs to a thing (`"of": 17,
-"mark": "door"`), and then moves with it; its mark has the `beside`. People
+"mark": "door"`), and then moves with it; its mark has the `beside`. A
+spot may name a `group` and then moves with that group. People
 keep their days as today, by spot key. Steps and routes are not in the
 `.map`: they are only in the `.ways`.
 
@@ -214,6 +222,10 @@ changing weather and sound are only in the game. A component may have a
 `title`, which lists show instead of its `name`. The editor also opens maps
 with mistakes (`GameData::load_maps_to_repair`); the server refuses them.
 Renaming or deleting what a story uses is refused with the list of stories.
+
+Stage 2 is built except "play here": painting and shaping the ground,
+days of the people on a scale of hours, components of maps edited in tabs
+of their own (see `editor/README.md`).
 
 Stage 2 (shape and people):
 * Sculpt the ground (raise, lower, smooth, flatten, with the walked and
