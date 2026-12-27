@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "pots_b",
   "category": "vessels",
-  "model": "models/pots_b.gltf",
+  "model": "models/pots_b.glb",
   "mount": "ground",
   "sway": [0, 0.01, 0],
   "solid": [

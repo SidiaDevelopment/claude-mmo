@@ -23,3 +23,8 @@ pub fn lands() -> GameData {
 pub fn assets() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")
 }
+
+/// Reads the assets of the game.
+pub fn reader() -> assets::Reader {
+    assets::Reader::new(&assets::Files::new(assets()))
+}

@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "wall_foot",
   "category": "plants",
-  "model": "models/wall_foot.gltf",
+  "model": "models/wall_foot.glb",
   "mount": "ground",
   "sway": [0.5, 0.01, 0]
 }

@@ -220,7 +220,7 @@ townsfolk of a map: to `retired` in the map file).
   sell it, add its key to `sells` in `data\npcs.toml`.
 - **Monster:** add a `[[monster]]` block to `data\monsters.toml` with its
   numbers (health, attack, `xp`, `gold`, optionally `elite`, `scale`, `tint`)
-  and `[[monster.loot]]` entries, put a model in `assets\models\` (glTF,
+  and `[[monster.loot]]` entries, put a model in `assets\models\` (a `.glb`,
   metres, Y up, feet at the origin, facing +Z; `tools\assetgen` makes the
   existing ones), and add a line for it to `spawners` of a map file.
 - **Map:** copy `data\maps\meadow.map` to `data\maps\<key>.map`, change
@@ -269,7 +269,7 @@ on the development PostgreSQL).
 ## Layout
 
 ```
-crates/     ids, protocol, rpc, gamedata, svc-common, rules, collision, engine, netclient, interface, scenery
+crates/     ids, protocol, rpc, gamedata, svc-common, rules, collision, engine, netclient, interface, scenery, assets, bundle
 services/   login, gateway, world, core, social, chat
 client/     the game client
 editor/     the editor for the screens of the interface

@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "churchyard_gate",
   "category": "buildings",
-  "model": "models/churchyard_gate.gltf",
+  "model": "models/churchyard_gate.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [-1.275, 0], "half": [0.325, 0.8], "height": 3.458 },

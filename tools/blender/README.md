@@ -12,6 +12,29 @@ $blender = "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe"
 rebuilds everything in `assets\models` (a few minutes): the textures, the world
 models, then `humanoids\build.py` and `animals\build.py` if they exist.
 
+## From .gltf to .glb
+
+The game's models are `.glb` files: description and numbers in one file, the
+pictures still in `textures\`. The scripts here write `.gltf` + `.bin`, because
+Blender's exporter and the steps after it (`surface.py`, `relief.py`,
+`humanoids\stage.py`) work on those. So the last step of every build is
+
+```powershell
+cargo run -p assetgen -- --to-glb --replace --remove-sources assets\models
+```
+
+It turns every `.gltf` in the folder into a `.glb`, checks that the engine
+reads the same model from both, and only then removes the `.gltf` and `.bin`
+files. Without `--replace` it stops at a `.glb` that is there already. Do not
+commit a `.gltf` or `.bin` in `assets\models`.
+
+The scripts that read finished models (`check.py`, the previews,
+`town_export.py`, `town_layout.py`, the bake) take either kind: `glb.py`
+reads both, and a `.gltf` that was just built counts before the `.glb`.
+A folder of older models (for `check.py` and `surface.py`) may hold either
+too; where `surface.py` copies a model from it unchanged, it copies only
+`.gltf` + `.bin`.
+
 | After `--` | |
 |---|---|
 | `--only house,rock` | only these models, with the textures as they are |

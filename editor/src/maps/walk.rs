@@ -8,6 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use assets::Assets;
 use character::body::{self, standing, PlayerModel, STRIDE};
 use character::camera::{raised, visible_part, Around, Build, CameraOptions, OrbitCamera};
 use character::controls::{Held, ORBIT_SPEED};
@@ -190,15 +191,18 @@ impl Walk {
     pub fn draw(&mut self, ctx: &mut Context, land: &Land, player: &PlayerModel) {
         self.yaw = turned(self.yaw, self.steps.yaw(), self.seconds);
         let at = self.drawn;
+        ctx.set_grass_pushers([(at, body::IN_GRASS)]);
+        let Some(whole) = player.whole.get() else {
+            return;
+        };
         let motion = self
             .motion
-            .get_or_insert_with(|| Motion::new(&player.whole, at, 0, false));
+            .get_or_insert_with(|| Motion::new(&whole, at, 0, false));
         motion.advance(STRIDE, at, false, 0, self.seconds);
-        ctx.set_grass_pushers([(at, body::IN_GRASS)]);
         let part = visible_part(ctx.camera().position, at, player.build.stature);
         if let Some(model) = player.shown(part) {
             let place = standing(land, at, self.yaw, Vec2::ZERO);
-            ctx.draw_animated(model, motion.animator(), place, Color::WHITE);
+            ctx.draw_animated(&model, motion.animator(), place, Color::WHITE);
         }
     }
 }
@@ -367,7 +371,7 @@ impl Maps {
         };
         walk.mouse = Some(ctx.input().mouse_delta());
         if let (None, false, Some(assets)) = (&self.player, self.no_player, &self.assets) {
-            match PlayerModel::load(ctx, assets) {
+            match PlayerModel::load(ctx, &Assets::new(assets)) {
                 Ok(model) => self.player = Some(model),
                 Err(error) => {
                     self.no_player = true;

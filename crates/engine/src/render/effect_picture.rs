@@ -95,7 +95,7 @@ impl EffectPicture {
             Some(cache) => {
                 let mut hasher = DefaultHasher::new();
                 ("effect", width, height, rgba, how.mipmaps).hash(&mut hasher);
-                Mips::imported(&cache, hasher.finish(), make)
+                Mips::imported(&cache, hasher.finish(), true, make)
             }
             None => make(),
         };

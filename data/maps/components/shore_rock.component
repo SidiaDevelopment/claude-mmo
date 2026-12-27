@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "shore_rock",
   "category": "nature",
-  "model": "models/rock.gltf",
+  "model": "models/rock.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [-0.019, -0.039], "half": [0.671, 0.543], "height": 1.099 }

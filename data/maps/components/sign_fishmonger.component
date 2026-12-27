@@ -4,6 +4,6 @@
   "kind": "map",
   "name": "sign_fishmonger",
   "category": "market",
-  "model": "models/sign_fishmonger.gltf",
+  "model": "models/sign_fishmonger.glb",
   "mount": "hung"
 }

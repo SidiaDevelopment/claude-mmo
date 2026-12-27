@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "bed_daisies",
   "category": "plants",
-  "model": "models/bed_daisies.gltf",
+  "model": "models/bed_daisies.glb",
   "mount": "ground",
   "sway": [0.5, 0.01, 0.1],
   "bare": [[-0.798, -0.318], [0.818, 0.33]]

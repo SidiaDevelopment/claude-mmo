@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "town_wall",
   "category": "fences",
-  "model": "models/town_wall.gltf",
+  "model": "models/town_wall.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [2, 0.6], "height": 3.65, "rigid": true }

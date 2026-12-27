@@ -7,7 +7,7 @@
 id = 1
 key = "merchant"
 name = "Marla the Merchant"
-model = "models/merchant.gltf"
+model = "models/merchant.glb"
 sells = [
     "health_potion",
     "mana_potion",

@@ -1,17 +1,14 @@
 //! The model of the player's character, and how it stands on the ground.
 
-use std::path::Path;
-
-use engine::{
-    load_animated_gltf, AnimatedModel, Animator, Context, Mat4, ModelError, Quat, Vec2, Vec3,
-};
+use assets::{Assets, Handle, Reader};
+use engine::{AnimatedModel, Animator, Context, Mat4, ModelError, Quat, Vec2, Vec3};
 use scenery::land::{self, Land};
 
 use crate::camera::Build;
 use crate::fading::{self, Shown};
 
 /// Below the folder of the assets.
-pub const MODEL: &str = "models/player.gltf";
+pub const MODEL: &str = "models/player.glb";
 /// Metres per second at which the feet of people do not slide.
 pub const STRIDE: f32 = 4.8;
 /// Within which grass gives way to a person.
@@ -21,16 +18,19 @@ pub const IN_GRASS: f32 = 0.75;
 const STANCE: f32 = 0.13;
 
 pub struct PlayerModel {
-    pub whole: AnimatedModel,
+    pub whole: Handle<AnimatedModel>,
     /// The same with more and more holes, see [`fading`].
     pub faded: Vec<AnimatedModel>,
     /// What the camera has to know about it.
     pub build: Build,
+    /// What it was made of: when that changes, it has to be loaded again.
+    pub files: Reader,
 }
 
 impl PlayerModel {
-    pub fn load(ctx: &Context, assets: &Path) -> Result<Self, ModelError> {
-        let player = load_animated_gltf(assets.join(MODEL))?;
+    pub fn load(ctx: &Context, assets: &Assets) -> Result<Self, ModelError> {
+        let files = assets.reader();
+        let player = files.animated(MODEL)?;
         let faded = fading::steps(&player.mesh).map(|mesh| {
             let mut faded = player.clone();
             faded.mesh = mesh;
@@ -46,15 +46,19 @@ impl PlayerModel {
                 joint("head").unwrap_or(top * 0.84),
             ),
             faded: faded.collect::<Result<_, _>>()?,
-            whole: ctx.create_animated_model(&player)?,
+            whole: assets.animated_of(ctx, MODEL, &player)?,
+            files,
         })
     }
 
     /// The one to draw while `part` of it is to be seen, if any.
-    pub fn shown(&self, part: f32) -> Option<&AnimatedModel> {
+    pub fn shown(&self, part: f32) -> Option<AnimatedModel> {
         match fading::step(part) {
-            Shown::Whole => Some(&self.whole),
-            Shown::Faded(step) => Some(self.faded.get(step).unwrap_or(&self.whole)),
+            Shown::Whole => self.whole.get(),
+            Shown::Faded(step) => {
+                let faded = self.faded.get(step).cloned();
+                faded.or_else(|| self.whole.get())
+            }
             Shown::Nothing => None,
         }
     }

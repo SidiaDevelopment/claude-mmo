@@ -25,7 +25,7 @@ name = "Rusty Sword"
 kind = "weapon"
 attack = 4
 value = 20
-model = "models/sword.gltf"
+model = "models/sword.glb"
 
 [[item]]
 id = 2
@@ -34,7 +34,7 @@ name = "Iron Sword"
 kind = "weapon"
 attack = 9
 value = 90
-model = "models/sword.gltf"
+model = "models/sword.glb"
 
 [[item]]
 id = 3
@@ -43,7 +43,7 @@ name = "Bandit Saber"
 kind = "weapon"
 attack = 13
 value = 220
-model = "models/saber.gltf"
+model = "models/saber.glb"
 
 [[item]]
 id = 4
@@ -52,7 +52,7 @@ name = "Wolf Fang Blade"
 kind = "weapon"
 attack = 18
 value = 600
-model = "models/fang_blade.gltf"
+model = "models/fang_blade.glb"
 
 # ------------------------------------------------------------------ armor ---
 [[item]]

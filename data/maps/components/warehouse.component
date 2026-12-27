@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "warehouse",
   "category": "buildings",
-  "model": "models/warehouse.gltf",
+  "model": "models/warehouse.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [4.5, 6.5], "height": 11.163 }

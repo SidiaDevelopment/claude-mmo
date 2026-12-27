@@ -11,6 +11,7 @@ mod fields;
 mod files;
 mod icons;
 mod maps;
+mod play;
 mod preview;
 mod project;
 mod session;
@@ -208,6 +209,7 @@ struct Editor {
     workspace: Workspace,
     effects: Effects,
     viewer: viewer::Viewer,
+    play: play::Play,
     /// Made when a story is first opened: only then is the game data read.
     stories: Option<Stories>,
     /// Made when a map is first opened.
@@ -601,6 +603,7 @@ impl Editor {
         let mut marks = HashMap::new();
         self.workspace.marks(&mut marks);
         self.effects.marks(&mut marks);
+        self.viewer.marks(&mut marks);
         if let Some(stories) = &self.stories {
             stories.marks(&mut marks);
         }
@@ -631,6 +634,11 @@ impl Editor {
         let can = Can { save_all, ..can };
         let (workspace, effects) = (&mut self.workspace, &mut self.effects);
         let (stories, viewer) = (&mut self.stories, &mut self.viewer);
+        self.shell.playing = self.play.running();
+        if self.shell.maps.is_empty() {
+            self.shell.maps = play::maps(&self.base);
+        }
+        self.shell.play_failure(root.ctx());
         let maps = &mut self.maps;
         let mut commands = self.shell.menu(&mut root, can, |ui| match active {
             Active::Nothing => {}
@@ -868,6 +876,11 @@ impl Editor {
                     self.active = Active::Interface;
                     self.workspace.run(&Command::NewPanel);
                 }
+                Command::Play(map) => {
+                    let started = self.play.start(&self.base, map.as_deref());
+                    self.shell.play_failed = started.err();
+                }
+                Command::StopPlaying => self.play.stop(),
                 Command::Quit => {
                     if self.changed_paths().is_empty() {
                         quit = true;
@@ -1110,6 +1123,8 @@ fn import_all(ctx: &mut Context, assets: &Path) -> String {
             }
         }
     }
+    // What is still being compressed belongs to this run.
+    engine::import::wait();
     let kept = engine::import::cache().map_or("nowhere".to_owned(), |c| c.display().to_string());
     let mut said = format!(
         "imported {models} models and {pictures} pictures of effects in {:.1} s; kept in {kept}",
@@ -1313,6 +1328,7 @@ fn run(options: Options) -> anyhow::Result<()> {
             stories,
             maps,
             viewer: viewer::Viewer::new(),
+            play: play::Play::default(),
             data,
             session: None,
             base,
@@ -1336,6 +1352,9 @@ fn run(options: Options) -> anyhow::Result<()> {
             editor.restore(last);
         }
         editor.viewer.level = options.level;
+        if !hidden {
+            editor.viewer.check(&editor.base.join("assets"));
+        }
         if let Some(file) = &options.open {
             let path = editor.base.join(file);
             editor.open(&path, None);
@@ -1403,6 +1422,7 @@ mod tests {
             stories: None,
             maps: None,
             viewer: viewer::Viewer::new(),
+            play: play::Play::default(),
             data: data.clone(),
             session: None,
             base: assets.parent().unwrap().to_owned(),

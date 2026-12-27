@@ -4,6 +4,6 @@
   "kind": "map",
   "name": "cart_ruts",
   "category": "paving",
-  "model": "models/cart_ruts.gltf",
+  "model": "models/cart_ruts.glb",
   "mount": "ground"
 }

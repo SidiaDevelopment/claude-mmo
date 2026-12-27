@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "bench",
   "category": "market",
-  "model": "models/bench.gltf",
+  "model": "models/bench.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [0.8, 0.213], "height": 0.445, "soft": true }

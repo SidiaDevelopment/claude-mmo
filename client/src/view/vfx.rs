@@ -6,11 +6,12 @@
 //! one they have always run on, so nothing changes for them.
 
 use std::collections::HashMap;
-use std::path::Path;
 
 use engine::{Context, Mat4, MeshData, Quat, Vec3};
 use ids::AssetId;
 use protocol::EntityId;
+
+use assets::Reader;
 pub use vfx::EffectSound;
 use vfx::{EffectId, EffectRef, Library, Listening, PlayError, Player, Point, Points, Shake};
 
@@ -164,13 +165,15 @@ pub struct Vfx {
     reported: Vec<String>,
     /// The sounds of the last frame; see [`Self::heard`].
     heard: Vec<EffectSound>,
+    _files: Reader,
 }
 
 impl Vfx {
     /// Reads `vfx` in the folder of the assets. Never fails: what is wrong is
     /// logged, and those effects do not play.
-    pub fn load(ctx: &Context, assets: &Path) -> Self {
-        let mut library = Library::open(assets.join("vfx"));
+    pub fn load(ctx: &Context, files: Reader) -> Self {
+        // The library reads its folder by itself, and again when a file changes.
+        let mut library = Library::open(files.path("vfx"));
         library.load_pictures(ctx);
         let mut vfx = Self {
             library,
@@ -179,6 +182,7 @@ impl Vfx {
             carried: HashMap::new(),
             reported: Vec::new(),
             heard: Vec::new(),
+            _files: files,
         };
         vfx.report();
         vfx
@@ -391,7 +395,7 @@ mod tests {
             ("saber", 0.78..0.92, 0.10..0.22),
             ("fang_blade", 0.78..0.92, 0.0..0.22),
         ] {
-            let path = assets.join(format!("models/{model}.gltf"));
+            let path = assets.join(format!("models/{model}.glb"));
             let mesh = engine::load_gltf(path).unwrap();
             let blade = Blade::of(&mesh).unwrap();
             assert_eq!(blade.base, Vec3::Y * BLADE_BEGINS);
@@ -491,6 +495,7 @@ mod tests {
             carried: HashMap::new(),
             reported: Vec::new(),
             heard: Vec::new(),
+            _files: crate::game::testing::reader(),
         };
         let mut stage = vfx::Recording::default();
         let (me, other) = (EntityId(1), EntityId(2));

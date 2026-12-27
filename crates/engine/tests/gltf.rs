@@ -22,17 +22,17 @@ fn size(mesh: &MeshData) -> Vec3 {
 #[test]
 fn generated_models_load_and_follow_the_conventions() {
     for (name, height) in [
-        ("player.gltf", 1.75..1.85),
-        ("bandit.gltf", 1.8..1.9),
-        ("merchant.gltf", 1.8..1.95),
-        ("wolf.gltf", 0.90..1.0),
-        ("boar.gltf", 0.90..1.0),
-        ("portal.gltf", 3.0..3.6),
-        ("house.gltf", 5.5..6.5),
-        ("well.gltf", 2.8..3.1),
-        ("loot.gltf", 0.3..0.6),
-        ("tree.gltf", 4.5..5.5),
-        ("rock.gltf", 0.7..1.3),
+        ("player.glb", 1.75..1.85),
+        ("bandit.glb", 1.8..1.9),
+        ("merchant.glb", 1.8..1.95),
+        ("wolf.glb", 0.90..1.0),
+        ("boar.glb", 0.90..1.0),
+        ("portal.glb", 3.0..3.6),
+        ("house.glb", 5.5..6.5),
+        ("well.glb", 2.8..3.1),
+        ("loot.glb", 0.3..0.6),
+        ("tree.glb", 4.5..5.5),
+        ("rock.glb", 0.7..1.3),
     ] {
         let mesh = model(name);
         let (lo, hi) = mesh.bounds().unwrap();
@@ -55,7 +55,7 @@ fn animated(name: &str) -> AnimatedModelData {
     load_animated_gltf(&path).unwrap_or_else(|e| panic!("{e}"))
 }
 
-const FIGHTERS: [&str; 4] = ["player.gltf", "bandit.gltf", "wolf.gltf", "boar.gltf"];
+const FIGHTERS: [&str; 4] = ["player.glb", "bandit.glb", "wolf.glb", "boar.glb"];
 
 #[test]
 fn animated_models_have_their_clips_and_joints() {
@@ -63,7 +63,7 @@ fn animated_models_have_their_clips_and_joints() {
         let clips: Vec<_> = animated(name).rig.clip_names().map(String::from).collect();
         assert_eq!(clips, ["idle", "walk", "attack", "death"], "{name}");
     }
-    for name in ["player.gltf", "bandit.gltf", "merchant.gltf"] {
+    for name in ["player.glb", "bandit.glb", "merchant.glb"] {
         let model = animated(name);
         assert!(model.rig.clip_duration("idle").unwrap() > 1.0);
         assert!(model.rig.joint_names().any(|j| j == "hand_r"), "{name}");
@@ -95,7 +95,7 @@ fn an_animated_model_rests_in_the_shape_of_the_static_one() {
 /// them, and no limb stretched out of shape.
 #[test]
 fn every_clip_stays_on_the_ground_and_in_shape() {
-    for name in FIGHTERS.into_iter().chain(["merchant.gltf"]) {
+    for name in FIGHTERS.into_iter().chain(["merchant.glb"]) {
         let model = animated(name);
         let (lo, hi) = model.mesh.bounds().unwrap();
         let size = (hi - lo).length();
@@ -150,15 +150,15 @@ fn townsfolk_load_and_their_clips_loop_on_the_ground() {
     let mut names: Vec<String> = std::fs::read_dir(folder)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|name| name.starts_with("folk_") && name.ends_with(".gltf"))
+        .filter(|name| name.starts_with("folk_") && name.ends_with(".glb"))
         .collect();
     assert_eq!(names.len(), 25);
-    names.push("mouser.gltf".into());
+    names.push("mouser.glb".into());
     for name in names {
         let model = animated(&name);
         assert!(!model.mesh.textured.is_empty(), "{name}");
         let clips: Vec<_> = model.rig.clip_names().map(String::from).collect();
-        let cat = name == "mouser.gltf";
+        let cat = name == "mouser.glb";
         assert_eq!(clips.len(), if cat { 3 } else { 16 }, "{name}: {clips:?}");
         assert!(cat || model.rig.joint_names().any(|j| j == "hand_r"));
         for clip in &clips {
@@ -186,7 +186,7 @@ fn townsfolk_load_and_their_clips_loop_on_the_ground() {
         }
     }
     for tool in ["hammer", "axe", "saw", "broom", "fork", "cup", "rod"] {
-        assert!(!model(&format!("tool_{tool}.gltf")).textured.is_empty());
+        assert!(!model(&format!("tool_{tool}.glb")).textured.is_empty());
     }
     for load in [
         "sack",
@@ -200,7 +200,7 @@ fn townsfolk_load_and_their_clips_loop_on_the_ground() {
         "laundry",
         "net",
     ] {
-        let mesh = model(&format!("load_{load}.gltf"));
+        let mesh = model(&format!("load_{load}.glb"));
         assert!(!mesh.textured.is_empty(), "{load}");
         // As wide as the arms are apart, around the middle between the hands.
         let (lo, hi) = mesh.bounds().unwrap();
@@ -211,7 +211,7 @@ fn townsfolk_load_and_their_clips_loop_on_the_ground() {
 
 #[test]
 fn weapons_have_the_blade_up_and_the_edge_forward() {
-    for name in ["sword.gltf", "saber.gltf", "fang_blade.gltf"] {
+    for name in ["sword.glb", "saber.glb", "fang_blade.glb"] {
         let mesh = model(name);
         let (lo, hi) = mesh.bounds().unwrap();
         assert!((0.85..1.0).contains(&hi.y), "{name}: {hi}");
@@ -228,16 +228,16 @@ fn weapons_have_the_blade_up_and_the_edge_forward() {
 #[test]
 fn people_animals_and_weapons_have_relief() {
     for name in [
-        "player.gltf",
-        "bandit.gltf",
-        "merchant.gltf",
-        "folk_smith.gltf",
-        "wolf.gltf",
-        "boar.gltf",
-        "mouser.gltf",
-        "sword.gltf",
-        "tool_hammer.gltf",
-        "load_sack.gltf",
+        "player.glb",
+        "bandit.glb",
+        "merchant.glb",
+        "folk_smith.glb",
+        "wolf.glb",
+        "boar.glb",
+        "mouser.glb",
+        "sword.glb",
+        "tool_hammer.glb",
+        "load_sack.glb",
     ] {
         let mesh = model(name);
         let mut details = mesh.textured.iter().map(|part| &part.material.detail);
@@ -253,7 +253,7 @@ fn people_animals_and_weapons_have_relief() {
 
 #[test]
 fn a_model_without_a_skeleton_loads_as_animated_too() {
-    let model = animated("sword.gltf");
+    let model = animated("sword.glb");
     assert_eq!(model.rig.clip_names().count(), 0);
     let mut animator = Animator::new(&model.rig);
     assert!(!animator.play("idle", PlayMode::Loop, 0.0));
@@ -266,7 +266,7 @@ fn a_model_without_a_skeleton_loads_as_animated_too() {
 #[test]
 fn characters_face_positive_z() {
     // The wolf's long axis is Z and its narrow muzzle is at the +Z end.
-    let wolf = model("wolf.gltf");
+    let wolf = model("wolf.glb");
     let s = size(&wolf);
     assert!(s.z > 2.0 * s.x);
     let front = wolf.bounds().unwrap().1.z;
@@ -278,7 +278,7 @@ fn characters_face_positive_z() {
 
     // Of all the player's points below 10 cm, the toes reach further forward
     // than the heels reach back.
-    let feet: Vec<_> = model("player.gltf")
+    let feet: Vec<_> = model("player.glb")
         .vertices
         .iter()
         .filter(|v| v.position[1] < 0.1)
@@ -561,7 +561,7 @@ fn empty_nodes_say_where_things_belong() {
     );
 
     let models = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/models");
-    let marks = engine::load_gltf_marks(models.join("boat.gltf")).unwrap();
+    let marks = engine::load_gltf_marks(models.join("boat.glb")).unwrap();
     for name in ["float_fl", "float_fr", "float_bl", "float_br", "moor"] {
         assert!(marks.iter().any(|m| m.name == name), "{name}");
     }
@@ -580,7 +580,7 @@ fn the_games_models_have_nothing_wrong_but_joints_under_clothes() {
     let mut joints = 0;
     for entry in std::fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
-        if path.extension().is_none_or(|e| e != "gltf") {
+        if path.extension().is_none_or(|e| e != "glb") {
             continue;
         }
         models += 1;

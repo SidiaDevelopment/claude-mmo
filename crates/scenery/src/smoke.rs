@@ -1,7 +1,7 @@
 //! Smoke from the chimneys and the fires of the map that is being shown.
 
 use ids::MapId;
-use std::cell::RefCell;
+use std::sync::{Mutex, PoisonError};
 
 use engine::{Context, Emitter, Mat4, ParticleStyle, SpawnArea, Vec3};
 
@@ -19,18 +19,18 @@ pub enum Rising {
 #[derive(Default)]
 pub struct Chimneys {
     /// The map whose chimneys smoke.
-    smoking: RefCell<Option<(MapId, Vec<Emitter>)>>,
+    smoking: Mutex<Option<(MapId, Vec<Emitter>)>>,
 }
 
 impl Chimneys {
     /// It rises at other places now.
     pub fn forget(&self) {
-        *self.smoking.borrow_mut() = None;
+        *self.smoking.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// Call every frame. `places`: what comes out where.
     pub fn show(&self, ctx: &mut Context, map: MapId, places: &[(Rising, Vec3)], on: bool) {
-        let mut smoking = self.smoking.borrow_mut();
+        let mut smoking = self.smoking.lock().unwrap_or_else(PoisonError::into_inner);
         let shown = smoking.as_ref().map(|(id, _)| *id);
         if shown == on.then_some(map) {
             return;

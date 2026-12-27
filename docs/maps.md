@@ -94,7 +94,7 @@ differs.
 ```
 { "component": 1, "id": "3f9c2a71-0b5e-4d1c-9a57-6f3e2b8d4c10",
   "kind": "map", "name": "house_timber_a",
-  "category": "buildings", "model": "models/house_timber_a.gltf",
+  "category": "buildings", "model": "models/house_timber_a.glb",
   "mount": "ground", "sway": 0,
   "solid": [ { "shape": "box", "center": [..], "half": [..], "height": 6, "yaw": 0 } ],
   "marks": [ { "key": "door", "kind": "door", "at": [..], "yaw": 180 },

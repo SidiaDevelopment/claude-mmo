@@ -21,7 +21,7 @@ pub(super) fn thing(thing: &Thing, components: &Components) -> Option<String> {
     }
     let set = &thing.set;
     if set.model.as_deref().is_some_and(|m| !is_asset(m)) {
-        return Some("the model must be a path under assets like models/well.gltf".into());
+        return Some("the model must be a path under assets like models/well.glb".into());
     }
     if !set.solid.iter().flatten().all(Solid::is_valid) {
         return Some("a solid needs a place and a size above 0".into());

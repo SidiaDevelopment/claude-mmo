@@ -14,6 +14,7 @@ workspace = true
 
 [dependencies]
 engine.workspace = true
+assets.workspace = true
 interface = { path = "../crates/interface" }
 # For the effects workspace.
 vfx.workspace = true

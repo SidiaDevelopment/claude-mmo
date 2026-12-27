@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "boat_trailer",
   "category": "harbour",
-  "model": "models/boat_trailer.gltf",
+  "model": "models/boat_trailer.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, -0.05], "half": [1.02, 1.45], "height": 0.884 }

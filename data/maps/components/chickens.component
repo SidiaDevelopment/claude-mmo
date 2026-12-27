@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "chickens",
   "category": "market",
-  "model": "models/chickens.gltf",
+  "model": "models/chickens.glb",
   "mount": "ground",
   "marks": [
     { "key": "work", "kind": "work", "at": [-0.8, -1.2], "yaw": 40 }

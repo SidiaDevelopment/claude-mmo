@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "breakwater",
   "category": "harbour",
-  "model": "models/breakwater.gltf",
+  "model": "models/breakwater.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0.036, -0.04], "half": [2.99, 3.039], "height": 1.064 }

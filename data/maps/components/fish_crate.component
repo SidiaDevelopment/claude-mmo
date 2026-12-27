@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "fish_crate",
   "category": "harbour",
-  "model": "models/fish_crate.gltf",
+  "model": "models/fish_crate.glb",
   "mount": "ground",
   "bare": [[-0.34, -0.34], [0.34, 0.34]]
 }

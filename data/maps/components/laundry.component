@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "laundry",
   "category": "market",
-  "model": "models/laundry.gltf",
+  "model": "models/laundry.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [-2, 0], "half": [0.06, 0.06], "height": 2.15 },

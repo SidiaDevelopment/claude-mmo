@@ -1,0 +1,17 @@
+[package]
+name = "assets"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "The one way from a path under `assets` to what is shown and played. For the client, the scenery and the editor."
+
+[lints]
+workspace = true
+
+[dependencies]
+engine.workspace = true
+bundle.workspace = true
+
+anyhow.workspace = true
+png = "0.18.1"
+tracing.workspace = true

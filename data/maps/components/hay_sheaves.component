@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "hay_sheaves",
   "category": "market",
-  "model": "models/hay_sheaves.gltf",
+  "model": "models/hay_sheaves.glb",
   "mount": "ground",
   "solid": [
     { "shape": "cylinder", "center": [0, 0], "radius": 0.42, "height": 1.193, "soft": true }

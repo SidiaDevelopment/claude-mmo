@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "fence_wattle_corner",
   "category": "fences",
-  "model": "models/fence_wattle_corner.gltf",
+  "model": "models/fence_wattle_corner.glb",
   "mount": "ground",
   "solid": [
     { "shape": "cylinder", "center": [0, 0], "radius": 0.09, "height": 1.3 }

@@ -33,6 +33,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use assets::Files;
 use engine::egui::{self, vec2, Align, Color32, Id, Key, Layout, Modifiers, RichText, Ui};
 use engine::{Context, Vec3};
 use gamedata::map::edit::{self, tidy, Entry, MapEdit};
@@ -1685,7 +1686,7 @@ impl Maps {
         }
         self.announced = false;
         if self.workshop.is_none() {
-            match Props::load(ctx, assets) {
+            match Props::load(ctx, &Files::new(assets)) {
                 Ok(mut props) => {
                     // To find under the mouse what is there.
                     props.models.shapes = true;

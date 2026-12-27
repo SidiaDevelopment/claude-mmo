@@ -288,6 +288,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "assets"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bundle",
+ "engine",
+ "png",
+ "tracing",
+]
+
+[[package]]
 name = "async-trait"
 version = "0.1.92"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -465,6 +476,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "blake3"
+version = "1.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
+dependencies = [
+ "arrayvec",
+ "cc",
+ "cfg-if",
+ "constant_time_eq",
+ "cpufeatures",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -552,6 +576,16 @@ name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
+
+[[package]]
+name = "bundle"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "bytemuck"
@@ -680,6 +714,7 @@ dependencies = [
 name = "character"
 version = "0.1.0"
 dependencies = [
+ "assets",
  "collision",
  "engine",
  "gamedata",
@@ -750,6 +785,7 @@ name = "client"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "assets",
  "character",
  "clap",
  "collision",
@@ -848,6 +884,15 @@ name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
+
+[[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
+]
 
 [[package]]
 name = "core-foundation"
@@ -1228,6 +1273,7 @@ name = "editor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "assets",
  "character",
  "clap",
  "collision",
@@ -1354,12 +1400,14 @@ dependencies = [
 name = "engine"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "bytemuck",
  "egui",
  "egui-wgpu",
  "egui-winit",
  "glam 0.34.4",
  "gltf",
+ "image",
  "intel_tex_2",
  "kira",
  "meshopt",
@@ -4330,11 +4378,11 @@ name = "scenery"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "assets",
  "collision",
  "engine",
  "gamedata",
  "ids",
- "png",
  "protocol",
  "serde",
  "serde_json",

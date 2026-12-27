@@ -4,6 +4,6 @@
   "kind": "map",
   "name": "bunting",
   "category": "market",
-  "model": "models/bunting.gltf",
+  "model": "models/bunting.glb",
   "mount": "hung"
 }

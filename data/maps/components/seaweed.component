@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "seaweed",
   "category": "plants",
-  "model": "models/seaweed.gltf",
+  "model": "models/seaweed.glb",
   "mount": "ground",
   "sway": [0.3, 0, 0]
 }

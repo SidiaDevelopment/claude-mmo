@@ -4,6 +4,6 @@
   "kind": "map",
   "name": "wall_banner_blue",
   "category": "market",
-  "model": "models/wall_banner_blue.gltf",
+  "model": "models/wall_banner_blue.glb",
   "mount": "wall"
 }

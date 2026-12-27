@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "stall_baker",
   "category": "market",
-  "model": "models/stall_baker.gltf",
+  "model": "models/stall_baker.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0.025], "half": [1.45, 0.775], "height": 2.55 }

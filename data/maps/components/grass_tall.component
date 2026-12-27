@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "grass_tall",
   "category": "plants",
-  "model": "models/grass_tall.gltf",
+  "model": "models/grass_tall.glb",
   "mount": "ground",
   "sway": [0.5, 0.01, 0]
 }

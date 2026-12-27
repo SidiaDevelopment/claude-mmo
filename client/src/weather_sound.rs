@@ -4,13 +4,13 @@
 //! `assets/sounds/CREDITS.md`.
 
 use std::f32::consts::FRAC_PI_2;
-use std::path::Path;
 
 use engine::{Context, Loop, Playing, Sound, SoundError, Vec3};
 use scenery::weather::schedule::Strike;
 use scenery::weather::Shown;
 
 use crate::sea_sound::anywhere;
+use assets::Reader;
 
 /// With the volume of the sound effects at its highest: light rain, heavy rain,
 /// wind. Together with the sea, the music and a near thunder they stay below what a
@@ -80,8 +80,8 @@ pub struct WeatherSounds {
 }
 
 impl WeatherSounds {
-    pub fn load(ctx: &Context, sounds: &Path) -> Result<Self, SoundError> {
-        let load = |name: &str| ctx.load_sound(sounds.join(format!("{name}.wav")));
+    pub fn load(files: &Reader) -> Result<Self, SoundError> {
+        let load = |name: &str| files.sound(&format!("sounds/{name}.wav"));
         let claps = FILES.iter().map(|(kind, count)| {
             let files = (1..=*count).map(|n| load(&format!("thunder_{kind}_{n}")));
             files.collect::<Result<Vec<_>, _>>()
@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn every_sound_of_the_weather_has_a_file() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/sounds");
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/sounds");
         for (kind, count) in FILES {
             for n in 1..=count {
                 let path = folder.join(format!("thunder_{kind}_{n}.wav"));

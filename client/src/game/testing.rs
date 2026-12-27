@@ -28,6 +28,11 @@ pub fn assets() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets")
 }
 
+/// Reads the assets of the game.
+pub fn reader() -> assets::Reader {
+    assets::Reader::new(&assets::Files::new(assets()))
+}
+
 pub fn item_id(key: &str) -> ItemId {
     shared().items[key].id
 }

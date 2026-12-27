@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "row_pumpkins",
   "category": "plants",
-  "model": "models/row_pumpkins.gltf",
+  "model": "models/row_pumpkins.glb",
   "mount": "ground",
   "sway": [0, 0.01, 0],
   "marks": [

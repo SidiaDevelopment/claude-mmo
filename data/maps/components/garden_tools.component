@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "garden_tools",
   "category": "market",
-  "model": "models/garden_tools.gltf",
+  "model": "models/garden_tools.glb",
   "mount": "ground",
   "bare": [[-0.54, -0.257], [0.45, 0.08]]
 }

@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "pier",
   "category": "harbour",
-  "model": "models/pier.gltf",
+  "model": "models/pier.glb",
   "mount": "ground",
   "solid": [
     { "shape": "cylinder", "center": [1.1, 6], "radius": 0.36, "height": 0.95 },

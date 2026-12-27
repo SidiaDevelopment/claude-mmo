@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "wheelbarrow",
   "category": "carts",
-  "model": "models/wheelbarrow.gltf",
+  "model": "models/wheelbarrow.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0.175], "half": [0.36, 0.775], "height": 0.7 }

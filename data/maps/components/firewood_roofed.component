@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "firewood_roofed",
   "category": "market",
-  "model": "models/firewood_roofed.gltf",
+  "model": "models/firewood_roofed.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0.01], "half": [1.134, 0.453], "height": 1.389 }

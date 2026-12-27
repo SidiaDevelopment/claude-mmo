@@ -5,7 +5,7 @@
   "name": "oak",
   "title": "Old oak",
   "category": "plants",
-  "model": "models/tree_oak_trunk.gltf",
+  "model": "models/tree_oak_trunk.glb",
   "mount": "ground",
   "solid": [
     { "shape": "cylinder", "center": [0, 0], "radius": 1.2, "height": 5 }

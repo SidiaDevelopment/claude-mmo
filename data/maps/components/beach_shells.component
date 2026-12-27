@@ -4,6 +4,6 @@
   "kind": "map",
   "name": "beach_shells",
   "category": "nature",
-  "model": "models/beach_shells.gltf",
+  "model": "models/beach_shells.glb",
   "mount": "ground"
 }

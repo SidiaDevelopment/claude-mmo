@@ -4,6 +4,6 @@
   "kind": "map",
   "name": "sign_harbour",
   "category": "market",
-  "model": "models/sign_harbour.gltf",
+  "model": "models/sign_harbour.glb",
   "mount": "hung"
 }

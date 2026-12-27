@@ -62,7 +62,7 @@
 //! fn main() -> Result<(), engine::EngineError> {
 //!     run(AppConfig { title: "My game".into(), ..Default::default() }, |ctx| {
 //!         Ok(Game {
-//!             player: ctx.load_model("assets/models/player.gltf")?,
+//!             player: ctx.load_model("assets/models/player.glb")?,
 //!             previous: Vec3::ZERO,
 //!             position: Vec3::ZERO,
 //!         })
@@ -179,6 +179,7 @@ mod lighting;
 mod lights;
 mod material;
 mod mesh_data;
+mod model_files;
 mod model_import;
 mod night;
 mod particles;
@@ -213,7 +214,8 @@ pub use context::Context;
 pub use effects::{EffectBlend, EffectLook, EffectShape, RibbonPoint};
 pub use error::{EngineError, ModelError, ScreenshotError, SoundError};
 pub use gltf_load::{
-    load_animated_gltf, load_gltf, load_gltf_marks, load_gltf_sharing, Mark, Pictures,
+    load_animated_gltf, load_animated_gltf_from, load_gltf, load_gltf_from, load_gltf_marks,
+    load_gltf_marks_from, load_gltf_sharing, Beside, Mark, Pictures,
 };
 pub use grass::{GrassPlant, GrassStyle, GrassView, Wind, GRASS_PUSHERS};
 pub use input::Input;
@@ -227,6 +229,7 @@ pub use material::{
     Detail, Displacement, HeightMap, Layer, Material, NormalMap, TextureData, TexturedPart,
 };
 pub use mesh_data::{MeshData, Vertex};
+pub use model_files::model_pictures;
 pub use model_import::ImportStats;
 pub use night::Night;
 pub use particles::{

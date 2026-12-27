@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "patch_hollyhock_cream",
   "category": "plants",
-  "model": "models/patch_hollyhock_cream.gltf",
+  "model": "models/patch_hollyhock_cream.glb",
   "mount": "ground",
   "sway": [0.5, 0.01, 0]
 }

@@ -213,7 +213,7 @@ impl Lists {
         let mut models = Vec::new();
         if let Some(assets) = assets {
             let folder = assets.join("models");
-            for path in ids::asset::files(&folder, "gltf").unwrap_or_default() {
+            for path in ids::asset::files(&folder, "glb").unwrap_or_default() {
                 let Ok(file) = path.strip_prefix(assets) else {
                     continue;
                 };

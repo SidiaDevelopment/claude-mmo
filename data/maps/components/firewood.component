@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "firewood",
   "category": "market",
-  "model": "models/firewood.gltf",
+  "model": "models/firewood.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0.001], "half": [0.88, 0.274], "height": 0.899 }

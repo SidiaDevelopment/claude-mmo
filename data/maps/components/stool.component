@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "stool",
   "category": "market",
-  "model": "models/stool.gltf",
+  "model": "models/stool.glb",
   "mount": "ground",
   "bare": [[-0.124, -0.13], [0.115, 0.106]]
 }

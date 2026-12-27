@@ -25,13 +25,43 @@ it. [engine.md](engine.md) lists what was found for egui.
 **Fix:** take what clippy proposes. Two that came up: `Id::new` of egui is
 deprecated (`Id::unique`), and `push_str("\n")` wants `push('\n')`.
 
-### "There is not enough space on the disk"
+### The linker fails with `LNK1140: limit exceeded for program database`
 
-**Cause:** a target directory with everything in it (client, editor, core,
-bots, their tests) is 15 to 20 GB, and several agents build at once.
-**Fix:** `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0` and
-`CARGO_PROFILE_TEST_DEBUG=0` from the start make it much smaller. Look at
-`df -h /d` before a large build, and delete only your own target directory.
+Seen once while several agents were linking at the same time.
+**Fix:** run the same `cargo build` again; nothing has to be cleaned.
+
+### Something is "not `Send`" deep inside a large struct
+
+Seen when a scenery was to be built on another thread: the compiler names
+the `Rc` or `Cell` at the end of a long chain of "required because it
+appears within".
+**Fix:** read the last "within the type" lines first, they name the field.
+`Rc` of something that is only read becomes `Arc`; a `Cell` or `RefCell` is
+`Send` already and can stay; what is truly per window (counters that every
+frame changes and all maps share) is better taken out of the struct and
+handed to the function that draws.
+
+### The build fails with "There is not enough space on the disk" (os error 112)
+
+Seen with a dozen target directories of agents on `D:` (2 to 38 GB each).
+The compiler then also dies with `STATUS_ACCESS_VIOLATION` or "IO failure
+on output stream"; those are the same thing. A target directory with
+everything in it (client, editor, core, bots, their tests) is 15 to 20 GB.
+**Fix:** `df -h /d`. Delete your own target directory if it is half
+written and build again; never somebody else's. Tell the lead.
+`CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0` and
+`CARGO_PROFILE_TEST_DEBUG=0` from the start make one much smaller.
+
+### A build says "Finished" and the program is the old one
+
+Seen: a copy of the sources (made with `git archive` to build the state
+before a change) was built into the same target directory as the
+worktree. Both trees have the same names for cargo, and it compares
+times: whichever was built last makes the other one look up to date, and
+`debug/*.exe` stays what the last real build made.
+**Fix:** a target directory of its own for every copy of the sources. If
+it happened: `cargo clean -p <crate>` for the crates that differ, then
+build. `cmp` of two programs shows whether they are the same.
 
 ## Tips
 
@@ -46,3 +76,15 @@ bots, their tests) is 15 to 20 GB, and several agents build at once.
 `intel_tex_2` (BC7) brings ready-made object files and needs no compiler
 of its own. A crate that compiles C or C++ needs the MSVC tools, which are
 installed.
+
+### The disk fills up with build folders
+
+**Problem.** A build ends with `There is not enough space on the disk (os
+error 112)`, a compiler panic while writing a file, or `git` cannot write
+an object. Every agent has a target folder of its own under
+`target-agents/`, 5 to 40 GB each, and nobody removes them.
+
+**Fix.** `du -sh D:/MMO/target-agents/*`, then delete the folders of agents
+that are finished (never one of an agent that may still run). When you
+finish, say in your report that your target folder can be deleted, or
+delete it yourself.

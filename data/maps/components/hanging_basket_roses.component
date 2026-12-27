@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "hanging_basket_roses",
   "category": "vessels",
-  "model": "models/hanging_basket_roses.gltf",
+  "model": "models/hanging_basket_roses.glb",
   "mount": "hung",
   "sway": [0, 0.01, 0]
 }

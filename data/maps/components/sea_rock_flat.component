@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "sea_rock_flat",
   "category": "nature",
-  "model": "models/sea_rock_flat.gltf",
+  "model": "models/sea_rock_flat.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0.13, -0.112], "half": [1.164, 0.735], "height": 0.287 }

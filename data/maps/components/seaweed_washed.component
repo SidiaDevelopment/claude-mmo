@@ -4,6 +4,6 @@
   "kind": "map",
   "name": "seaweed_washed",
   "category": "plants",
-  "model": "models/seaweed_washed.gltf",
+  "model": "models/seaweed_washed.glb",
   "mount": "ground"
 }

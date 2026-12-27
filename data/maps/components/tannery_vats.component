@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "tannery_vats",
   "category": "buildings",
-  "model": "models/tannery_vats.gltf",
+  "model": "models/tannery_vats.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [3, 2], "height": 1.6 }

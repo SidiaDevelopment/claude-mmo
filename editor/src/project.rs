@@ -15,8 +15,8 @@ use crate::stories::PieceDrag;
 
 const ROW: f32 = 24.0;
 const STEP: f32 = 14.0;
-/// How often the folders are read again.
-const INTERVAL: Duration = Duration::from_millis(1000);
+/// How often the folders are read again, and the file that the viewer shows.
+pub const INTERVAL: Duration = Duration::from_millis(1000);
 
 /// What the workspaces know about a file, for its row.
 #[derive(Default, Clone)]

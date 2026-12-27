@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "town_gate",
   "category": "buildings",
-  "model": "models/town_gate.gltf",
+  "model": "models/town_gate.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [-3.35, 0], "half": [2.15, 2.5], "height": 14.35 },

@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "drain",
   "category": "paving",
-  "model": "models/drain.gltf",
+  "model": "models/drain.glb",
   "mount": "ground",
   "bare": [[-0.37, -0.3], [0.37, 0.3]]
 }

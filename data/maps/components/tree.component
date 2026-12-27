@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "tree",
   "category": "plants",
-  "model": "models/tree.gltf",
+  "model": "models/tree.glb",
   "mount": "ground",
   "sway": [0.12, 0.02, 0],
   "solid": [

@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "tree_conifer",
   "category": "plants",
-  "model": "models/tree_conifer.gltf",
+  "model": "models/tree_conifer.glb",
   "mount": "ground",
   "sway": [0.08, 0.015, 0],
   "solid": [

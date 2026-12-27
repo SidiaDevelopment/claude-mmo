@@ -1,7 +1,6 @@
 //! What keeps the rain off on a map: roofs, stalls, the pier. The engine lets drops
 //! end there and splash on it.
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use engine::{Mat4, MeshData, RainCover, Shore, Vec2, Vec3};
@@ -35,7 +34,7 @@ pub struct Things {
     land: Land,
     meshes: Vec<(Arc<MeshData>, Mat4)>,
     /// Knows where stones and paths are.
-    layout: Rc<Layout>,
+    layout: Arc<Layout>,
 }
 
 impl Things {
@@ -43,7 +42,7 @@ impl Things {
     /// where they are.
     pub fn new(
         map: &MapDef,
-        layout: Rc<Layout>,
+        layout: Arc<Layout>,
         roofs: impl Iterator<Item = (Arc<MeshData>, Mat4)>,
     ) -> Self {
         let corner = Vec2::from(map.min) - AROUND;
@@ -108,8 +107,8 @@ mod tests {
 
     /// With one model on it.
     fn of(map: &MapDef, model: &str, place: Mat4) -> Things {
-        let layout = Rc::new(Layout::of(&Coast::land(map)));
-        let model = engine::load_gltf(testing::assets().join(model)).unwrap();
+        let layout = Arc::new(Layout::of(&Coast::land(map)));
+        let model = testing::reader().shape(model).unwrap();
         let roof = (Arc::new(shape(&model)), place);
         Things::new(map, layout, std::iter::once(roof))
     }
@@ -121,7 +120,7 @@ mod tests {
         // On the meadow at a place that is level.
         let land = Land::of(meadow);
         let house = land.on(Vec2::new(3.0, 2.0));
-        let things = of(meadow, "models/house.gltf", Mat4::from_translation(house));
+        let things = of(meadow, "models/house.glb", Mat4::from_translation(house));
         let cover = things.cover(None).unwrap();
         assert!(cover.height_at(3.0, 2.0) > house.y + 2.0);
         assert!(has_roof(&cover, house));

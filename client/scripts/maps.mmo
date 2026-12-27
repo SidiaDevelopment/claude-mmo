@@ -1,0 +1,28 @@
+# From the town through the portal to the meadow and back, with a picture and
+# what the graphics card holds on each map: each map is loaded when it is
+# entered and dropped when it is left.
+#   mmo-client --showcase --size 2560x1440 --script client/scripts/maps.mmo
+#   --var out=FOLDER  where the screenshots go
+set out client/screenshots/maps
+overall_timeout 600
+timeout 120
+login showcase showcase1
+screenshot ${out}/0-characters.png
+character Mira
+enter
+expect map town
+panel none
+wait 2
+screenshot ${out}/1-town.png
+measure town 3
+enter_portal
+expect map meadow
+wait 2
+screenshot ${out}/2-meadow.png
+measure meadow 3
+enter_portal
+expect map town
+wait 2
+screenshot ${out}/3-town-again.png
+measure town_again 3
+exit

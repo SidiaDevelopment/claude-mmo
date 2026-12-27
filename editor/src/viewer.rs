@@ -1,8 +1,13 @@
 //! Looking at the files the editor does not change: pictures, models and
 //! sounds. A picture is shown as it is, a model stands in a scene that the
-//! mouse turns, a sound is drawn as its wave.
+//! mouse turns, a sound is drawn as its wave. What is shown is read again
+//! when its file changes on disk, or one of those it is made of: what says
+//! how it is imported, and the pictures of a model.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Instant, SystemTime};
 
 use engine::egui::{
     self, pos2, vec2, Color32, PointerButton, Rect, RichText, Sense, Stroke, TextureHandle, Ui,
@@ -10,6 +15,7 @@ use engine::egui::{
 use engine::{Camera, Color, Context, Mat4, Mesh, MeshData, Vec3};
 
 use crate::effects::{distance_to_fit, Orbit, Preset, Room, Scene};
+use crate::project::{Mark, INTERVAL};
 use crate::shell::{self, Keys, BAD, DOUBT, STAGE};
 
 pub const KEYS: Keys = &[
@@ -140,13 +146,98 @@ enum Shown {
     Broken(String),
 }
 
+/// What a file was like when it was read: it has changed when this differs.
+type Stamp = (Option<SystemTime>, u64);
+
+fn stamp(path: &Path) -> Stamp {
+    match std::fs::metadata(path) {
+        Ok(data) => (data.modified().ok(), data.len()),
+        Err(_) => (None, 0),
+    }
+}
+
+/// The files that what is shown of a file is made of: itself, what says how
+/// it is imported (its `.meta` and every `import.json` above it), and for a
+/// model the pictures it names, with what says how those are imported.
+fn sources(path: &Path) -> Vec<PathBuf> {
+    let mut files = vec![path.to_owned()];
+    if matches!(ending(path).as_str(), "gltf" | "glb") {
+        files.extend(engine::model_pictures(path));
+    }
+    let mut all = Vec::new();
+    for file in files {
+        let tables = file.ancestors().skip(1);
+        let tables = tables.map(|above| above.join(engine::import::FOLDERS));
+        let about = [file.clone(), engine::import::meta_path(&file)];
+        for source in about.into_iter().chain(tables) {
+            if !all.contains(&source) {
+                all.push(source);
+            }
+        }
+    }
+    all
+}
+
 struct Open {
     path: PathBuf,
     bytes: u64,
     shown: Shown,
+    /// What it was read from, and what those files were like then.
+    read_from: Vec<(Stamp, PathBuf)>,
+    /// When the files were last looked at.
+    looked: Instant,
+}
+
+impl Open {
+    fn new(path: &Path) -> Self {
+        Self {
+            path: path.to_owned(),
+            bytes: 0,
+            shown: Shown::Waiting,
+            read_from: Vec::new(),
+            looked: Instant::now(),
+        }
+    }
+
+    /// Whether one of the files it was read from is another one now.
+    fn changed_on_disk(&self) -> bool {
+        let mut files = self.read_from.iter();
+        files.any(|(before, file)| stamp(file) != *before)
+    }
+
+    /// If its files have changed, it is to be read again. They are looked at
+    /// as often as the Project panel looks at the folders.
+    fn look(&mut self) {
+        if self.looked.elapsed() < INTERVAL {
+            return;
+        }
+        self.looked = Instant::now();
+        if self.changed_on_disk() {
+            self.shown = Shown::Waiting;
+        }
+    }
+
+    /// Remembers what the files are like, before they are read.
+    fn note(&mut self) {
+        self.bytes = stamp(&self.path).1;
+        let files = sources(&self.path).into_iter();
+        self.read_from = files.map(|file| (stamp(&file), file)).collect();
+        self.looked = Instant::now();
+    }
+}
+
+/// What was found out about the files that are only looked at, by a thread
+/// of its own, so that the window does not wait for it.
+#[derive(Default)]
+struct Checked {
+    /// What is wrong or unusual about each model that has something.
+    findings: HashMap<PathBuf, Vec<String>>,
+    /// The files that say themselves how they are imported.
+    own: HashSet<PathBuf>,
 }
 
 pub struct Viewer {
+    checked: Arc<Mutex<Checked>>,
     open: Option<Open>,
     orbit: Orbit,
     room: Room,
@@ -161,6 +252,12 @@ pub struct Viewer {
     zoom: Option<f32>,
 }
 
+fn lock(checked: &Mutex<Checked>) -> std::sync::MutexGuard<'_, Checked> {
+    checked
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn ending(path: &Path) -> String {
     let ending = path.extension().unwrap_or_default();
     ending.to_string_lossy().to_ascii_lowercase()
@@ -169,6 +266,7 @@ fn ending(path: &Path) -> String {
 impl Viewer {
     pub fn new() -> Self {
         Self {
+            checked: Arc::default(),
             open: None,
             orbit: Orbit::of(Preset::Near),
             room: Room::whole(1920.0, 1080.0),
@@ -177,6 +275,54 @@ impl Viewer {
             day: true,
             level: None,
             zoom: None,
+        }
+    }
+
+    /// Looks through the assets, beside everything else: which files have
+    /// settings of their own, and what is wrong with the models. The Project
+    /// panel shows both as they are found.
+    pub fn check(&self, assets: &Path) {
+        let (checked, assets) = (self.checked.clone(), assets.to_owned());
+        let look = move || {
+            let mut models = Vec::new();
+            let mut folders = vec![assets];
+            while let Some(folder) = folders.pop() {
+                for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        folders.push(path);
+                    } else if ending(&path) == "meta" {
+                        let of = path.with_extension("");
+                        lock(&checked).own.insert(of);
+                    } else if matches!(ending(&path).as_str(), "gltf" | "glb") {
+                        models.push(path);
+                    }
+                }
+            }
+            let pictures = engine::Pictures::default();
+            for model in models {
+                let report = engine::inspect_model_sharing(&model, &pictures);
+                if !report.findings.is_empty() {
+                    let findings = report.findings.into_iter().map(|f| f.text).collect();
+                    lock(&checked).findings.insert(model, findings);
+                }
+            }
+        };
+        // Without the thread nothing is marked, and that is all.
+        let _ = std::thread::Builder::new().name("check".into()).spawn(look);
+    }
+
+    /// What the Project panel shows beside the files.
+    pub fn marks(&self, marks: &mut HashMap<PathBuf, Mark>) {
+        let checked = lock(&self.checked);
+        for (model, findings) in &checked.findings {
+            marks.entry(model.clone()).or_default().warnings = findings.clone();
+        }
+        for file in &checked.own {
+            let mark = marks.entry(file.clone()).or_default();
+            if mark.about.is_empty() {
+                "Imported with settings of its own".clone_into(&mut mark.about);
+            }
         }
     }
 
@@ -194,11 +340,7 @@ impl Viewer {
             return false;
         }
         if self.current_path().as_deref() != Some(path) {
-            self.open = Some(Open {
-                path: path.to_owned(),
-                bytes: std::fs::metadata(path).map_or(0, |m| m.len()),
-                shown: Shown::Waiting,
-            });
+            self.open = Some(Open::new(path));
             self.fit = true;
             self.zoom = None;
         }
@@ -210,14 +352,17 @@ impl Viewer {
         matches!(&self.open, Some(open) if matches!(open.shown, Shown::Model(_)))
     }
 
-    /// Reads the file that was opened. Call it before the panels.
+    /// Reads the file that was opened, and again when it has changed on disk.
+    /// Call it before the panels.
     pub fn read(&mut self, ctx: &egui::Context) {
         let Some(open) = &mut self.open else {
             return;
         };
+        open.look();
         if !matches!(open.shown, Shown::Waiting) {
             return;
         }
+        open.note();
         let path = &open.path;
         let read = || -> Result<Shown, String> {
             match ending(path).as_str() {
@@ -453,6 +598,12 @@ impl Viewer {
         // What was changed is read again, to show it as it is now.
         if again {
             open.shown = Shown::Waiting;
+            let mut checked = lock(&self.checked);
+            if engine::import::meta_path(&open.path).is_file() {
+                checked.own.insert(open.path.clone());
+            } else {
+                checked.own.remove(&open.path);
+            }
         }
     }
 
@@ -804,6 +955,142 @@ mod tests {
 
         assert!(Wave::read(b"not a sound").is_err());
         assert!(Wave::read(&wav(1, 16, &samples)[..30]).is_err());
+    }
+
+    #[test]
+    fn files_with_settings_of_their_own_and_models_with_findings_are_marked() {
+        let assets = std::env::temp_dir().join(format!("mmo-viewer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&assets);
+        std::fs::create_dir_all(assets.join("models")).unwrap();
+        std::fs::write(assets.join("stone.png"), b"").unwrap();
+        std::fs::write(assets.join("stone.png.meta"), b"{}").unwrap();
+        // Not a model at all: that is a finding.
+        std::fs::write(assets.join("models/broken.gltf"), b"no").unwrap();
+        let viewer = Viewer::new();
+        viewer.check(&assets);
+        let mut marks = HashMap::new();
+        for _ in 0..200 {
+            marks.clear();
+            viewer.marks(&mut marks);
+            if marks.len() == 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(marks[&assets.join("stone.png")].about.contains("its own"));
+        assert_eq!(marks[&assets.join("models/broken.gltf")].warnings.len(), 1);
+        std::fs::remove_dir_all(assets).unwrap();
+    }
+
+    #[test]
+    fn what_is_shown_is_read_again_when_one_of_its_files_changes() {
+        let folder = std::env::temp_dir().join(format!("mmo-viewer-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("sounds")).unwrap();
+        let file = folder.join("sounds/step.wav");
+        std::fs::write(&file, wav(1, 16, &[0, 8192, 0, 0])).unwrap();
+        let egui = egui::Context::default();
+        let mut viewer = Viewer::new();
+        assert!(viewer.open_path(&file));
+        viewer.read(&egui);
+        let frames = |viewer: &Viewer| match &viewer.open.as_ref().unwrap().shown {
+            Shown::Sound(wave, _) => Some(wave.frames),
+            Shown::Waiting => None,
+            _ => panic!("the sound cannot be shown"),
+        };
+        // As if the files had last been looked at long ago.
+        let look = |viewer: &mut Viewer| {
+            let open = viewer.open.as_mut().unwrap();
+            open.looked = Instant::now().checked_sub(INTERVAL * 2).unwrap();
+            open.look();
+        };
+        assert_eq!(frames(&viewer), Some(4));
+        look(&mut viewer);
+        assert_eq!(frames(&viewer), Some(4), "nothing has changed");
+
+        // The file itself.
+        std::fs::write(&file, wav(1, 16, &[0; 8])).unwrap();
+        viewer.read(&egui);
+        assert_eq!(frames(&viewer), Some(4), "not looked at so soon again");
+        look(&mut viewer);
+        assert_eq!(frames(&viewer), None);
+        viewer.read(&egui);
+        assert_eq!(frames(&viewer), Some(8));
+        assert_eq!(viewer.open.as_ref().unwrap().bytes, stamp(&file).1);
+
+        // What it says about itself, and what a folder above it says.
+        for (settings, text) in [
+            (
+                engine::import::meta_path(&file),
+                r#"{"sound":{"trim":true}}"#,
+            ),
+            (folder.join("import.json"), r#"{"folders":[]}"#),
+        ] {
+            std::fs::write(&settings, text).unwrap();
+            look(&mut viewer);
+            assert_eq!(frames(&viewer), None, "{}", settings.display());
+            viewer.read(&egui);
+            look(&mut viewer);
+            assert_eq!(frames(&viewer), Some(8));
+        }
+        // And when one of them is gone again.
+        std::fs::remove_file(engine::import::meta_path(&file)).unwrap();
+        look(&mut viewer);
+        assert_eq!(frames(&viewer), None);
+
+        // A file that is cut off says so, and is shown again when it is whole.
+        std::fs::write(&file, &wav(1, 16, &[0; 8])[..30]).unwrap();
+        viewer.read(&egui);
+        look(&mut viewer);
+        viewer.read(&egui);
+        let open = viewer.open.as_ref().unwrap();
+        assert!(matches!(open.shown, Shown::Broken(_)));
+        std::fs::write(&file, wav(1, 16, &[0; 16])).unwrap();
+        look(&mut viewer);
+        viewer.read(&egui);
+        assert_eq!(frames(&viewer), Some(16));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_model_is_made_of_its_pictures_and_of_what_says_how_they_are_imported() {
+        let folder = std::env::temp_dir().join(format!("mmo-viewer-model-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("models")).unwrap();
+        let model = folder.join("models/crate.gltf");
+        let json = r#"{"asset":{"version":"2.0"},"images":[{"uri":"textures/wood.png"}]}"#;
+        std::fs::write(&model, json).unwrap();
+        let all = sources(&model);
+        let picture = folder.join("models").join("textures/wood.png");
+        for file in [
+            model.clone(),
+            engine::import::meta_path(&model),
+            picture.clone(),
+            engine::import::meta_path(&picture),
+            folder.join("models/textures/import.json"),
+            folder.join("models/import.json"),
+            folder.join("import.json"),
+        ] {
+            assert!(all.contains(&file), "{}", file.display());
+        }
+        let mut unique = all.clone();
+        unique.dedup();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), all.len(), "each file once");
+
+        // A picture that appears is a change of the model.
+        let mut open = Open::new(&model);
+        open.note();
+        assert!(!open.changed_on_disk());
+        std::fs::create_dir_all(picture.parent().unwrap()).unwrap();
+        std::fs::write(&picture, b"a picture").unwrap();
+        assert!(open.changed_on_disk());
+        open.note();
+        assert!(!open.changed_on_disk());
+        std::fs::write(engine::import::meta_path(&picture), b"{}").unwrap();
+        assert!(open.changed_on_disk());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

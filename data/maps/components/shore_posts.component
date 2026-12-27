@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "shore_posts",
   "category": "harbour",
-  "model": "models/shore_posts.gltf",
+  "model": "models/shore_posts.glb",
   "mount": "ground",
   "behaviour": "posts"
 }

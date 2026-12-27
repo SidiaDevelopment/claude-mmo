@@ -1,16 +1,11 @@
 //! The models of the things of a map: what is drawn of them, and what their marks say.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::Path;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use engine::{
-    load_gltf_marks, load_gltf_sharing, Color, Context, Mark, Mesh, MeshData, ModelError, Pictures,
-    Sway, Vec3,
-};
+use assets::{Maker, Reader};
+use engine::{Color, Mark, Mesh, MeshData, ModelError, Sway, Vec3};
 
 use super::super::lamps;
 use super::super::rain_cover;
@@ -66,22 +61,24 @@ pub struct Wanted<'a> {
 
 type Key = (Arc<str>, Option<[u32; 3]>);
 
-/// All models of things that were needed so far.
+/// The models of the things of all maps that stand somewhere now. One is gone with the
+/// last scenery that has it, and is read again by the next that needs it.
 #[derive(Default)]
 pub struct Models {
-    known: RefCell<HashMap<Key, Rc<ThingModel>>>,
+    known: Mutex<HashMap<Key, Weak<ThingModel>>>,
     /// The shapes of all are kept, for whoever has to find what is under the mouse.
     pub shapes: bool,
 }
 
 impl Models {
-    /// In the order of `wanted`. What is not known yet is loaded.
+    /// In the order of `wanted`. What is not known yet is loaded. `files` notes all of
+    /// them: they are in use for as long as it is there.
     pub fn get(
         &self,
-        ctx: &Context,
-        (assets, pictures): (&Path, &Pictures),
+        gpu: &dyn Maker,
+        files: &Reader,
         wanted: &[Wanted],
-    ) -> Result<Vec<Rc<ThingModel>>, ModelError> {
+    ) -> Result<Vec<Arc<ThingModel>>, ModelError> {
         let key = |wanted: &Wanted| {
             let sway = wanted
                 .sway
@@ -94,36 +91,50 @@ impl Models {
             ..*wanted
         });
         let wanted: Vec<Wanted> = wanted.collect();
-        let mut known = self.known.borrow_mut();
-        let missing = wanted.iter().filter(|wanted| {
-            let model = known.get(&key(wanted));
-            model.is_none_or(|model| wanted.shape && model.shape.is_none())
-        });
-        let missing: Vec<Wanted> = missing.copied().collect();
-        for (model, wanted) in load(ctx, assets, pictures, &missing)?
-            .into_iter()
-            .zip(&missing)
-        {
-            known.insert(key(wanted), Rc::new(model));
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        known.retain(|_, model| model.strong_count() > 0);
+        let mut found: Vec<Option<Arc<ThingModel>>> = Vec::new();
+        for wanted in &wanted {
+            files.uses(wanted.model);
+            let model = known.get(&key(wanted)).and_then(Weak::upgrade);
+            found.push(model.filter(|model| !wanted.shape || model.shape.is_some()));
         }
-        let all = wanted.iter().filter_map(|w| known.get(&key(w)).cloned());
+        let missing = wanted
+            .iter()
+            .zip(&found)
+            .filter(|(_, model)| model.is_none());
+        let missing: Vec<Wanted> = missing.map(|(wanted, _)| *wanted).collect();
+        let mut loaded = load(gpu, files, &missing)?.into_iter().zip(&missing);
+        let all = found.into_iter().filter_map(|model| {
+            model.or_else(|| {
+                let (model, wanted) = loaded.next()?;
+                let model = Arc::new(model);
+                known.insert(key(wanted), Arc::downgrade(&model));
+                Some(model)
+            })
+        });
         Ok(all.collect())
     }
 
     /// Reads all of them again when they are needed next.
     pub fn forget(&self) {
-        self.known.borrow_mut().clear();
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        known.clear();
+    }
+
+    /// Reads those again whose files are `stale`, when they are needed next. Returns
+    /// whether there is one.
+    pub fn forget_files(&self, stale: impl Fn(&str) -> bool) -> bool {
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = known.len();
+        known.retain(|(model, _), _| !stale(model));
+        known.len() < before
     }
 }
 
 /// Loads models in this order, on all processor cores.
-fn load(
-    ctx: &Context,
-    assets: &Path,
-    pictures: &Pictures,
-    models: &[Wanted],
-) -> Result<Vec<ThingModel>, ModelError> {
-    let parsed = parse_all(assets, pictures, models)?;
+fn load(gpu: &dyn Maker, files: &Reader, models: &[Wanted]) -> Result<Vec<ThingModel>, ModelError> {
+    let parsed = parse_all(files, models)?;
     let models = parsed.into_iter().zip(models);
     let upload = |(Parsed { mut shape, marks }, wanted): (Parsed, &Wanted)| {
         let sway = &wanted.sway;
@@ -139,8 +150,8 @@ fn load(
             .map(Mark::position)
             .collect();
         let panes = panes(&shape, &windows);
-        let mesh = ctx.create_mesh(&shape)?;
-        let create = |mesh: Option<MeshData>| mesh.map(|m| ctx.create_mesh(&m)).transpose();
+        let mesh = gpu.create_mesh(&shape)?;
+        let create = |mesh: Option<MeshData>| mesh.map(|m| gpu.create_mesh(&m)).transpose();
         Ok(ThingModel {
             mesh: match sway {
                 Some(sway) => mesh.swaying(*sway),
@@ -158,11 +169,7 @@ fn load(
     models.map(upload).collect()
 }
 
-fn parse_all(
-    assets: &Path,
-    pictures: &Pictures,
-    models: &[Wanted],
-) -> Result<Vec<Parsed>, ModelError> {
+fn parse_all(files: &Reader, models: &[Wanted]) -> Result<Vec<Parsed>, ModelError> {
     let next = AtomicUsize::new(0);
     let done = Mutex::new(Vec::new());
     let work = || loop {
@@ -170,7 +177,7 @@ fn parse_all(
         let Some(wanted) = models.get(index) else {
             return;
         };
-        let parsed = parse(&assets.join(&**wanted.model), pictures);
+        let parsed = parse(files, wanted.model);
         let mut done = done.lock().unwrap_or_else(PoisonError::into_inner);
         done.push((index, parsed));
     };
@@ -185,10 +192,10 @@ fn parse_all(
     done.into_iter().map(|(_, parsed)| parsed).collect()
 }
 
-fn parse(file: &Path, pictures: &Pictures) -> Result<Parsed, ModelError> {
+fn parse(files: &Reader, file: &str) -> Result<Parsed, ModelError> {
     Ok(Parsed {
-        shape: load_gltf_sharing(file, pictures)?,
-        marks: load_gltf_marks(file)?,
+        shape: files.shape(file)?,
+        marks: files.marks(file)?,
     })
 }
 
@@ -251,7 +258,7 @@ mod tests {
             shape: false,
         });
         let wanted: Vec<Wanted> = wanted.collect();
-        let parsed = parse_all(&testing::assets(), &Pictures::default(), &wanted).unwrap();
+        let parsed = parse_all(&testing::reader(), &wanted).unwrap();
         for (model, wanted) in parsed.iter().zip(&wanted) {
             model.shape.validate().unwrap();
             let windows: Vec<Vec3> = model

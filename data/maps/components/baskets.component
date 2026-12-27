@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "baskets",
   "category": "vessels",
-  "model": "models/baskets.gltf",
+  "model": "models/baskets.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0.32, 0.195], "half": [0.604, 0.569], "height": 0.497, "soft": true }

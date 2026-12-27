@@ -13,6 +13,7 @@ use super::props::Textures;
 use super::scene_options::SceneOptions;
 use super::turf::{Sward, Turf, PLANT_RADIUS};
 use crate::weather::Shown;
+use assets::Maker;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum GrassLevel {
@@ -84,7 +85,7 @@ pub fn style(textures: &Textures) -> GrassStyle {
 
 impl Field {
     pub fn new(
-        ctx: &Context,
+        gpu: &dyn Maker,
         grass: &Grass,
         map: &MapDef,
         layout: &Layout,
@@ -103,7 +104,7 @@ impl Field {
         let turf = Turf::among(map, layout, near, rooted.clone());
         let swards = grow_all(&turf, &turf.squares());
         let grown = start.elapsed();
-        let patches = planted(ctx, grass, &swards)?;
+        let patches = planted(gpu, grass, &swards)?;
         let plants: usize = swards.iter().map(|(_, s)| s.plants.len()).sum();
         tracing::info!(map = map.key, plants, patches = patches.len(), ?grown, took = ?start.elapsed(), "planted the grass");
         Ok(Self {
@@ -116,7 +117,7 @@ impl Field {
     /// Lets it grow again where something was changed between these corners.
     pub fn regrow(
         &mut self,
-        ctx: &Context,
+        gpu: &dyn Maker,
         grass: &Grass,
         map: &MapDef,
         layout: &Layout,
@@ -134,7 +135,7 @@ impl Field {
         });
         let swards = grow_all(&turf, &squares);
         self.patches.retain(|(corner, _)| !squares.contains(corner));
-        self.patches.extend(planted(ctx, grass, &swards)?);
+        self.patches.extend(planted(gpu, grass, &swards)?);
         Ok(())
     }
 
@@ -169,13 +170,13 @@ impl Field {
 }
 
 fn planted(
-    ctx: &Context,
+    gpu: &dyn Maker,
     grass: &Grass,
     swards: &[(Vec2, Sward)],
 ) -> Result<Vec<(Vec2, GrassPatch)>, ModelError> {
     let patches = swards.iter();
     patches
-        .map(|(corner, sward)| Ok((*corner, ctx.create_grass_patch(grass, &sward.plants)?)))
+        .map(|(corner, sward)| Ok((*corner, gpu.create_grass_patch(grass, &sward.plants)?)))
         .collect()
 }
 

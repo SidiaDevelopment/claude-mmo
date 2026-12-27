@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "chicken_coop",
   "category": "market",
-  "model": "models/chicken_coop.gltf",
+  "model": "models/chicken_coop.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [0.7, 0.6], "height": 1.716 }

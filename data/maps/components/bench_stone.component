@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "bench_stone",
   "category": "market",
-  "model": "models/bench_stone.gltf",
+  "model": "models/bench_stone.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [0.75, 0.23], "height": 0.49, "soft": true }

@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "barrels_stack",
   "category": "market",
-  "model": "models/barrels_stack.gltf",
+  "model": "models/barrels_stack.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0.005], "half": [0.87, 0.475], "height": 1.395 }

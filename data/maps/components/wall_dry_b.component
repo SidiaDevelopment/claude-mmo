@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "wall_dry_b",
   "category": "fences",
-  "model": "models/wall_dry_b.gltf",
+  "model": "models/wall_dry_b.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [1, 0], "half": [1.28, 0.28], "height": 0.97 }

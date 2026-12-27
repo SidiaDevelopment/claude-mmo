@@ -40,6 +40,23 @@ pub fn load_gltf(path: impl AsRef<Path>) -> Result<MeshData, ModelError> {
     load_gltf_sharing(path, &Pictures::default())
 }
 
+/// Gives the bytes of a file that a model names: a picture, or the numbers
+/// of a `.gltf`. The path is from the folder of the model, with `/`.
+pub type Beside = Arc<dyn Fn(&str) -> std::io::Result<Vec<u8>> + Send + Sync>;
+
+/// The files beside a model that is itself a file.
+fn beside(model: &Path) -> Beside {
+    let folder = model.parent().unwrap_or(Path::new("")).to_owned();
+    Arc::new(move |name| std::fs::read(folder.join(name)))
+}
+
+fn read_model(path: &Path) -> Result<Vec<u8>, ModelError> {
+    std::fs::read(path).map_err(|source| ModelError::Gltf {
+        path: path.to_owned(),
+        source: gltf::Error::Io(source),
+    })
+}
+
 /// Pictures that several models have in common. Each file is read only once, and
 /// is only once in the memory of the graphics device: worth it for a whole village of
 /// models that are painted with the same few textures. Clones share the same
@@ -63,6 +80,29 @@ impl Pictures {
         };
         slot.get_or_init(read).clone()
     }
+
+    /// Lets go of the pictures that no model uses any more, so that they are
+    /// read again when the next one wants them. Without this call a picture
+    /// stays for as long as these `Pictures` do.
+    pub fn forget_unused(&self) {
+        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        known.retain(|_, slot| {
+            // Somebody is reading it right now, or it is broken: said once.
+            let Some(Some(picture)) = slot.get().filter(|_| Arc::strong_count(slot) == 1) else {
+                return true;
+            };
+            Arc::strong_count(picture) > 1
+        });
+    }
+
+    /// How many pictures are kept.
+    pub fn len(&self) -> usize {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 /// The same as [`load_gltf`], with the pictures that were read for other models.
@@ -72,9 +112,22 @@ pub fn load_gltf_sharing(
     pictures: &Pictures,
 ) -> Result<MeshData, ModelError> {
     let path = path.as_ref();
+    load_gltf_from(&read_model(path)?, path, &beside(path), pictures)
+}
+
+/// The same as [`load_gltf_sharing`] for a model that is not opened here:
+/// `bytes` are those of the `.glb` or `.gltf`, and `beside` gives the files
+/// it names. `path` is where the model would be: it names the model in
+/// messages, and the settings of its pictures are looked up beside it.
+pub fn load_gltf_from(
+    bytes: &[u8],
+    path: &Path,
+    beside: &Beside,
+    pictures: &Pictures,
+) -> Result<MeshData, ModelError> {
     let file = File {
         shared: pictures.clone(),
-        ..File::open(path)?
+        ..File::read(bytes, path, beside)?
     };
     read_static(&file).map_err(|reason| unsupported(path, reason))
 }
@@ -206,7 +259,16 @@ impl Mark {
 /// Needs no window or graphics device.
 pub fn load_gltf_marks(path: impl AsRef<Path>) -> Result<Vec<Mark>, ModelError> {
     let path = path.as_ref();
-    let file = File::open(path)?;
+    load_gltf_marks_from(&read_model(path)?, path, &beside(path))
+}
+
+/// The same as [`load_gltf_marks`] from bytes; see [`load_gltf_from`].
+pub fn load_gltf_marks_from(
+    bytes: &[u8],
+    path: &Path,
+    beside: &Beside,
+) -> Result<Vec<Mark>, ModelError> {
+    let file = File::read(bytes, path, beside)?;
     let mut marks = Vec::new();
     file.visit(|node, transform| {
         let empty = node.mesh().is_none() && node.camera().is_none();
@@ -232,7 +294,16 @@ pub fn load_gltf_marks(path: impl AsRef<Path>) -> Result<Vec<Mark>, ModelError> 
 /// this and uploads the result.
 pub fn load_animated_gltf(path: impl AsRef<Path>) -> Result<AnimatedModelData, ModelError> {
     let path = path.as_ref();
-    let file = File::open(path)?;
+    load_animated_gltf_from(&read_model(path)?, path, &beside(path))
+}
+
+/// The same as [`load_animated_gltf`] from bytes; see [`load_gltf_from`].
+pub fn load_animated_gltf_from(
+    bytes: &[u8],
+    path: &Path,
+    beside: &Beside,
+) -> Result<AnimatedModelData, ModelError> {
+    let file = File::read(bytes, path, beside)?;
     read_animated(&file).map_err(|reason| unsupported(path, reason))
 }
 
@@ -245,6 +316,8 @@ fn unsupported(path: &Path, reason: String) -> ModelError {
 
 struct File {
     path: PathBuf,
+    /// The files it names.
+    beside: Beside,
     document: gltf::Document,
     buffers: Vec<gltf::buffer::Data>,
     /// Pictures by their number in the file; `None` if they are broken.
@@ -256,19 +329,46 @@ struct File {
 
 impl File {
     fn open(path: &Path) -> Result<Self, ModelError> {
+        Self::read(&read_model(path)?, path, &beside(path))
+    }
+
+    /// `bytes`: of the model. `path`: where it is, or would be.
+    fn read(bytes: &[u8], path: &Path, beside: &Beside) -> Result<Self, ModelError> {
         let gltf_error = |source| ModelError::Gltf {
             path: path.to_owned(),
             source,
         };
-        let bytes = std::fs::read(path).map_err(|e| gltf_error(gltf::Error::Io(e)))?;
         // The parser indexes out of bounds on some files that refer to accessors
         // that do not exist. A broken model must not take the game down.
-        let parsed = std::panic::catch_unwind(|| gltf::Gltf::from_slice(&bytes))
+        let parsed = std::panic::catch_unwind(|| gltf::Gltf::from_slice(bytes))
             .map_err(|_| unsupported(path, "the file refers to data it does not contain".into()))?;
-        let gltf::Gltf { document, blob } = parsed.map_err(gltf_error)?;
-        let buffers = gltf::import_buffers(&document, path.parent(), blob).map_err(gltf_error)?;
+        let gltf::Gltf { document, mut blob } = parsed.map_err(gltf_error)?;
+        let mut buffers = Vec::new();
+        for buffer in document.buffers() {
+            let source = buffer.source();
+            let data = match source {
+                // A file of its own, as a `.gltf` has it.
+                gltf::buffer::Source::Uri(uri) if !uri.contains(':') => {
+                    let mut data = beside(&percent_decoded(uri))
+                        .map_err(|e| gltf_error(gltf::Error::Io(e)))?;
+                    data.resize(data.len().next_multiple_of(4), 0);
+                    gltf::buffer::Data(data)
+                }
+                _ => gltf::buffer::Data::from_source_and_blob(source, None, &mut blob)
+                    .map_err(gltf_error)?,
+            };
+            if data.len() < buffer.length() {
+                return Err(gltf_error(gltf::Error::BufferLength {
+                    buffer: buffer.index(),
+                    expected: buffer.length(),
+                    actual: data.len(),
+                }));
+            }
+            buffers.push(data);
+        }
         Ok(Self {
             path: path.to_owned(),
+            beside: beside.clone(),
             document,
             buffers,
             images: RefCell::default(),
@@ -283,14 +383,15 @@ impl File {
         let mut images = self.images.borrow_mut();
         let entry = images.entry(image.index());
         let texture = entry.or_insert_with(|| {
-            let (source, file) = match image.source() {
+            let (source, name) = match image.source() {
                 gltf::image::Source::Uri { uri, .. } if !uri.starts_with("data:") => {
-                    let folder = self.path.parent().unwrap_or(Path::new(""));
-                    (uri, Some(folder.join(uri)))
+                    (uri, Some(percent_decoded(uri)))
                 }
                 _ => ("embedded", None),
             };
-            let read = || match self.read_image(image, file.as_deref()) {
+            let folder = self.path.parent().unwrap_or(Path::new(""));
+            let file = name.as_ref().map(|name| folder.join(name));
+            let read = || match self.read_image(image, name.as_deref()) {
                 Ok(texture) => Some(Arc::new(texture)),
                 Err(reason) => {
                     let model = self.path.display();
@@ -306,12 +407,35 @@ impl File {
         texture.clone()
     }
 
-    /// `file`: where the picture is, if it is a file of its own.
+    /// `name`: where the picture is from the folder of the model, if it is a
+    /// file of its own. Such a picture is not decoded here.
     fn read_image(
         &self,
         image: &gltf::Image<'_>,
-        file: Option<&Path>,
+        name: Option<&str>,
     ) -> Result<TextureData, String> {
+        if let Some(name) = name {
+            // Only what the file says it is, by its kind or by its name.
+            let known = match image.source() {
+                gltf::image::Source::Uri { mime_type, .. } => match mime_type {
+                    Some(kind) => ["image/png", "image/jpeg"].contains(&kind),
+                    None => {
+                        let ending = name.rsplit('.').next();
+                        ending.is_some_and(|e| ["png", "jpg", "jpeg"].contains(&e))
+                    }
+                },
+                gltf::image::Source::View { .. } => false,
+            };
+            if !known || name.contains(':') {
+                return Err("neither a PNG nor a JPEG file beside the model".into());
+            }
+            let folder = self.path.parent().unwrap_or(Path::new(""));
+            let bytes = (self.beside)(name).map_err(|e| e.to_string())?;
+            let (beside, owned) = (self.beside.clone(), name.to_owned());
+            let again = move || beside(&owned);
+            return TextureData::of_file(&bytes, &folder.join(name), again)
+                .map_err(|e| e.to_string());
+        }
         // The gltf crate panics if the picture lies outside of its buffer.
         if let gltf::image::Source::View { view, .. } = image.source() {
             let end = view.offset().checked_add(view.length());
@@ -323,8 +447,9 @@ impl File {
                 return Err("the picture reaches past the end of its data".into());
             }
         }
-        let base = Some(self.path.parent().unwrap_or(Path::new("")));
-        // It also panics on a file name that is not valid text.
+        // Inside the model: the folder is only there because the library
+        // wants one.
+        let base = Some(Path::new(""));
         let read = std::panic::AssertUnwindSafe(|| {
             gltf::image::Data::from_source(image.source(), base, &self.buffers)
         });
@@ -332,11 +457,7 @@ impl File {
             .map_err(|_| "the picture cannot be read".to_owned())?
             .map_err(|e| e.to_string())?;
         let (width, height, pixels) = (data.width, data.height, rgba8(&data));
-        match file {
-            Some(file) => TextureData::imported(width, height, pixels, file),
-            None => TextureData::new(width, height, pixels),
-        }
-        .map_err(|e| e.to_string())
+        TextureData::new(width, height, pixels).map_err(|e| e.to_string())
     }
 
     /// The textures of a primitive and where on them the vertices are. `None`
@@ -434,6 +555,7 @@ impl File {
             detail,
             ..Material::new(texture)
         };
+        crate::render::decode_ahead(&material);
         Some((material, uv))
     }
 
@@ -812,27 +934,7 @@ fn rgba8(image: &gltf::image::Data) -> Vec<u8> {
         Format::R32G32B32FLOAT => (3, 4),
         Format::R32G32B32A32FLOAT => (4, 4),
     };
-    let channel = |pixel: &[u8], i: usize| match bytes {
-        1 => pixel[i],
-        2 => u16::from_ne_bytes([pixel[i * 2], pixel[i * 2 + 1]]).to_be_bytes()[0],
-        _ => {
-            let at = i * 4;
-            let value = [pixel[at], pixel[at + 1], pixel[at + 2], pixel[at + 3]];
-            (f32::from_ne_bytes(value) * 255.0 + 0.5) as u8
-        }
-    };
-    let pixels = image.pixels.chunks_exact(channels * bytes);
-    pixels
-        .flat_map(|pixel| {
-            let c = |i| channel(pixel, i);
-            match channels {
-                1 => [c(0), c(0), c(0), 255],
-                2 => [c(0), c(0), c(0), c(1)],
-                3 => [c(0), c(1), c(2), 255],
-                _ => [c(0), c(1), c(2), c(3)],
-            }
-        })
-        .collect()
+    crate::import::rgba8(channels, bytes, &image.pixels)
 }
 
 /// Whether the factors alone ask for highlights. Exporters write a roughness of
@@ -1020,5 +1122,15 @@ fn with_flat_normals(part: &Part) -> Part {
     Part {
         mesh,
         sources: old.indices.clone(),
+    }
+}
+
+impl Pictures {
+    /// Lets go of the pictures whose files have changed, used or not:
+    /// `changed` says which. The next model that wants one reads it again;
+    /// whoever has the old picture keeps it.
+    pub fn forget_changed(&self, changed: impl Fn(&Path) -> bool) {
+        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        known.retain(|file, _| !changed(file));
     }
 }

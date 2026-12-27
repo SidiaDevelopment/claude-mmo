@@ -4,6 +4,6 @@
   "kind": "map",
   "name": "sign_alchemist",
   "category": "market",
-  "model": "models/sign_alchemist.gltf",
+  "model": "models/sign_alchemist.glb",
   "mount": "hung"
 }

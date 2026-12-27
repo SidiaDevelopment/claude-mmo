@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "statue",
   "category": "market",
-  "model": "models/statue.gltf",
+  "model": "models/statue.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [0.75, 0.75], "height": 3.2 }

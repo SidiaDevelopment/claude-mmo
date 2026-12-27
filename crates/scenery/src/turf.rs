@@ -379,7 +379,7 @@ mod tests {
     /// Calls `check` with the turf of each map.
     fn on_each_map(check: impl Fn(&Turf, &Plan)) {
         let data = testing::lands();
-        let textures = Textures::load(&testing::assets()).unwrap();
+        let textures = Textures::load(&testing::reader()).unwrap();
         for map in &data.maps {
             let layout = Layout::of(map);
             let plan = Plan::new(map, &layout, &textures);
@@ -433,7 +433,7 @@ mod tests {
     fn in_a_town_it_grows_where_the_ground_is_free() {
         let map = testing::lands().maps["town"].clone();
         let layout = Layout::of(&map);
-        let textures = Textures::load(&testing::assets()).unwrap();
+        let textures = Textures::load(&testing::reader()).unwrap();
         let plan = Plan::new(&map, &layout, &textures);
         let turf = Turf::new(&map, &layout, &plan.floors[0], &plan.objects);
         let mut count = 0;

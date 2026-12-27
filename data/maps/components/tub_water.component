@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "tub_water",
   "category": "vessels",
-  "model": "models/tub_water.gltf",
+  "model": "models/tub_water.glb",
   "mount": "ground",
   "solid": [
     { "shape": "cylinder", "center": [0, 0], "radius": 0.42, "height": 0.4, "soft": true }

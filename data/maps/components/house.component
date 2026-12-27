@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "house",
   "category": "buildings",
-  "model": "models/house.gltf",
+  "model": "models/house.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [5, 4], "height": 6.32 }

@@ -88,7 +88,7 @@ fn a_new_map_can_be_played() {
 #[test]
 fn solids_follow_their_thing() {
     let component = r#"{ "component": 1, "id": "be4c0000-0000-4000-8000-000000000001", "kind": "map", "name": "bench", "category": "market",
-        "model": "models/bench.gltf",
+        "model": "models/bench.glb",
         "solid": [{ "shape": "box", "center": [2, 0], "half": [1, 0.5], "yaw": 10, "height": 1.5 },
                   { "shape": "cylinder", "center": [0, 1], "radius": 0.5, "height": 1 }],
         "marks": [{ "key": "seat", "kind": "seat", "at": [0, 1], "yaw": 180 }] }"#;

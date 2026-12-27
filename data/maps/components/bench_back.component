@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "bench_back",
   "category": "market",
-  "model": "models/bench_back.gltf",
+  "model": "models/bench_back.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, -0.046], "half": [0.8, 0.259], "height": 0.926 }

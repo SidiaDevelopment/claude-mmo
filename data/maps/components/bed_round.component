@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "bed_round",
   "category": "plants",
-  "model": "models/bed_round.gltf",
+  "model": "models/bed_round.glb",
   "mount": "ground",
   "sway": [0.5, 0.01, 0.2],
   "solid": [

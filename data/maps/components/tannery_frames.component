@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "tannery_frames",
   "category": "buildings",
-  "model": "models/tannery_frames.gltf",
+  "model": "models/tannery_frames.glb",
   "mount": "ground",
   "bare": [[-2.6, -0.6], [2.6, 0.6]],
   "marks": [

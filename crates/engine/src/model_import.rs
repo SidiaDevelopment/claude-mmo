@@ -75,7 +75,152 @@ pub(crate) struct Imported {
 
 /// `parts` lie one after the other and cover all of `indices`; each is put in
 /// order by itself. `levels`: whether the mesh may get coarser levels.
+///
+/// What comes out is kept in the import cache, if there is one: for the town
+/// it takes seconds to make and milliseconds to read.
 pub(crate) fn import(
+    vertices: &[Vertex],
+    skin: Option<&[SkinVertex]>,
+    indices: &[u32],
+    parts: &[Range<u32>],
+    levels: bool,
+) -> Imported {
+    let Some(cache) = crate::import::cache() else {
+        return make(vertices, skin, indices, parts, levels);
+    };
+    let key = key_of(vertices, skin, indices, parts, levels);
+    if let Some(kept) = kept(&cache, key, parts.len()) {
+        return kept;
+    }
+    let made = make(vertices, skin, indices, parts, levels);
+    keep(&cache, key, &made);
+    made
+}
+
+/// Changes with what [`make`] does and with the layout of a kept mesh.
+pub(crate) const VERSION: u32 = 1;
+pub(crate) const MAGIC: &[u8; 4] = b"MMOM";
+
+fn key_of(
+    vertices: &[Vertex],
+    skin: Option<&[SkinVertex]>,
+    indices: &[u32],
+    parts: &[Range<u32>],
+    levels: bool,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let skin: Option<&[u8]> = skin.map(bytemuck::cast_slice);
+    let vertices: &[u8] = bytemuck::cast_slice(vertices);
+    (VERSION, vertices, skin, indices, parts, levels).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Where a mesh is kept, from the folder of the import.
+fn name_of(key: u64) -> String {
+    format!("meshes/{key:016x}.mesh")
+}
+
+fn file_of(cache: &std::path::Path, key: u64) -> std::path::PathBuf {
+    cache.join(name_of(key))
+}
+
+/// A mesh that was imported before. `None` also if the file is not whole.
+fn kept(cache: &std::path::Path, key: u64, parts: usize) -> Option<Imported> {
+    crate::import::kept_file(cache, &name_of(key), |bytes| read_kept(&bytes, parts))
+}
+
+fn read_kept(bytes: &[u8], parts: usize) -> Option<Imported> {
+    let mut rest = bytes;
+    let mut take = |len: usize| {
+        let (part, after) = rest.split_at_checked(len)?;
+        rest = after;
+        Some(part)
+    };
+    fn number<'a>(take: &mut impl FnMut(usize) -> Option<&'a [u8]>) -> Option<u32> {
+        Some(u32::from_le_bytes(take(4)?.try_into().ok()?))
+    }
+    if take(4)? != MAGIC || number(&mut take)? != VERSION {
+        return None;
+    }
+    let vertex_count = number(&mut take)? as usize;
+    let skinned = number(&mut take)? != 0;
+    let index_count = number(&mut take)? as usize;
+    let level_count = number(&mut take)? as usize;
+    let vertices = take(vertex_count.checked_mul(size_of::<Vertex>())?)?;
+    let vertices: Vec<Vertex> = bytemuck::pod_collect_to_vec(vertices);
+    let skin = if skinned {
+        let skin = take(vertex_count.checked_mul(size_of::<SkinVertex>())?)?;
+        Some(bytemuck::pod_collect_to_vec(skin))
+    } else {
+        None
+    };
+    let indices: Vec<u32> = bytemuck::pod_collect_to_vec(take(index_count.checked_mul(4)?)?);
+    if indices.iter().any(|i| *i as usize >= vertex_count) {
+        return None;
+    }
+    let mut levels = Vec::new();
+    for _ in 0..level_count {
+        let error = f32::from_le_bytes(take(4)?.try_into().ok()?);
+        let mut ranges = Vec::new();
+        for _ in 0..parts {
+            let (start, end) = (number(&mut take)?, number(&mut take)?);
+            if start > end || end as usize > index_count {
+                return None;
+            }
+            ranges.push(start..end);
+        }
+        levels.push(Level {
+            parts: ranges,
+            error,
+        });
+    }
+    (!levels.is_empty() && rest.is_empty()).then_some(Imported {
+        vertices,
+        skin,
+        indices,
+        levels,
+    })
+}
+
+/// Keeps an imported mesh. If that fails it is made again next time.
+fn keep(cache: &std::path::Path, key: u64, mesh: &Imported) {
+    let mut bytes = Vec::new();
+    bytes.extend(MAGIC);
+    let counts = [
+        VERSION,
+        mesh.vertices.len() as u32,
+        u32::from(mesh.skin.is_some()),
+        mesh.indices.len() as u32,
+        mesh.levels.len() as u32,
+    ];
+    bytes.extend(counts.iter().flat_map(|n| n.to_le_bytes()));
+    bytes.extend(bytemuck::cast_slice::<_, u8>(&mesh.vertices));
+    if let Some(skin) = &mesh.skin {
+        bytes.extend(bytemuck::cast_slice::<_, u8>(skin));
+    }
+    bytes.extend(bytemuck::cast_slice::<_, u8>(&mesh.indices));
+    for level in &mesh.levels {
+        bytes.extend(level.error.to_le_bytes());
+        for part in &level.parts {
+            bytes.extend(part.start.to_le_bytes());
+            bytes.extend(part.end.to_le_bytes());
+        }
+    }
+    let file = file_of(cache, key);
+    // Written beside it first: another program may read at the same time.
+    let new = file.with_extension(format!("{}.new", std::process::id()));
+    let written = file
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&new, bytes))
+        .and_then(|()| std::fs::rename(&new, &file));
+    if written.is_err() {
+        let _ = std::fs::remove_file(new);
+    }
+}
+
+fn make(
     vertices: &[Vertex],
     skin: Option<&[SkinVertex]>,
     indices: &[u32],
@@ -408,6 +553,41 @@ impl ImportStats {
 mod tests {
     use super::*;
     use crate::{TextureData, TexturedPart};
+
+    #[test]
+    fn an_imported_mesh_is_kept_and_read_as_it_was() {
+        let cache = std::env::temp_dir().join(format!("mmo-meshes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cache);
+        let corner = |x: f32, z: f32| Vertex {
+            position: [x, 0.0, z],
+            normal: [0.0, 1.0, 0.0],
+            ..Vertex::default()
+        };
+        let vertices = [
+            corner(0.0, 0.0),
+            corner(1.0, 0.0),
+            corner(0.0, 1.0),
+            corner(1.0, 1.0),
+        ];
+        let skin = [SkinVertex::rigid(0); 4];
+        let (indices, parts) = ([0, 1, 2, 2, 1, 3], [0..3, 3..6]);
+        let made = make(&vertices, Some(&skin), &indices, &parts, true);
+        let key = key_of(&vertices, Some(&skin), &indices, &parts, true);
+        assert!(kept(&cache, key, 2).is_none());
+        keep(&cache, key, &made);
+        let read = kept(&cache, key, 2).unwrap();
+        assert_eq!(
+            (&read.vertices, &read.skin, &read.indices, &read.levels),
+            (&made.vertices, &made.skin, &made.indices, &made.levels)
+        );
+        // Another mesh has another key; a file that is cut off is not used.
+        assert_ne!(key, key_of(&vertices, None, &indices, &parts, true));
+        let file = file_of(&cache, key);
+        let bytes = std::fs::read(&file).unwrap();
+        std::fs::write(&file, &bytes[..bytes.len() - 3]).unwrap();
+        assert!(kept(&cache, key, 2).is_none());
+        std::fs::remove_dir_all(cache).unwrap();
+    }
 
     /// The triangles of a part as their corners, whatever order they and the
     /// vertices are in.

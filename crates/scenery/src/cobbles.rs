@@ -11,7 +11,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use engine::{Color, Context, Displacement, Mat4, Material, Mesh, MeshData, ModelError};
@@ -20,6 +20,7 @@ use engine::{Vec2, Vec3};
 use super::ground::{self, Block, Floor, Ground, BLOCK, FINE};
 use super::land::{self, Land};
 use super::layout::Layout;
+use assets::Maker;
 
 /// Vertices along each of the ground's finer squares: 5 cm apart.
 const SPLIT: u32 = 8;
@@ -68,7 +69,7 @@ impl Sink {
 }
 
 pub struct Cobbles {
-    layout: Rc<Layout>,
+    layout: Arc<Layout>,
     material: Material,
     sink: Sink,
     /// The sunk ground, and what is known about it. Also keeps the textures of
@@ -87,8 +88,8 @@ struct Tile {
 impl Cobbles {
     /// `grounds`: with their maps, all with the same material.
     pub fn new(
-        ctx: &Context,
-        layout: Rc<Layout>,
+        gpu: &dyn Maker,
+        layout: Arc<Layout>,
         grounds: Vec<(MeshData, Floor)>,
     ) -> Result<Option<Self>, ModelError> {
         let first = grounds.first().and_then(|(mesh, _)| mesh.textured.first());
@@ -99,7 +100,7 @@ impl Cobbles {
         let grounds = grounds.into_iter().map(|(mut mesh, floor)| {
             sink.apply(&mut mesh);
             let pieces = ground::pieces(&mesh).into_iter();
-            let pieces = pieces.map(|(at, piece)| Ok((at, ctx.create_mesh(&piece)?)));
+            let pieces = pieces.map(|(at, piece)| Ok((at, gpu.create_mesh(&piece)?)));
             Ok((pieces.collect::<Result<_, _>>()?, floor))
         });
         Ok(Some(Self {
@@ -115,8 +116,8 @@ impl Cobbles {
     /// `pieces`: each for the grounds in their order. `areas`: where exactly it is another.
     pub fn replace(
         &mut self,
-        ctx: &Context,
-        layout: Rc<Layout>,
+        gpu: &dyn Maker,
+        layout: Arc<Layout>,
         pieces: &[(Block, [Ground; 2])],
         areas: &[(Vec2, Vec2)],
     ) -> Result<(), ModelError> {
@@ -129,7 +130,7 @@ impl Cobbles {
                 }
                 let mut mesh = ground.mesh.clone();
                 self.sink.apply(&mut mesh);
-                meshes.insert(*at, ctx.create_mesh(&mesh)?);
+                meshes.insert(*at, gpu.create_mesh(&mesh)?);
             }
         }
         self.layout = layout;
@@ -288,13 +289,13 @@ mod tests {
 
     fn material(textures: &Textures) -> Material {
         let mut mesh = MeshData::cuboid(Vec3::ONE).textured(ground::material(textures, false));
-        Surfaces::load(&testing::assets()).apply(textures, &mut mesh);
+        Surfaces::load(&testing::reader()).apply(textures, &mut mesh);
         mesh.textured.remove(0).material
     }
 
     #[test]
     fn tiles_lie_in_the_plane_of_the_ground_and_leave_out_only_grass() {
-        let textures = Textures::load(&testing::assets()).unwrap();
+        let textures = Textures::load(&testing::reader()).unwrap();
         let sink = Sink::of(&material(&textures));
         assert!(sink.0[1] > sink.0[0] && sink.0[0] > 0.0);
         let map = &testing::lands().maps["town"];
@@ -344,7 +345,7 @@ mod tests {
 
     #[test]
     fn stones_stay_below_the_rings_on_the_ground() {
-        let textures = Textures::load(&testing::assets()).unwrap();
+        let textures = Textures::load(&testing::reader()).unwrap();
         let material = material(&textures);
         for layer in &material.layers {
             let height = layer.detail.height.as_ref().unwrap();
@@ -358,7 +359,7 @@ mod tests {
 
     #[test]
     fn without_height_maps_the_ground_stays_where_it_is() {
-        let textures = Textures::load(&testing::assets()).unwrap();
+        let textures = Textures::load(&testing::reader()).unwrap();
         let sink = Sink::of(&ground::material(&textures, false));
         assert_eq!(sink.at([1.0, 1.0]), 0.0);
     }

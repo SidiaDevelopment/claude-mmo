@@ -6,11 +6,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::Context as _;
+use assets::{Maker, Reader};
 use engine::glam::Vec3Swizzles;
 use engine::{
-    boat_rim, load_gltf, load_gltf_marks, Color, Context, Detail, Floating, Hull, InlandWater,
-    Mark, Mat4, Material, Mesh, MeshData, ModelError, Mooring, Quat, Shore, TextureData, Vec2,
-    Vec3, Water, WaterObstacle, WaterQuality,
+    boat_rim, Color, Context, Detail, Floating, Hull, InlandWater, Mark, Mat4, Material, Mesh,
+    MeshData, ModelError, Mooring, Quat, Shore, TextureData, Vec2, Vec3, Water, WaterObstacle,
+    WaterQuality,
 };
 use gamedata::map::component::Behaviour;
 use gamedata::map::place::Placed;
@@ -18,7 +19,6 @@ use serde::Deserialize;
 
 use super::coast::Coast;
 use super::lamps::{self, Lantern};
-use super::props::Props;
 use super::things::transform;
 use super::{rain_cover, Scatter};
 
@@ -126,15 +126,14 @@ pub struct Seaside {
 impl ShoreScene {
     /// `things`: all of the map.
     pub fn new(
-        ctx: &Context,
-        props: &Props,
+        gpu: &dyn Maker,
+        files: &Reader,
         coast: &Coast,
         things: &[Placed],
     ) -> anyhow::Result<Self> {
         let heights: HeightFile = serde_json::from_str(HEIGHTS)?;
         let level = heights.water_level;
-        let models = props.assets.join("models");
-        let load = |name: &str| load_gltf(models.join(format!("{name}.gltf")));
+        let load = |name: &str| files.shape(&format!("models/{name}.glb"));
         let that_do = |what: fn(Behaviour) -> bool| {
             let things = things.iter().filter(move |t| t.behaviour.is_some_and(what));
             things.filter_map(|thing| Some((thing, thing.model.as_deref()?)))
@@ -144,9 +143,9 @@ impl ShoreScene {
         let mut pier = pier
             .map(|(thing, model)| {
                 anyhow::Ok(Pier {
-                    model: load_gltf(props.assets.join(model))?,
+                    model: files.shape(model)?,
                     at: transform(thing),
-                    marks: load_gltf_marks(props.assets.join(model))?,
+                    marks: files.marks(model)?,
                 })
             })
             .transpose()?;
@@ -158,11 +157,11 @@ impl ShoreScene {
             roof = Some((Arc::new(rain_cover::shape(&pier.model)), pier.at));
             // The marks say where the lights are: both lanterns are one glass.
             if let Some(mesh) = lamps::split_glass(&mut pier.model) {
-                glass = Some((ctx.create_mesh(&mesh)?, pier.at));
+                glass = Some((gpu.create_mesh(&mesh)?, pier.at));
             }
             let at_posts = WaterObstacle::from_mesh(&pier.model, pier.at, level, POST_FOAM, 0.0);
             obstacles.extend(at_posts);
-            drawn.push((ctx.create_mesh(&pier.model)?, vec![pier.at]));
+            drawn.push((gpu.create_mesh(&pier.model)?, vec![pier.at]));
         }
         let marked = |begin: &str| pier.as_ref().map_or_else(Vec::new, |p| p.marked(begin));
         let lanterns = marked("lantern_").into_iter().map(|place| Lantern {
@@ -176,21 +175,21 @@ impl ShoreScene {
             Some(pier) => boardwalk(coast, &pier.model),
             None => boardwalk(coast, &load("pier")?),
         };
-        drawn.push((ctx.create_mesh(&walk)?, vec![Mat4::IDENTITY]));
+        drawn.push((gpu.create_mesh(&walk)?, vec![Mat4::IDENTITY]));
         let edge = Mat4::from_translation(Vec3::Z * coast.edge);
-        drawn.push((ctx.create_mesh(&sea_floor())?, vec![edge]));
+        drawn.push((gpu.create_mesh(&sea_floor())?, vec![edge]));
         for name in BEACH {
             let mut piece = load(name)?;
             if name == MIDDLE {
                 make_way(&mut piece, coast);
             }
-            drawn.push((ctx.create_mesh(&piece)?, vec![edge]));
+            drawn.push((gpu.create_mesh(&piece)?, vec![edge]));
         }
         let outer = (0..OUTER_PIECES).flat_map(|i| {
             let out = OUTER_FROM + OUTER_LENGTH * i as f32;
             [-out, out].map(|x| edge * Mat4::from_translation(Vec3::X * x))
         });
-        drawn.push((ctx.create_mesh(&load(OUTER)?)?, outer.collect()));
+        drawn.push((gpu.create_mesh(&load(OUTER)?)?, outer.collect()));
 
         let mut in_waves: BTreeMap<&str, Vec<(Mat4, Breaking)>> = BTreeMap::new();
         for (thing, model) in that_do(|b| breaking(b).is_some()) {
@@ -199,7 +198,7 @@ impl ShoreScene {
             in_waves.entry(model).or_default().extend(places);
         }
         for (model, places) in in_waves {
-            let model = load_gltf(props.assets.join(model))?;
+            let model = files.shape(model)?;
             for (at, (foam, spray)) in places {
                 obstacles.extend(WaterObstacle::from_mesh(&model, at, level, foam, spray));
             }
@@ -212,21 +211,21 @@ impl ShoreScene {
                 continue;
             }
             let (place, yaw) = (Vec3::from(thing.at), thing.yaw.to_radians());
-            let marks = load_gltf_marks(props.assets.join(model))?;
-            let model = load_gltf(props.assets.join(model))?;
+            let marks = files.marks(model)?;
+            let model = files.shape(model)?;
             let floating = moored(&marks, place, yaw, &posts);
             let rim = boat_rim(&model);
             hulls.push(place.xz());
             boats.push(Boat {
                 outline: WaterObstacle::from_rim(&rim, HULL_FOAM),
                 rim,
-                mesh: ctx.create_mesh(&model)?,
+                mesh: gpu.create_mesh(&model)?,
                 floating,
                 yaw,
             });
         }
 
-        let picture = std::fs::read(models.join("beach.height.png"))?;
+        let picture = files.bytes("models/beach.height.png")?;
         let mut water = sea(coast, &heights, &picture)?;
         water.obstacles = obstacles.into();
         let shore = water.shore.clone().context("the sea has no shore")?;
@@ -243,9 +242,9 @@ impl ShoreScene {
             lanterns: lanterns.collect(),
             roof,
             boats: RefCell::new(boats),
-            rope: ctx.create_mesh(&rope_piece())?,
+            rope: gpu.create_mesh(&rope_piece())?,
             water,
-            flat: ctx.create_mesh(&flat_sea(level))?,
+            flat: gpu.create_mesh(&flat_sea(level))?,
             flat_inland: None,
             time: Cell::new(None),
             made_of: things.iter().filter(|t| belongs(t)).cloned().collect(),
@@ -609,8 +608,8 @@ mod tests {
     fn the_models_of_the_beach_are_there() {
         let _: HeightFile = serde_json::from_str(HEIGHTS).unwrap();
         for name in BEACH.into_iter().chain([OUTER]) {
-            let file = testing::assets().join(format!("models/{name}.gltf"));
-            assert!(file.is_file(), "{name}");
+            let file = format!("models/{name}.glb");
+            assert!(testing::reader().exists(&file), "{name}");
         }
     }
 
@@ -635,8 +634,8 @@ mod tests {
     fn boats_stay_at_the_pier_and_out_of_it() {
         let map = &testing::data().maps["town"];
         let coast = &Coast::of(map).unwrap();
-        let models = testing::assets().join("models");
-        let picture = std::fs::read(models.join("beach.height.png")).unwrap();
+        let files = testing::reader();
+        let picture = files.bytes("models/beach.height.png").unwrap();
         let heights: HeightFile = serde_json::from_str(HEIGHTS).unwrap();
         let waves = sea(coast, &heights, &picture).unwrap().waves(Vec2::X);
         let place = |name: &str| {
@@ -646,7 +645,7 @@ mod tests {
                 .unwrap();
             (Vec3::from(thing.at), thing.yaw.to_radians())
         };
-        let marks = |name: &str| load_gltf_marks(models.join(format!("{name}.gltf"))).unwrap();
+        let marks = |name: &str| files.marks(&format!("models/{name}.glb")).unwrap();
         let (pier, _) = place("pier");
         let posts = marks("pier");
         let posts = posts.iter().filter(|m| m.name.starts_with("moor_"));
@@ -695,7 +694,7 @@ mod tests {
     #[test]
     fn the_boardwalk_is_level_and_as_wide_as_the_pier() {
         let coast = &Coast::of(&testing::data().maps["town"]).unwrap();
-        let pier = load_gltf(testing::assets().join("models/pier.gltf")).unwrap();
+        let pier = testing::reader().shape("models/pier.glb").unwrap();
         let walk = boardwalk(coast, &pier);
         walk.validate().unwrap();
         let (low, high) = walk.bounds().unwrap();

@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "shrub_round",
   "category": "plants",
-  "model": "models/shrub_round.gltf",
+  "model": "models/shrub_round.glb",
   "mount": "ground",
   "sway": [0.25, 0.015, 0],
   "solid": [

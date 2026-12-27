@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "anchor",
   "category": "harbour",
-  "model": "models/anchor.gltf",
+  "model": "models/anchor.glb",
   "mount": "ground",
   "bare": [[-0.611, -1.488], [0.824, -0.005]]
 }

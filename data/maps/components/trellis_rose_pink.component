@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "trellis_rose_pink",
   "category": "plants",
-  "model": "models/trellis_rose_pink.gltf",
+  "model": "models/trellis_rose_pink.glb",
   "mount": "wall",
   "sway": [0, 0.01, 0]
 }

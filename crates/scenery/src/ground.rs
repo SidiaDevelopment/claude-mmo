@@ -569,7 +569,7 @@ mod tests {
 
     #[test]
     fn there_are_no_gaps_and_every_side_has_a_neighbour() {
-        let textures = Textures::load(&testing::assets()).unwrap();
+        let textures = Textures::load(&testing::reader()).unwrap();
         let data = testing::lands();
         for map in &data.maps {
             let parts = create(&textures, map, &Layout::of(map), 70.0);
@@ -616,7 +616,7 @@ mod tests {
 
     #[test]
     fn a_piece_that_is_laid_again_is_the_same() {
-        let textures = Textures::load(&testing::assets()).unwrap();
+        let textures = Textures::load(&testing::reader()).unwrap();
         let data = testing::lands();
         for map in &data.maps {
             let layout = Layout::of(map);

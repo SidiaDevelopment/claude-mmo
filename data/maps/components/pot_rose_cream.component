@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "pot_rose_cream",
   "category": "vessels",
-  "model": "models/pot_rose_cream.gltf",
+  "model": "models/pot_rose_cream.glb",
   "mount": "ground",
   "sway": [0.5, 0.01, 0.344],
   "solid": [

@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "table_round",
   "category": "market",
-  "model": "models/table_round.gltf",
+  "model": "models/table_round.glb",
   "mount": "ground",
   "solid": [
     { "shape": "cylinder", "center": [0, 0], "radius": 0.55, "height": 0.86, "soft": true }

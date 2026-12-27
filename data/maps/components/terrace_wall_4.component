@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "terrace_wall_4",
   "category": "buildings",
-  "model": "models/terrace_wall_4.gltf",
+  "model": "models/terrace_wall_4.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [2, 0.4], "height": 2.01 }

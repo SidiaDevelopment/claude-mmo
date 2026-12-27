@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "barrel",
   "category": "vessels",
-  "model": "models/barrel.gltf",
+  "model": "models/barrel.glb",
   "mount": "ground",
   "solid": [
     { "shape": "cylinder", "center": [0, 0], "radius": 0.36, "height": 0.95, "soft": true }

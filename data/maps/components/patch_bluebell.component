@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "patch_bluebell",
   "category": "plants",
-  "model": "models/patch_bluebell.gltf",
+  "model": "models/patch_bluebell.glb",
   "mount": "ground",
   "sway": [0.5, 0.01, 0]
 }

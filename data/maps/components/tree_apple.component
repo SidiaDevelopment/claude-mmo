@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "tree_apple",
   "category": "plants",
-  "model": "models/tree_apple.gltf",
+  "model": "models/tree_apple.glb",
   "mount": "ground",
   "sway": [0.12, 0.02, 0],
   "solid": [

@@ -5,7 +5,7 @@
   "name": "mill_sails",
   "title": "Sails of the mill",
   "category": "buildings",
-  "model": "models/mill_sails.gltf",
+  "model": "models/mill_sails.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [6, 0.4], "height": 5.556 }

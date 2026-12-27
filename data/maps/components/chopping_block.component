@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "chopping_block",
   "category": "market",
-  "model": "models/chopping_block.gltf",
+  "model": "models/chopping_block.glb",
   "mount": "ground",
   "solid": [
     { "shape": "cylinder", "center": [0, 0], "radius": 0.28, "height": 0.939, "soft": true }

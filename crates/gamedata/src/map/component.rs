@@ -229,7 +229,7 @@ impl Component {
             return Some("the title is empty; leave it out instead".into());
         }
         if self.model.as_deref().is_some_and(|m| !is_asset(m)) {
-            return Some("the model must be a path under assets like models/well.gltf".into());
+            return Some("the model must be a path under assets like models/well.glb".into());
         }
         if self.model.is_none() && self.parts.is_empty() {
             return Some("needs a model or parts".into());

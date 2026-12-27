@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "mill",
   "category": "buildings",
-  "model": "models/mill.gltf",
+  "model": "models/mill.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [3.4, 3.4], "height": 13.331 }

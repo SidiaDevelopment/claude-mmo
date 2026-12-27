@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "tree_oak",
   "category": "plants",
-  "model": "models/tree_oak.gltf",
+  "model": "models/tree_oak.glb",
   "mount": "ground",
   "sway": [0.12, 0.02, 0],
   "solid": [

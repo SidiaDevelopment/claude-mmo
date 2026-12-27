@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "churchyard_wall",
   "category": "buildings",
-  "model": "models/churchyard_wall.gltf",
+  "model": "models/churchyard_wall.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [2, 0.22], "height": 1.109, "rigid": true }

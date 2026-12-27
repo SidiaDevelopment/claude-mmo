@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "fishing_net",
   "category": "harbour",
-  "model": "models/fishing_net.gltf",
+  "model": "models/fishing_net.glb",
   "mount": "ground",
   "bare": [[-0.64, -0.64], [0.64, 0.64]]
 }

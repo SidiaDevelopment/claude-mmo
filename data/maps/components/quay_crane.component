@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "quay_crane",
   "category": "harbour",
-  "model": "models/quay_crane.gltf",
+  "model": "models/quay_crane.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [0.65, 0.65], "height": 3.496 }

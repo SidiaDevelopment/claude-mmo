@@ -313,7 +313,7 @@ fn models_can_share_their_pictures() {
     let models = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/models");
     let pictures = engine::Pictures::default();
     let load = |name: &str| engine::load_gltf_sharing(models.join(name), &pictures).unwrap();
-    let (barrel, bench) = (load("barrel.gltf"), load("bench.gltf"));
+    let (barrel, bench) = (load("barrel.glb"), load("bench.glb"));
     let of = |mesh: &engine::MeshData| -> Vec<_> {
         let parts = mesh.textured.iter();
         parts.map(|p| p.material.texture.clone()).collect()
@@ -381,4 +381,53 @@ fn the_report_names_pictures_that_are_missing_or_of_an_odd_size() {
     assert_eq!(none.findings.len(), 1);
     assert_eq!(none.findings[0].kind, FindingKind::Unreadable);
     assert!(!none.is_clean());
+}
+
+#[test]
+fn a_model_is_read_from_bytes_and_its_pictures_stay_unread() {
+    let dir = TempDir::new("bytes");
+    let picture = png(png::ColorType::Rgba, 8, &PIXELS);
+    dir.write("textures/oak wood.png", &picture);
+    let image = r#""uri": "textures/oak%20wood.png""#;
+    let from_files = dir.load(image, PLAIN);
+
+    // The same three files, none of them in a folder.
+    let text = document(image, PLAIN, r#""uri": "model.bin","#);
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let beside: engine::Beside = std::sync::Arc::new({
+        let asked = asked.clone();
+        move |name: &str| {
+            asked.lock().unwrap().push(name.to_owned());
+            match name {
+                "model.bin" => Ok(buffer()),
+                "textures/oak wood.png" => Ok(picture.clone()),
+                _ => Err(std::io::ErrorKind::NotFound.into()),
+            }
+        }
+    });
+    let nowhere = std::path::Path::new("no such folder/model.gltf");
+    let pictures = engine::Pictures::default();
+    let mesh = engine::load_gltf_from(text.as_bytes(), nowhere, &beside, &pictures).unwrap();
+    let texture = mesh.textured[0].material.texture.clone();
+    assert!(!texture.is_decoded(), "nobody asked for pixels");
+    assert_eq!(texture.size(), (2, 1));
+    // The same bytes are the same picture, wherever they are.
+    assert_eq!(mesh, from_files);
+    assert_eq!(
+        *asked.lock().unwrap(),
+        ["model.bin", "textures/oak wood.png"]
+    );
+    check(&mesh, &PIXELS);
+    assert_eq!(asked.lock().unwrap().len(), 3, "read again for its pixels");
+
+    let animated = engine::load_animated_gltf_from(text.as_bytes(), nowhere, &beside).unwrap();
+    check(&animated.mesh, &PIXELS);
+    assert!(
+        engine::load_gltf_marks_from(text.as_bytes(), nowhere, &beside)
+            .unwrap()
+            .is_empty()
+    );
+    // A file it names that is not there.
+    let none: engine::Beside = std::sync::Arc::new(|_| Err(std::io::ErrorKind::NotFound.into()));
+    assert!(engine::load_gltf_from(text.as_bytes(), nowhere, &none, &pictures).is_err());
 }

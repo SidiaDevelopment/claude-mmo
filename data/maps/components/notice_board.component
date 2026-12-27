@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "notice_board",
   "category": "market",
-  "model": "models/notice_board.gltf",
+  "model": "models/notice_board.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [0.8, 0.1], "height": 2.17 }

@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "ivy_hanging",
   "category": "plants",
-  "model": "models/ivy_hanging.gltf",
+  "model": "models/ivy_hanging.glb",
   "mount": "wall",
   "sway": [0, 0.01, 0]
 }

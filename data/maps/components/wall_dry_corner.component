@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "wall_dry_corner",
   "category": "fences",
-  "model": "models/wall_dry_corner.gltf",
+  "model": "models/wall_dry_corner.glb",
   "mount": "ground",
   "solid": [
     { "shape": "cylinder", "center": [0, 0], "radius": 0.34, "height": 1.18 }

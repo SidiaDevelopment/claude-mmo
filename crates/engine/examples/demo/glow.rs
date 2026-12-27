@@ -30,7 +30,7 @@ fn at(x: f32, y: f32, z: f32) -> Mat4 {
 
 impl Glow {
     pub fn new(ctx: &mut Context, options: &Options) -> Result<Self, ModelError> {
-        let model = |name: &str| ctx.load_model(options.assets.join(format!("models/{name}.gltf")));
+        let model = |name: &str| ctx.load_model(options.assets.join(format!("models/{name}.glb")));
         let shape = |data: MeshData| ctx.create_mesh(&data);
         let ball = |color| shape(MeshData::sphere(0.35, 32).colored(color).glowing());
         let things = vec![

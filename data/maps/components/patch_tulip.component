@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "patch_tulip",
   "category": "plants",
-  "model": "models/patch_tulip.gltf",
+  "model": "models/patch_tulip.glb",
   "mount": "ground",
   "sway": [0.5, 0.01, 0]
 }

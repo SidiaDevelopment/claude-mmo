@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "shrub_low",
   "category": "plants",
-  "model": "models/shrub_low.gltf",
+  "model": "models/shrub_low.glb",
   "mount": "ground",
   "sway": [0.25, 0.015, 0]
 }

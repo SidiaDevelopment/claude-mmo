@@ -3,7 +3,8 @@
 use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock};
 
 use crate::import::TextureImport;
@@ -11,19 +12,85 @@ use crate::ModelError;
 
 /// A picture in main memory: 8 bit RGBA, rows from the top. Colours are in sRGB;
 /// the maps of a [`Detail`] are plain numbers.
+///
+/// A picture of a file ([`TextureData::of_file`]) is known by the bytes of
+/// that file. Its pixels are read only when somebody asks for them: what
+/// was imported before is found without them.
 #[derive(Clone)]
 pub struct TextureData {
     size: (u32, u32),
-    pixels: Vec<u8>,
+    from: From,
     import: TextureImport,
     /// See [`content_hash`](Self::content_hash).
     hash: OnceLock<u64>,
 }
 
+#[derive(Clone)]
+enum From {
+    /// Made in memory.
+    Pixels(Vec<u8>),
+    File(Arc<FilePicture>),
+}
+
+/// Gives the bytes of a file once more.
+type Again = Box<dyn Fn() -> std::io::Result<Vec<u8>> + Send + Sync>;
+
+/// The picture of a file whose pixels are not read yet.
+struct FilePicture {
+    /// For messages.
+    name: PathBuf,
+    /// The BLAKE3 hash of the bytes of the file.
+    identity: [u8; 32],
+    /// A longer side is made this small. 0: any size.
+    max_size: u32,
+    again: Again,
+    /// With `false` if the file could not be read again: white then.
+    pixels: OnceLock<(Vec<u8>, bool)>,
+}
+
+/// How many pictures of files were decoded since the program began.
+static DECODED: AtomicUsize = AtomicUsize::new(0);
+
+impl FilePicture {
+    /// As large as `size` says, whatever happens.
+    fn pixels(&self, size: (u32, u32)) -> &(Vec<u8>, bool) {
+        self.pixels.get_or_init(|| match self.decode(size) {
+            Ok(pixels) => (pixels, true),
+            Err(reason) => {
+                let file = self.name.display();
+                tracing::warn!(%file, reason, "cannot read a picture; it is white");
+                (vec![255; size.0 as usize * size.1 as usize * 4], false)
+            }
+        })
+    }
+
+    fn decode(&self, size: (u32, u32)) -> Result<Vec<u8>, String> {
+        let bytes = (self.again)().map_err(|e| e.to_string())?;
+        if *blake3::hash(&bytes).as_bytes() != self.identity {
+            return Err("the file has changed since it was looked at".into());
+        }
+        DECODED.fetch_add(1, Ordering::Relaxed);
+        let (full, pixels) = crate::import::decode_picture(&bytes)?;
+        let (small, pixels) = crate::import::shrink(full, &pixels, self.max_size);
+        if small != size {
+            return Err("the picture is not as large as its file says".into());
+        }
+        Ok(pixels)
+    }
+}
+
 impl PartialEq for TextureData {
     fn eq(&self, other: &Self) -> bool {
         // Whether the hash is known yet makes no difference.
-        self.size == other.size && self.import == other.import && self.pixels == other.pixels
+        if self.size != other.size || self.import != other.import {
+            return false;
+        }
+        match (&self.from, &other.from) {
+            // Two files are the same picture if their bytes are; nothing is
+            // decoded to find out.
+            (From::File(one), From::File(two)) => one.identity == two.identity,
+            _ => self.pixels() == other.pixels(),
+        }
     }
 }
 
@@ -42,34 +109,57 @@ impl TextureData {
         }
         Ok(Self {
             size: (width, height),
-            pixels,
+            from: From::Pixels(pixels),
             import: TextureImport::default(),
             hash: OnceLock::new(),
         })
     }
 
-    /// The picture of a file as the file wants to be imported: made smaller
-    /// if it is too large, and with what it says about the rest. See
-    /// [`import::texture`](crate::import::texture).
-    pub fn imported(
-        width: u32,
-        height: u32,
-        pixels: Vec<u8>,
+    /// The picture of a file (PNG or JPEG) as the file wants to be imported:
+    /// made smaller if it is too large, and with what it says about the rest.
+    /// See [`import::texture`](crate::import::texture).
+    ///
+    /// `bytes` are those of the file and `file` is where it is, for its
+    /// settings. Only the size is read from them here. `again` gives the
+    /// same bytes once more, when the pixels are asked for; if it cannot,
+    /// the picture is white.
+    pub fn of_file(
+        bytes: &[u8],
         file: &Path,
+        again: impl Fn() -> std::io::Result<Vec<u8>> + Send + Sync + 'static,
     ) -> Result<Self, ModelError> {
+        let full = crate::import::picture_size(bytes).map_err(ModelError::InvalidMesh)?;
+        if full.0 == 0 || full.1 == 0 {
+            return Err(ModelError::InvalidMesh("a picture without pixels".into()));
+        }
+        if !crate::import::picture_is_whole(bytes) {
+            return Err(ModelError::InvalidMesh("the picture is cut off".into()));
+        }
         let import = crate::import::texture(file);
-        let ((width, height), pixels) =
-            if import.max_size > 0 && width.max(height) > import.max_size {
-                crate::import::shrink((width, height), &pixels, import.max_size)
-            } else {
-                ((width, height), pixels)
-            };
-        // The size is done with here; what goes on says how it is shown.
-        let import = TextureImport {
-            max_size: 0,
-            ..import
+        let picture = FilePicture {
+            name: file.to_owned(),
+            identity: *blake3::hash(bytes).as_bytes(),
+            max_size: import.max_size,
+            again: Box::new(again),
+            pixels: OnceLock::new(),
         };
-        Ok(Self::new(width, height, pixels)?.with_import(import))
+        Ok(Self {
+            size: crate::import::shrunk_size(full, import.max_size),
+            from: From::File(Arc::new(picture)),
+            // The size is done with here; what goes on says how it is shown.
+            import: TextureImport {
+                max_size: 0,
+                ..import
+            },
+            hash: OnceLock::new(),
+        })
+    }
+
+    /// The same for a file that can be opened.
+    pub fn open(file: &Path) -> Result<Self, ModelError> {
+        let bytes = std::fs::read(file).map_err(|e| ModelError::InvalidMesh(e.to_string()))?;
+        let again = file.to_owned();
+        Self::of_file(&bytes, file, move || std::fs::read(&again))
     }
 
     /// How the graphics device is to keep and to show it.
@@ -88,7 +178,7 @@ impl TextureData {
         static WHITE: LazyLock<Arc<TextureData>> = LazyLock::new(|| {
             Arc::new(TextureData {
                 size: (1, 1),
-                pixels: vec![255; 4],
+                from: From::Pixels(vec![255; 4]),
                 import: TextureImport::default(),
                 hash: OnceLock::new(),
             })
@@ -96,20 +186,55 @@ impl TextureData {
         WHITE.clone()
     }
 
+    /// Of a file: after it was made smaller.
     pub fn size(&self) -> (u32, u32) {
         self.size
     }
 
+    /// Of a file they are read now, if they were not before: that takes
+    /// long, so ask only for what is needed.
     pub fn pixels(&self) -> &[u8] {
-        &self.pixels
+        match &self.from {
+            From::Pixels(pixels) => pixels,
+            From::File(file) => &file.pixels(self.size).0,
+        }
     }
 
-    /// Of the size and all pixels. Calculated once: every mesh asks for it, and
-    /// for a large picture it takes about a millisecond.
+    /// Whether the pixels are in memory.
+    pub fn is_decoded(&self) -> bool {
+        match &self.from {
+            From::Pixels(_) => true,
+            From::File(file) => file.pixels.get().is_some(),
+        }
+    }
+
+    /// `false` if the pixels are not those of the file, which could not be
+    /// read again. Reads them, like [`pixels`](Self::pixels).
+    pub(crate) fn is_sound(&self) -> bool {
+        match &self.from {
+            From::Pixels(_) => true,
+            From::File(file) => file.pixels(self.size).1,
+        }
+    }
+
+    /// How many pictures of files had their pixels read since the program
+    /// began. A run that finds everything imported reads none.
+    pub fn decoded() -> usize {
+        DECODED.load(Ordering::Relaxed)
+    }
+
+    /// Says what the picture is: of the size and all pixels, or of the bytes
+    /// of its file. Calculated once: every mesh asks for it, and for a
+    /// large picture in memory it takes about a millisecond.
     pub(crate) fn content_hash(&self) -> u64 {
         *self.hash.get_or_init(|| {
             let mut hasher = DefaultHasher::new();
-            (self.size, &self.pixels, self.import).hash(&mut hasher);
+            match &self.from {
+                From::Pixels(pixels) => (self.size, pixels, self.import).hash(&mut hasher),
+                From::File(file) => {
+                    ("file", file.identity, self.size, self.import).hash(&mut hasher);
+                }
+            }
             hasher.finish()
         })
     }
@@ -263,5 +388,86 @@ mod tests {
         // Only one of them knows its hash.
         assert_eq!(one, picture(2, 1, 8));
         assert_ne!(one, picture(2, 1, 9));
+    }
+
+    /// A PNG file of 4 by 2 pixels whose red is `red`.
+    fn png(red: u8) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 4, 2);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut writer = encoder.write_header().unwrap();
+        writer
+            .write_image_data(&[red, 2, 3, 255].repeat(8))
+            .unwrap();
+        writer.finish().unwrap();
+        bytes
+    }
+
+    fn of_file(bytes: &[u8], name: &str) -> TextureData {
+        let again = bytes.to_vec();
+        TextureData::of_file(bytes, Path::new(name), move || Ok(again.clone())).unwrap()
+    }
+
+    #[test]
+    fn a_picture_of_a_file_is_known_by_its_bytes_and_read_late() {
+        let (one, same, other) = (
+            of_file(&png(9), "no folder/a.png"),
+            of_file(&png(9), "no folder/b.png"),
+            of_file(&png(8), "no folder/a.png"),
+        );
+        assert_eq!(one.size(), (4, 2));
+        assert_eq!(one, same);
+        assert_ne!(one, other);
+        assert_eq!(one.content_hash(), same.content_hash());
+        assert_ne!(one.content_hash(), other.content_hash());
+        // How it is imported is part of what it is.
+        let sharp = TextureImport {
+            sharp: true,
+            ..one.import()
+        };
+        assert_ne!(
+            one.content_hash(),
+            same.clone().with_import(sharp).content_hash()
+        );
+        assert!(!one.is_decoded() && !same.is_decoded() && !other.is_decoded());
+
+        // The same pixels made in memory are the same picture; to see that
+        // the file is read.
+        let made = TextureData::new(4, 2, [9, 2, 3, 255].repeat(8)).unwrap();
+        assert_eq!(one.clone().with_import(TextureImport::default()), made);
+        assert!(one.is_decoded() && one.is_sound());
+        assert_eq!(one.pixels(), made.pixels());
+        assert!(!same.is_decoded());
+    }
+
+    #[test]
+    fn a_file_that_is_gone_or_changed_gives_a_white_picture() {
+        let bytes = png(9);
+        let file = Path::new("no folder/a.png");
+        let gone = TextureData::of_file(&bytes, file, || Err(std::io::ErrorKind::NotFound.into()));
+        let changed = TextureData::of_file(&bytes, file, || Ok(png(7)));
+        for picture in [gone.unwrap(), changed.unwrap()] {
+            assert_eq!(picture.size(), (4, 2));
+            assert_eq!(picture.pixels(), [255; 32]);
+            assert!(!picture.is_sound());
+        }
+        let nothing = TextureData::of_file(b"no picture", file, || Ok(Vec::new()));
+        assert!(nothing.is_err());
+    }
+
+    #[test]
+    fn a_picture_of_a_file_is_as_small_as_its_folder_says() {
+        let folder = std::env::temp_dir().join(format!("mmo-lazy-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let table = r#"{"folders": [{"folder": "", "texture": {"max_size": 2, "sharp": true}}]}"#;
+        std::fs::write(folder.join(crate::import::FOLDERS), table).unwrap();
+        let file = folder.join("a.png");
+        std::fs::write(&file, png(9)).unwrap();
+        let small = TextureData::open(&file).unwrap();
+        // Known before a pixel was read.
+        assert_eq!((small.size(), small.is_decoded()), ((2, 1), false));
+        assert!(small.import().sharp && small.import().max_size == 0);
+        assert_eq!(small.pixels(), [9, 2, 3, 255].repeat(2));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

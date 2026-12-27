@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "hedge_post",
   "category": "fences",
-  "model": "models/hedge_post.gltf",
+  "model": "models/hedge_post.glb",
   "mount": "ground",
   "sway": [0.25, 0.015, 0],
   "solid": [

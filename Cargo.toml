@@ -20,6 +20,8 @@ members = [
     "services/social",
     "crates/interface",
     "crates/vfx",
+    "crates/assets",
+    "crates/bundle",
     "crates/scenery",
     "crates/character",
     "client",
@@ -56,6 +58,8 @@ netclient = { path = "crates/netclient" }
 vfx = { path = "crates/vfx" }
 scenery = { path = "crates/scenery" }
 character = { path = "crates/character" }
+assets = { path = "crates/assets" }
+bundle = { path = "crates/bundle" }
 
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", features = ["use-std"] }

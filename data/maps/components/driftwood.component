@@ -4,6 +4,6 @@
   "kind": "map",
   "name": "driftwood",
   "category": "nature",
-  "model": "models/driftwood.gltf",
+  "model": "models/driftwood.glb",
   "mount": "ground"
 }

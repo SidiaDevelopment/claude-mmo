@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "beach_stones",
   "category": "nature",
-  "model": "models/beach_stones.gltf",
+  "model": "models/beach_stones.glb",
   "mount": "ground",
   "bare": [[-1.14, -1.14], [1.14, 1.14]],
   "behaviour": "stones"

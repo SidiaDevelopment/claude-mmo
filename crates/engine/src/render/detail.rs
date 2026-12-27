@@ -1,8 +1,10 @@
-//! Prepares the maps of a [`Detail`] for the graphics device: all of them in one
-//! picture, so that the shader reads one instead of three.
+//! Prepares the maps of a [`Detail`] for the graphics device: all of them are
+//! made into one picture, whatever their sizes, and that one is kept as two
+//! pictures of two numbers each, which can be compressed.
 
 use super::texture::Mips;
 use crate::color::srgb_to_linear;
+use crate::import::Form;
 use crate::{Detail, TextureData};
 
 /// Below this, highlights become points that flicker.
@@ -67,7 +69,24 @@ pub(super) fn pack(detail: &Detail, last: &Last) -> Mips {
             pixels.extend(encode(right, up, roughness.max(SMOOTHEST), last));
         }
     }
-    Mips::build((width, height_), pixels, halve)
+    let mut mips = Mips::build((width, height_), pixels, halve);
+    mips.keep = sources.iter().flatten().all(|texture| texture.is_sound());
+    mips
+}
+
+/// The picture of [`pack`] as two: the direction, and the roughness with the
+/// last number. Compressed in one, each number would leave its blocks in
+/// the others, and they would show in the light.
+pub(super) fn split(packed: &Mips) -> [Mips; 2] {
+    let pixels = packed.pixels.as_chunks::<4>().0;
+    let part = |from: usize| Mips {
+        size: packed.size,
+        count: packed.count,
+        pixels: pixels.iter().flat_map(|p| [p[from], p[from + 1]]).collect(),
+        form: Form::Rg,
+        keep: packed.keep,
+    };
+    [part(0), part(2)]
 }
 
 fn encode(right: f32, up: f32, roughness: f32, last: f32) -> [u8; 4] {
@@ -177,6 +196,30 @@ mod tests {
         assert_eq!((mips.size, mips.count), ((4, 4), 3));
         for pixel in mips.pixels.as_chunks::<4>().0 {
             assert_eq!(*pixel, [128, 128, 100, 255]);
+        }
+    }
+
+    #[test]
+    fn the_two_pictures_have_all_four_numbers() {
+        let detail = Detail {
+            normal: Some(NormalMap {
+                texture: picture(2, |x, y| [100 + x as u8, 150 + y as u8, 255, 255]),
+                scale: 1.0,
+            }),
+            roughness: 0.5,
+            metallic: 1.0,
+            ..Detail::default()
+        };
+        let packed = pack(&detail, &Last::Metallic);
+        let [lean, rest] = split(&packed);
+        assert_eq!((lean.size, lean.count, rest.count), ((2, 2), 2, 2));
+        let (lean, rest) = (
+            lean.pixels.as_chunks::<2>().0,
+            rest.pixels.as_chunks::<2>().0,
+        );
+        assert_eq!(lean.len(), 5);
+        for (i, pixel) in packed.pixels.as_chunks::<4>().0.iter().enumerate() {
+            assert_eq!([lean[i], rest[i]].concat(), pixel);
         }
     }
 

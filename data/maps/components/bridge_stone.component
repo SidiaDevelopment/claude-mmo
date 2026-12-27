@@ -4,6 +4,6 @@
   "kind": "map",
   "name": "bridge_stone",
   "category": "buildings",
-  "model": "models/bridge_stone.gltf",
+  "model": "models/bridge_stone.glb",
   "mount": "ground"
 }

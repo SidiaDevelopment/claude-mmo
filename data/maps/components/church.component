@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "church",
   "category": "buildings",
-  "model": "models/church.gltf",
+  "model": "models/church.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, -0.25], "half": [5, 10.35], "height": 22.8 }

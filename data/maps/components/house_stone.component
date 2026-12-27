@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "house_stone",
   "category": "buildings",
-  "model": "models/house_stone.gltf",
+  "model": "models/house_stone.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [5, 4], "height": 6.32 }

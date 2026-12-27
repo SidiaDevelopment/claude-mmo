@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "fisher_hut",
   "category": "buildings",
-  "model": "models/fisher_hut.gltf",
+  "model": "models/fisher_hut.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [2.75, 2.25], "height": 5.408 }

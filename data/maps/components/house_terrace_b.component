@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "house_terrace_b",
   "category": "buildings",
-  "model": "models/house_terrace_b.gltf",
+  "model": "models/house_terrace_b.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [3, 4], "height": 9.6 }

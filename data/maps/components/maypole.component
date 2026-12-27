@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "maypole",
   "category": "market",
-  "model": "models/maypole.gltf",
+  "model": "models/maypole.glb",
   "mount": "ground",
   "sway": [0, 0.01, 0],
   "solid": [

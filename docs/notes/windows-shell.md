@@ -26,6 +26,20 @@ the path as an argument.
 Python script that asserts the old text is there before replacing it:
 `assert old in s` catches a patch that no longer fits.
 
+### A file written with `std::fs::copy` keeps the time of its source
+
+**Cause:** Windows copies the time of the last change with the file.
+**Fix:** whoever wants a watcher to see the copy reads the bytes and writes
+them (`std::fs::write`), or compares the size as well as the time.
+
+### A build ran for minutes and the program is the old one
+
+**Cause:** `CARGO_TARGET_DIR` was set with `export` in an earlier call of
+the Bash tool. Each call is a new shell: the next `cargo build` went to
+`target/` of the worktree, a full build, and the program under
+`target-agents/<name>` stayed as it was.
+**Fix:** write `CARGO_TARGET_DIR=...` in every call that runs cargo.
+
 ## Tips
 
 ### Many edits at once
@@ -38,6 +52,13 @@ loudly on the first that does not match. Write files with `newline='\n'`.
 
 Anything over about two minutes belongs in the background
 (`run_in_background`); the result arrives by itself. Do not poll.
+
+### Python with numpy
+
+The Python on the path has no numpy. Blender's has:
+`"/c/Program Files/Blender Foundation/Blender 5.2/5.2/python/bin/python.exe" -I -B script.py`
+runs a script that reads models with the modules of `tools/blender`
+without starting Blender (`-B` leaves no `__pycache__` in the repository).
 
 ### No sound, no windows
 

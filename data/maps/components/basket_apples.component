@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "basket_apples",
   "category": "vessels",
-  "model": "models/basket_apples.gltf",
+  "model": "models/basket_apples.glb",
   "mount": "ground",
   "bare": [[-0.215, -0.213], [0.214, 0.216]]
 }

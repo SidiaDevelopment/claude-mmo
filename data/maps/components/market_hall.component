@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "market_hall",
   "category": "buildings",
-  "model": "models/market_hall.gltf",
+  "model": "models/market_hall.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [-5.3, -3.3], "half": [0.32, 0.32], "height": 10.422 },

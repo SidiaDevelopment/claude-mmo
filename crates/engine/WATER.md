@@ -193,11 +193,11 @@ rays. They need 16 MB for counting and 11 MB for the picture.
 ## Boats
 
 ```rust
-let marks = load_gltf_marks("boat.gltf")?;  // empty nodes: name and transform
+let marks = load_gltf_marks("boat.glb")?;  // empty nodes: name and transform
 let floats = marks.iter().filter(|m| m.name.starts_with("float_")).map(Mark::position);
 let hull = Hull::on_floats(floats, 0.2, 0.62);          // draught, height
 let mut boat = Floating::new(hull, x, z, yaw).moored(Mooring { post, on_hull, rope });
-let rim = boat_rim(&load_gltf("boat.gltf")?);           // once
+let rim = boat_rim(&load_gltf("boat.glb")?);           // once
 // In every frame:
 if let Some(waves) = ctx.water_waves() {
     let at = boat.follow(&waves, ctx.water_clock());

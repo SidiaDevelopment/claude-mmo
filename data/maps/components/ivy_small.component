@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "ivy_small",
   "category": "plants",
-  "model": "models/ivy_small.gltf",
+  "model": "models/ivy_small.glb",
   "mount": "wall",
   "sway": [0, 0.01, 0]
 }

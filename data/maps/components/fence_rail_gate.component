@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "fence_rail_gate",
   "category": "fences",
-  "model": "models/fence_rail_gate.gltf",
+  "model": "models/fence_rail_gate.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [0.13, 0.13], "height": 1.42 },

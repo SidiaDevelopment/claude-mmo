@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "hand_cart_sacks",
   "category": "carts",
-  "model": "models/hand_cart_sacks.gltf",
+  "model": "models/hand_cart_sacks.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [0.65, 0.7], "height": 1.128 }

@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "harbour_light",
   "category": "buildings",
-  "model": "models/harbour_light.gltf",
+  "model": "models/harbour_light.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [2, 2], "height": 9.73 }

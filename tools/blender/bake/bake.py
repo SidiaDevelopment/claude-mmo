@@ -63,8 +63,8 @@ def density(name, model, scale=1.0):
 
 
 def density_of(name, model):
-    if model.endswith(".gltf"):
-        key = os.path.basename(model)[:-5]
+    if model.endswith((".gltf", ".glb")):
+        key = os.path.splitext(os.path.basename(model))[0]
         if "." in key:  # A generated mesh: MAP.ID
             key = name.rsplit("_", 1)[0] if name.startswith("ruin_") else name
         return DENSITY.get(key, OTHERS)

@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "town_hall",
   "category": "buildings",
-  "model": "models/town_hall.gltf",
+  "model": "models/town_hall.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [6.5, 4.75], "height": 16.297 },

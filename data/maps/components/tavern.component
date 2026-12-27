@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "tavern",
   "category": "buildings",
-  "model": "models/tavern.gltf",
+  "model": "models/tavern.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [7, 4.5], "height": 11.6 },

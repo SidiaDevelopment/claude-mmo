@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "fountain",
   "category": "buildings",
-  "model": "models/fountain.gltf",
+  "model": "models/fountain.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [2.1, 2.1], "height": 3.32 }

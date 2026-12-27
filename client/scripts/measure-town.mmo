@@ -1,0 +1,19 @@
+# How long the town takes to draw, with a pretend server: from the square and
+# from the hill above it. Run it with MMO_IMPORT=off or MMO_LEVELS=off to see
+# what the import and the levels of detail are worth.
+#   mmo-client --showcase --size 2560x1440 --script client/scripts/measure-town.mmo
+overall_timeout 600
+timeout 120
+login showcase showcase1
+character Mira
+enter
+expect map town
+panel none
+stand_still_at off
+time hour 10
+walk_to 2 -7.5
+wait 5
+measure square 8
+eye 60 45 60 0 2 0 45
+wait 3
+measure above 8

@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "scarecrow",
   "category": "market",
-  "model": "models/scarecrow.gltf",
+  "model": "models/scarecrow.glb",
   "mount": "ground",
   "solid": [
     { "shape": "cylinder", "center": [0, 0], "radius": 0.15, "height": 2.05 }

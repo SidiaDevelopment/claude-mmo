@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "sledge_logs",
   "category": "carts",
-  "model": "models/sledge_logs.gltf",
+  "model": "models/sledge_logs.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0.075], "half": [0.42, 0.875], "height": 0.77 }

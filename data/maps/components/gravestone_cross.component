@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "gravestone_cross",
   "category": "buildings",
-  "model": "models/gravestone_cross.gltf",
+  "model": "models/gravestone_cross.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [0.36, 0.3], "height": 1.302 }

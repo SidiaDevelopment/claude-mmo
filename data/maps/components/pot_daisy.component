@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "pot_daisy",
   "category": "vessels",
-  "model": "models/pot_daisy.gltf",
+  "model": "models/pot_daisy.glb",
   "mount": "ground",
   "sway": [0.5, 0.01, 0.213],
   "bare": [[-0.155, -0.146], [0.166, 0.157]]

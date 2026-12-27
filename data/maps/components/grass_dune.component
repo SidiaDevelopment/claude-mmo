@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "grass_dune",
   "category": "plants",
-  "model": "models/grass_dune.gltf",
+  "model": "models/grass_dune.glb",
   "mount": "ground",
   "sway": [0.5, 0.01, 0]
 }

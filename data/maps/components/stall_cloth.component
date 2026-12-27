@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "stall_cloth",
   "category": "market",
-  "model": "models/stall_cloth.gltf",
+  "model": "models/stall_cloth.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0.025], "half": [1.45, 0.775], "height": 2.55 }

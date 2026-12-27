@@ -1,7 +1,7 @@
 //! The lanterns on lamp posts and houses: their glass and the light they throw.
 
 use ids::MapId;
-use std::cell::RefCell;
+use std::sync::{Mutex, PoisonError};
 
 use engine::{Color, Context, LocalLight, MeshData, PointLight, Vec3};
 
@@ -79,7 +79,7 @@ pub fn glass_look(ctx: &Context, lit: Option<f32>) -> Color {
 /// Shared by all maps, because only one of them is shown at a time.
 #[derive(Default)]
 pub struct Lamps {
-    shining: RefCell<Option<Shining>>,
+    shining: Mutex<Option<Shining>>,
 }
 
 struct Shining {
@@ -92,7 +92,7 @@ struct Shining {
 impl Lamps {
     /// The lanterns of the map are others now.
     pub fn forget(&self) {
-        *self.shining.borrow_mut() = None;
+        *self.shining.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// Call every frame. `lit`: 0 to 1. `daylight`: as of
@@ -104,7 +104,7 @@ impl Lamps {
         lanterns: &[Lantern],
         (lit, daylight): (f32, f32),
     ) {
-        let mut shining = self.shining.borrow_mut();
+        let mut shining = self.shining.lock().unwrap_or_else(PoisonError::into_inner);
         let shine = |lantern: &Lantern| {
             let light = PointLight::lantern(lantern.place);
             PointLight {
@@ -162,10 +162,10 @@ mod tests {
 
     #[test]
     fn a_lamp_post_has_one_glass_and_a_barrel_none() {
-        let models = crate::testing::assets().join("models");
-        let load = |name: &str| engine::load_gltf(models.join(name)).unwrap();
-        assert!(split_glass(&mut load("barrel.gltf")).is_none());
-        let mut post = load("lamp_post.gltf");
+        let files = crate::testing::reader();
+        let load = |name: &str| files.shape(&format!("models/{name}")).unwrap();
+        assert!(split_glass(&mut load("barrel.glb")).is_none());
+        let mut post = load("lamp_post.glb");
         let before = post.indices.len();
         let glass = split_glass(&mut post).unwrap();
         assert_eq!(post.indices.len(), before);

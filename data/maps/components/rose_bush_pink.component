@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "rose_bush_pink",
   "category": "plants",
-  "model": "models/rose_bush_pink.gltf",
+  "model": "models/rose_bush_pink.glb",
   "mount": "ground",
   "sway": [0.25, 0.015, 0]
 }

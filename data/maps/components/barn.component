@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "barn",
   "category": "buildings",
-  "model": "models/barn.gltf",
+  "model": "models/barn.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [4, 5], "height": 7.944 }

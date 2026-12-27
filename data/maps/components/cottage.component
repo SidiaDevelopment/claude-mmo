@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "cottage",
   "category": "buildings",
-  "model": "models/cottage.gltf",
+  "model": "models/cottage.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [3.6, 2.9], "height": 5.9 }

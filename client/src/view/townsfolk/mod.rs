@@ -6,7 +6,6 @@ mod carrying;
 mod looks;
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 use std::sync::Arc;
 
 use engine::{AnimatedModel, Animator, Color, Context, Mat4, Mesh, ModelError, PlayMode, Rig};
@@ -19,6 +18,7 @@ use scenery::things::Seat;
 use crate::game::entities::{Entity, Kind};
 use crate::game::interpolation::lerp_angle;
 use crate::game::{ground_distance, yaw_towards, World};
+use assets::{Assets, Changed, Handle, Reader};
 use carrying::{Load, Standing};
 use looks::{Hold, Looks};
 
@@ -72,28 +72,28 @@ pub const IN_GRASS: f32 = 0.6;
 const HOP: (f32, f32) = (0.05, 0.45);
 
 enum Shape {
-    Animated(AnimatedModel),
+    Animated(Handle<AnimatedModel>),
     /// Without joints.
-    Still(Mesh),
+    Still(Handle<Mesh>),
     /// Tests have no graphics card.
     #[cfg(test)]
     Unseen(Arc<Rig>, f32),
 }
 
 impl Shape {
-    fn rig(&self) -> Option<&Arc<Rig>> {
+    fn rig(&self) -> Option<Arc<Rig>> {
         match self {
-            Self::Animated(model) => Some(model.rig()),
+            Self::Animated(model) => model.get().map(|model| model.rig().clone()),
             Self::Still(_) => None,
             #[cfg(test)]
-            Self::Unseen(rig, _) => Some(rig),
+            Self::Unseen(rig, _) => Some(rig.clone()),
         }
     }
 
     fn height(&self) -> f32 {
         match self {
-            Self::Animated(model) => model.bounds().1.y,
-            Self::Still(mesh) => mesh.bounds().1.y,
+            Self::Animated(model) => model.get().map_or(1.8, |model| model.bounds().1.y),
+            Self::Still(mesh) => mesh.get().map_or(0.5, |mesh| mesh.bounds().1.y),
             #[cfg(test)]
             Self::Unseen(_, height) => *height,
         }
@@ -120,42 +120,45 @@ impl Figure {
     }
 }
 
-/// Models and tables, shared by all maps.
+/// The models of the people of one map, and the tables.
 pub struct Townsfolk {
+    /// Read the tables.
+    files: Reader,
     looks: Looks,
     figures: HashMap<PersonId, Figure>,
     stranger: Figure,
     /// What is held in a hand, and what is carried in both arms.
-    things: HashMap<String, Mesh>,
+    things: HashMap<String, Handle<Mesh>>,
 }
 
 impl Townsfolk {
-    /// `known`: models that are loaded already, by their path below `assets`.
+    /// Whether the tables are not what was read any more. The models
+    /// themselves are loaded again behind their handles.
+    pub fn out_of_date(&self, changed: &Changed) -> bool {
+        changed.touches(&self.files)
+    }
+
+    /// `persons`: who lives on the map.
     pub fn load(
         ctx: &Context,
-        assets: &Path,
+        assets: &Assets,
         data: &GameData,
-        mut known: HashMap<String, AnimatedModel>,
+        persons: impl Iterator<Item = PersonId>,
     ) -> Result<Self, ModelError> {
+        let files = assets.reader();
         let looks =
-            Looks::load(assets, data).map_err(|e| ModelError::InvalidMesh(format!("{e:#}")))?;
-        let exists = |path: &str| assets.join(path).is_file();
-        let mut figure = |person: PersonId| {
+            Looks::load(&files, data).map_err(|e| ModelError::InvalidMesh(format!("{e:#}")))?;
+        let exists = |path: &str| assets.exists(path);
+        let figure = |person: PersonId| {
             let chosen = looks.model(person, exists);
-            let shape = if let Some(model) = known.get(&chosen.model) {
-                Shape::Animated(model.clone())
-            } else {
-                let path = assets.join(&chosen.model);
-                match ctx.load_animated_model(&path) {
-                    Ok(model) => {
-                        known.insert(chosen.model.clone(), model.clone());
-                        Shape::Animated(model)
-                    }
-                    // A thing without a skeleton will do. What is no model at all
-                    // fails here as well.
-                    Err(ModelError::Unsupported { .. }) => Shape::Still(ctx.load_model(&path)?),
-                    Err(error) => return Err(error),
+            let shape = match assets.animated(ctx, &chosen.model) {
+                Ok(model) => Shape::Animated(model),
+                // A thing without a skeleton will do. What is no model at all
+                // fails here as well.
+                Err(ModelError::Unsupported { .. }) => {
+                    Shape::Still(assets.model(ctx, &chosen.model)?)
                 }
+                Err(error) => return Err(error),
             };
             Ok(Figure {
                 shape,
@@ -166,7 +169,7 @@ impl Townsfolk {
             })
         };
         let mut figures = HashMap::new();
-        for person in looks.persons() {
+        for person in persons {
             figures.insert(person, figure(person)?);
         }
         // Nobody has this number.
@@ -174,10 +177,11 @@ impl Townsfolk {
         let mut things = HashMap::new();
         let paths = looks.tools().into_iter().chain(looks.loads());
         for path in paths.filter(|path| exists(path)) {
-            let thing = ctx.load_model(assets.join(&path))?;
+            let thing = assets.model(ctx, &path)?;
             things.insert(path, thing);
         }
         Ok(Self {
+            files,
             looks,
             figures,
             stranger,
@@ -328,7 +332,7 @@ impl Villager {
         yaw: f32,
     ) -> Self {
         let animator = models.figure(person).shape.rig().map(|rig| {
-            let mut animator = Animator::new(rig);
+            let mut animator = Animator::new(&rig);
             animator.play(looks::IDLE, PlayMode::Loop, 0.0);
             animator
         });
@@ -653,23 +657,30 @@ fn draw(
     let scaled = Mat4::from_scale(Vec3::splat(figure.scale * size));
     match (&figure.shape, &villager.animator) {
         (Shape::Animated(model), Some(animator)) => {
+            let Some(model) = model.get() else {
+                return;
+            };
             let transform = Mat4::from_translation(feet - Vec3::Y * deeper) * turned * scaled;
-            ctx.draw_animated(model, animator, transform, Color::WHITE);
+            ctx.draw_animated(&model, animator, transform, Color::WHITE);
             let tool = models.looks.tool(villager.doing, &villager.clip);
-            let tool = tool.and_then(|path| models.things.get(&path));
+            let thing = |path: &String| models.things.get(path).and_then(Handle::get);
+            let tool = tool.as_ref().and_then(thing);
             if let (Some(tool), Some(hand)) = (tool, animator.joint(HAND)) {
                 let size = Mat4::from_scale(Vec3::splat(figure.tools));
-                ctx.draw(tool, transform * hand * size, Color::WHITE);
+                ctx.draw(&tool, transform * hand * size, Color::WHITE);
             }
             let load = villager.load.model.as_ref();
-            let load = load.and_then(|path| models.things.get(path));
+            let load = load.and_then(thing);
             let part = villager.load.part;
             let place = carrying::between_hands(animator, figure.hold, part);
             if let (Some(load), Some(place), true) = (load, place, part > 0.01) {
-                ctx.draw(load, transform * place, Color::WHITE);
+                ctx.draw(&load, transform * place, Color::WHITE);
             }
         }
         (Shape::Still(mesh), _) => {
+            let Some(mesh) = mesh.get() else {
+                return;
+            };
             let (high, far) = HOP;
             let hop = if villager.speed > STANDING {
                 (villager.walked / far * std::f32::consts::PI).sin().abs() * high
@@ -681,7 +692,7 @@ fn draw(
                 * land::sheared(slope.clamp_length_max(0.6))
                 * turned
                 * scaled;
-            ctx.draw(mesh, transform, Color::WHITE);
+            ctx.draw(&mesh, transform, Color::WHITE);
         }
         _ => {}
     }

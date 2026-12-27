@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "gear_rack",
   "category": "harbour",
-  "model": "models/gear_rack.gltf",
+  "model": "models/gear_rack.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0.02], "half": [1.15, 0.38], "height": 2.164 }

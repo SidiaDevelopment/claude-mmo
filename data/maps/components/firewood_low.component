@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "firewood_low",
   "category": "market",
-  "model": "models/firewood_low.gltf",
+  "model": "models/firewood_low.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, -0.002], "half": [0.63, 0.271], "height": 0.53, "soft": true }

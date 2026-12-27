@@ -2,13 +2,10 @@
 //! ground. Loaded once and shared by all maps, so that walking through a portal does not
 //! read them again.
 
-use std::fs::File;
-use std::io::BufReader;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 
-use anyhow::{bail, Context as _};
-use engine::{load_gltf_sharing, Context, Grass, Mesh, ModelError, Pictures, Sway, TextureData};
+use assets::{Files, Maker, Reader};
+use engine::{Grass, Mesh, ModelError, Sway, TextureData};
 
 use super::grass;
 use super::surface::Surfaces;
@@ -46,8 +43,9 @@ impl Prop {
         Self::Fence,
     ];
 
-    pub fn path(self, assets: &Path) -> PathBuf {
-        assets.join("models").join(format!("{}.gltf", self.name()))
+    /// Its model, below `assets`.
+    pub fn file(self) -> String {
+        format!("models/{}.glb", self.name())
     }
 
     /// Name of the model file without its ending.
@@ -88,16 +86,17 @@ impl Prop {
 
 pub struct Props {
     /// In the order of [`Prop::ALL`].
-    meshes: Vec<Mesh>,
+    /// A model whose file changes is put here anew, and all maps draw the new one.
+    meshes: RwLock<Vec<Mesh>>,
     pub textures: Textures,
     pub surfaces: Surfaces,
     pub grass: Grass,
-    /// Those of the models, for others that are painted with the same.
-    pub pictures: Pictures,
     /// Of the things of all maps.
     pub models: Models,
-    /// The folder with everything, for what only one map needs.
-    pub assets: PathBuf,
+    /// What all of this was made of.
+    files: Reader,
+    /// Where everything is read, for what only one map needs.
+    all: Arc<Files>,
 }
 
 /// Textures of what the client builds itself.
@@ -110,8 +109,8 @@ pub struct Textures {
 impl Textures {
     pub const FILES: [&str; 3] = ["ground_grass.png", "ground_dirt.png", "ground_cobble.png"];
 
-    pub fn load(assets: &Path) -> anyhow::Result<Self> {
-        let read = |name: &str| read_png(&assets.join("models/textures").join(name));
+    pub fn load(files: &Reader) -> anyhow::Result<Self> {
+        let read = |name: &str| files.picture(&format!("models/textures/{name}"));
         let [grass, dirt, cobble] = Self::FILES;
         Ok(Self {
             grass: read(grass)?,
@@ -127,82 +126,82 @@ impl Textures {
 }
 
 impl Props {
-    pub fn load(ctx: &Context, assets: &Path) -> anyhow::Result<Self> {
-        let pictures = Pictures::default();
-        let model = |prop: Prop| {
-            let mesh = ctx.create_mesh(&load_gltf_sharing(prop.path(assets), &pictures)?)?;
-            Ok(match prop.sway() {
-                Some(sway) => mesh.swaying(sway),
-                None => mesh,
-            })
-        };
-        let meshes = Prop::ALL.into_iter().map(model);
+    pub fn load(gpu: &dyn Maker, all: &Arc<Files>) -> anyhow::Result<Self> {
+        let files = Reader::new(all);
+        let meshes = Prop::ALL.into_iter().map(|prop| model(gpu, &files, prop));
         let meshes = meshes.collect::<Result<_, ModelError>>()?;
-        let textures = Textures::load(assets)?;
+        let textures = Textures::load(&files)?;
         Ok(Self {
-            meshes,
-            grass: ctx.create_grass(&grass::style(&textures))?,
+            meshes: RwLock::new(meshes),
+            grass: gpu.create_grass(&grass::style(&textures))?,
             textures,
-            surfaces: Surfaces::load(assets),
-            pictures,
+            surfaces: Surfaces::load(&files),
             models: Models::default(),
-            assets: assets.to_owned(),
+            files,
+            all: all.clone(),
         })
     }
 
-    pub fn mesh(&self, prop: Prop) -> &Mesh {
-        &self.meshes[prop as usize]
+    /// What all of this was made of.
+    pub fn files(&self) -> &Reader {
+        &self.files
+    }
+
+    /// For what only one map needs: who keeps it, keeps the files it read in use.
+    pub fn reader(&self) -> Reader {
+        Reader::new(&self.all)
+    }
+
+    pub fn mesh(&self, prop: Prop) -> Mesh {
+        let meshes = self.meshes.read().unwrap_or_else(PoisonError::into_inner);
+        meshes[prop as usize].clone()
+    }
+
+    /// Reads the models again whose files are `stale`, each by itself. Returns whether
+    /// one was. A model that cannot be read stays as it is.
+    pub fn reload(&self, gpu: &dyn Maker, stale: impl Fn(&str) -> bool) -> bool {
+        let mut any = false;
+        for prop in Prop::ALL.into_iter().filter(|prop| stale(&prop.file())) {
+            match model(gpu, &self.files, prop) {
+                Ok(mesh) => {
+                    let mut meshes = self.meshes.write().unwrap_or_else(PoisonError::into_inner);
+                    meshes[prop as usize] = mesh;
+                    any = true;
+                }
+                Err(error) => tracing::warn!(file = prop.file(), %error, "kept the old one"),
+            }
+        }
+        any
     }
 }
 
-pub fn read_png(path: &Path) -> anyhow::Result<Arc<TextureData>> {
-    let read = || -> anyhow::Result<TextureData> {
-        let mut decoder = png::Decoder::new(BufReader::new(File::open(path)?));
-        decoder.set_transformations(png::Transformations::normalize_to_color8());
-        let mut reader = decoder.read_info()?;
-        let size = reader.output_buffer_size().context("too large")?;
-        let mut data = vec![0; size];
-        let info = reader.next_frame(&mut data)?;
-        data.truncate(info.buffer_size());
-        let pixels = match info.color_type {
-            png::ColorType::Rgba => data,
-            png::ColorType::Rgb => {
-                let pixels = data.as_chunks::<3>().0.iter();
-                pixels.flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect()
-            }
-            png::ColorType::Grayscale => data.iter().flat_map(|c| [*c, *c, *c, 255]).collect(),
-            other => bail!("{other:?} instead of RGB or grey"),
-        };
-        Ok(TextureData::imported(
-            info.width,
-            info.height,
-            pixels,
-            path,
-        )?)
-    };
-    let texture = read().with_context(|| format!("cannot read {}", path.display()))?;
-    Ok(Arc::new(texture))
+fn model(gpu: &dyn Maker, files: &Reader, prop: Prop) -> Result<Mesh, ModelError> {
+    let mesh = gpu.create_mesh(&files.shape(&prop.file())?)?;
+    Ok(match prop.sway() {
+        Some(sway) => mesh.swaying(sway),
+        None => mesh,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing;
 
     #[test]
     fn the_list_is_complete_and_the_files_exist() {
-        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let files = testing::reader();
         for (i, prop) in Prop::ALL.into_iter().enumerate() {
             assert_eq!(prop as usize, i, "{prop:?}");
-            let file = prop.path(&assets);
-            assert!(file.is_file(), "{}", file.display());
+            assert!(files.exists(&prop.file()), "{}", prop.file());
         }
     }
 
     #[test]
     fn ground_textures_are_readable() {
-        let textures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/models/textures");
-        let grass = read_png(&textures.join("ground_grass.png")).unwrap();
+        let files = testing::reader();
+        let grass = files.picture("models/textures/ground_grass.png").unwrap();
         assert_eq!(grass.size(), (1024, 1024));
-        assert!(read_png(&textures.join("no such file.png")).is_err());
+        assert!(files.picture("models/textures/no such file.png").is_err());
     }
 }

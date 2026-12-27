@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "fence_wattle_b",
   "category": "fences",
-  "model": "models/fence_wattle_b.gltf",
+  "model": "models/fence_wattle_b.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [1, 0], "half": [1.1, 0.1], "height": 1.14 }

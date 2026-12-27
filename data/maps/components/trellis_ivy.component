@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "trellis_ivy",
   "category": "plants",
-  "model": "models/trellis_ivy.gltf",
+  "model": "models/trellis_ivy.glb",
   "mount": "wall",
   "sway": [0, 0.01, 0]
 }

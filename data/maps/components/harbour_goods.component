@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "harbour_goods",
   "category": "harbour",
-  "model": "models/harbour_goods.gltf",
+  "model": "models/harbour_goods.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0.195, 0.212], "half": [1.004, 0.759], "height": 0.914 }

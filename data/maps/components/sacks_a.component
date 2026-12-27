@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "sacks_a",
   "category": "market",
-  "model": "models/sacks_a.gltf",
+  "model": "models/sacks_a.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0.389, 0.134], "half": [0.602, 0.44], "height": 0.592, "soft": true }

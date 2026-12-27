@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "patch_daisy",
   "category": "plants",
-  "model": "models/patch_daisy.gltf",
+  "model": "models/patch_daisy.glb",
   "mount": "ground",
   "sway": [0.5, 0.01, 0]
 }

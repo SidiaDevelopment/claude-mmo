@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "market_barrow_fruit",
   "category": "carts",
-  "model": "models/market_barrow_fruit.gltf",
+  "model": "models/market_barrow_fruit.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, -0.025], "half": [0.95, 0.775], "height": 2.06 }

@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "doghouse",
   "category": "market",
-  "model": "models/doghouse.gltf",
+  "model": "models/doghouse.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [0.45, 0.55], "height": 1.139, "soft": true }

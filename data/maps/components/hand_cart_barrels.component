@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "hand_cart_barrels",
   "category": "carts",
-  "model": "models/hand_cart_barrels.gltf",
+  "model": "models/hand_cart_barrels.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [0.65, 0.7], "height": 1.209 }

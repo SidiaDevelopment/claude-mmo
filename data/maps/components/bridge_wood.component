@@ -4,6 +4,6 @@
   "kind": "map",
   "name": "bridge_wood",
   "category": "buildings",
-  "model": "models/bridge_wood.gltf",
+  "model": "models/bridge_wood.glb",
   "mount": "ground"
 }

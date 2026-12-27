@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "ladder",
   "category": "market",
-  "model": "models/ladder.gltf",
+  "model": "models/ladder.glb",
   "mount": "ground",
   "bare": [[-0.206, -0.485], [0.206, -0.035]]
 }

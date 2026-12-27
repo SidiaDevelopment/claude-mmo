@@ -4,6 +4,6 @@
   "kind": "map",
   "name": "sign_bracket",
   "category": "market",
-  "model": "models/sign_bracket.gltf",
+  "model": "models/sign_bracket.glb",
   "mount": "wall"
 }

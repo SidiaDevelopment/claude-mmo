@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "row_carrots",
   "category": "plants",
-  "model": "models/row_carrots.gltf",
+  "model": "models/row_carrots.glb",
   "mount": "ground",
   "sway": [0.5, 0.01, 0.1]
 }

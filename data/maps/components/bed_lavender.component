@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "bed_lavender",
   "category": "plants",
-  "model": "models/bed_lavender.gltf",
+  "model": "models/bed_lavender.glb",
   "mount": "ground",
   "sway": [0.5, 0.01, 0.1],
   "bare": [[-1.059, -0.425], [1.066, 0.411]]

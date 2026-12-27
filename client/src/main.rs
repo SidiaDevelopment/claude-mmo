@@ -61,6 +61,10 @@ struct Options {
     /// Models directory [default: `assets`, found like the data directory]
     #[arg(long)]
     assets: Option<PathBuf>,
+    /// Take what is not in the models directory from the bundles in this
+    /// folder [default: `bundles` beside the models directory, if there]
+    #[arg(long, value_name = "FOLDER")]
+    bundles: Option<PathBuf>,
     /// Log in at once with the user and password in this JSON file. If a script
     /// logs in itself, the file is not used.
     #[arg(long, value_name = "FILE")]
@@ -88,9 +92,17 @@ struct Options {
     /// answers. For looking at the client; nothing is saved.
     #[arg(long)]
     showcase: bool,
+    /// Straight into the world without any server, as --showcase: on this
+    /// map and at this place, or where the game begins. The editor's Play.
+    #[arg(long, value_name = "MAP[@X,Z]", num_args = 0..=1, default_missing_value = "", conflicts_with_all = ["script", "account"])]
+    play: Option<String>,
     /// Sets a script variable.
     #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_variable)]
     variables: Vec<(String, String)>,
+    /// Load a file of the assets again when it changes on disk, for whoever
+    /// makes them. `MMO_WATCH=1` does the same.
+    #[arg(long)]
+    watch: bool,
 }
 
 impl Options {
@@ -144,6 +156,9 @@ fn locate(relative: &str) -> Option<PathBuf> {
 struct Game {
     client: Client,
     runner: Option<Runner>,
+    laps: assets::laps::Laps,
+    /// Frames that were drawn.
+    frames: u32,
 }
 
 impl App for Game {
@@ -152,6 +167,14 @@ impl App for Game {
     }
 
     fn frame(&mut self, ctx: &mut Context) {
+        // The first one is on the screen when the second begins.
+        if self.frames == 1 {
+            self.laps.since_start("first frame");
+        }
+        self.frames = self.frames.saturating_add(1);
+        for reached in self.client.reached.drain(..) {
+            self.laps.since_start(reached);
+        }
         if let Some(runner) = &mut self.runner {
             runner.frame(&mut self.client, ctx);
         }
@@ -170,8 +193,14 @@ impl App for Game {
         path: &Path,
         result: Result<(), ScreenshotError>,
     ) {
-        if let Some(runner) = &mut self.runner {
-            runner.screenshot_saved(path, result.map_err(|e| e.to_string()));
+        // The picture that the client takes for its next start is none of a script.
+        let own = self.client.own_picture(path);
+        match (self.runner.as_mut().filter(|_| !own), result) {
+            (Some(runner), result) => {
+                runner.screenshot_saved(path, result.map_err(|e| e.to_string()));
+            }
+            (None, Ok(())) => {}
+            (None, Err(error)) => tracing::warn!("{}: {error}", path.display()),
         }
     }
 }
@@ -203,18 +232,51 @@ fn load_script(options: &Options) -> anyhow::Result<Option<Script>> {
     script::parse(&text, &variables).map(Some)
 }
 
+/// `town` or `town@12,-7.5`.
+fn parse_start(text: &str) -> anyhow::Result<(String, Option<[f32; 2]>)> {
+    let Some((map, at)) = text.split_once('@') else {
+        return Ok((text.to_owned(), None));
+    };
+    let place = at
+        .split_once(',')
+        .and_then(|(x, z)| Some([x.parse().ok()?, z.parse().ok()?]));
+    let place = place.with_context(|| format!("--play {text}: the place is X,Z"))?;
+    Ok((map.to_owned(), Some(place)))
+}
+
 fn run(options: Options) -> anyhow::Result<()> {
+    let mut laps = assets::laps::Laps::of("start");
     let script = load_script(&options)?;
     let visible = options.window_visible();
     let script_logs_in = script.as_ref().is_some_and(Script::logs_in);
     let account = options.account.as_ref().filter(|_| !script_logs_in);
-    let account = account.map(|path| SavedAccount::load(path));
+    let mut account = account.map(|path| SavedAccount::load(path));
+    let mut options = options;
+    if let Some(start) = options.play.take() {
+        options.showcase = true;
+        if !start.is_empty() {
+            let _ = showcase::START.set(parse_start(&start)?);
+        }
+        // The pretend server takes anybody.
+        account = Some(Ok(SavedAccount {
+            user: "play".to_owned(),
+            password: "play1234".to_owned(),
+            character: Some(showcase::HERO.to_owned()),
+        }));
+    }
     let data = options.data.clone().or_else(GameData::locate_dir);
     let data = data.context("cannot find the data directory; use --data")?;
     let assets = options.assets.clone().or_else(|| locate("assets"));
     let assets = assets.context("cannot find the assets directory; use --assets")?;
-    // What is imported is made once and kept beside the assets.
-    engine::import::set_cache(Some(engine::import::cache_beside(&assets)));
+    // What is imported is made once and kept beside the assets. To measure
+    // what that is worth: `MMO_IMPORT=off` uses every picture as it is.
+    let as_they_are = std::env::var_os("MMO_IMPORT").is_some_and(|v| v == "off");
+    if !as_they_are {
+        engine::import::set_cache(Some(engine::import::cache_beside(&assets)));
+    }
+    if let Some(folder) = &options.bundles {
+        assets::Files::use_bundles(folder)?;
+    }
     let preferences = PreferencesFile::open(options.settings_file(&data));
     let graphics_interface = preferences.preferences().graphics.interface;
     let data_dir = data;
@@ -251,10 +313,29 @@ fn run(options: Options) -> anyhow::Result<()> {
         fixed_hz: f64::from(protocol::TICK_HZ),
         ..Default::default()
     };
+    laps.done("data, options");
     let mut game = engine::run(config, |ctx| {
+        laps.done("window, card");
+        // To measure what they are worth: `MMO_LEVELS=off` draws everything in full.
+        if std::env::var_os("MMO_LEVELS").is_some_and(|v| v == "off") {
+            ctx.set_levels_of_detail(false);
+        }
         // Before anything is loaded, and only here: what is loaded keeps its size.
         ctx.set_texture_skip(preferences.preferences().graphics.scene.textures.skip());
-        let mut client = Client::new(ctx, (data, data_dir), &assets, network, preferences)?;
+        let assets = assets::Assets::new(&assets);
+        if options.watch {
+            assets.watch();
+        }
+        let scripted = script.is_some();
+        let mut client = Client::new(
+            ctx,
+            (data, data_dir),
+            assets,
+            network,
+            preferences,
+            scripted,
+        )?;
+        laps.done("client");
         if let Some(account) = account {
             client.use_account(account);
         }
@@ -273,6 +354,8 @@ fn run(options: Options) -> anyhow::Result<()> {
         Ok(Game {
             client,
             runner: script.map(Runner::new),
+            laps,
+            frames: 0,
         })
     })?;
     game.client.save_preferences();

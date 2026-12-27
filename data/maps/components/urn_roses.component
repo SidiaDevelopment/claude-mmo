@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "urn_roses",
   "category": "vessels",
-  "model": "models/urn_roses.gltf",
+  "model": "models/urn_roses.glb",
   "mount": "ground",
   "sway": [0, 0.01, 0.7],
   "solid": [

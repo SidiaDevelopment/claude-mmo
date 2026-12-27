@@ -72,7 +72,7 @@
     { "id": 3, "key": "greyfangs_den", "name": "Greyfang's den", "shape": { "circle": { "center": [50, 50], "radius": 11 } } }
   ],
   "objects": [
-    { "id": 2, "key": "signal_fire", "name": "the signal fire", "model": "models/firewood_low.gltf", "at": [9, -43], "yaw": 30 }
+    { "id": 2, "key": "signal_fire", "name": "the signal fire", "model": "models/firewood_low.glb", "at": [9, -43], "yaw": 30 }
   ],
   "spots": [],
   "people": [],

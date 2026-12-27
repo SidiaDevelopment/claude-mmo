@@ -2,8 +2,8 @@
 //! everybody, or another one that the player wants to look at. That changes only
 //! their own picture.
 
-use std::cell::Cell;
 use std::f32::consts::FRAC_PI_2;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use engine::{Light, Night, NightLook, Quat};
 
@@ -156,7 +156,21 @@ impl Moment {
 #[derive(Default)]
 pub struct Clock {
     /// Days, beginning at midnight.
-    time: Cell<f64>,
+    time: Days,
+}
+
+/// A number that every thread may look at: a scenery is built on one and drawn on another.
+#[derive(Default)]
+struct Days(AtomicU64);
+
+impl Days {
+    fn get(&self) -> f64 {
+        f64::from_bits(self.0.load(Ordering::Relaxed))
+    }
+
+    fn set(&self, days: f64) {
+        self.0.store(days.to_bits(), Ordering::Relaxed);
+    }
 }
 
 impl Clock {

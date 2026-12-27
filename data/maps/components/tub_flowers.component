@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "tub_flowers",
   "category": "vessels",
-  "model": "models/tub_flowers.gltf",
+  "model": "models/tub_flowers.glb",
   "mount": "ground",
   "sway": [0.5, 0.01, 0.35],
   "solid": [

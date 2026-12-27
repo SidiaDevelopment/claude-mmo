@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "hay_wagon",
   "category": "carts",
-  "model": "models/hay_wagon.gltf",
+  "model": "models/hay_wagon.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, -0.025], "half": [1, 1.775], "height": 2.178 }

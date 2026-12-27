@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "pot_petunia",
   "category": "vessels",
-  "model": "models/pot_petunia.gltf",
+  "model": "models/pot_petunia.glb",
   "mount": "ground",
   "sway": [0.5, 0.01, 0.246],
   "bare": [[-0.327, -0.291], [0.328, 0.303]]

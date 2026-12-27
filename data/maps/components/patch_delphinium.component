@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "patch_delphinium",
   "category": "plants",
-  "model": "models/patch_delphinium.gltf",
+  "model": "models/patch_delphinium.glb",
   "mount": "ground",
   "sway": [0.5, 0.01, 0]
 }

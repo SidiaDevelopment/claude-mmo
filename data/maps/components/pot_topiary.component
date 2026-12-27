@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "pot_topiary",
   "category": "vessels",
-  "model": "models/pot_topiary.gltf",
+  "model": "models/pot_topiary.glb",
   "mount": "ground",
   "sway": [0.25, 0.015, 0.31],
   "solid": [

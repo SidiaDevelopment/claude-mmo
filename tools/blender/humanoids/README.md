@@ -14,8 +14,12 @@ blender -b --factory-startup --python tools/blender/humanoids/preview.py -- scre
 cargo test -p engine --test gltf
 ```
 
-`tools/assetgen` still writes the six `.gltf` files under the same names:
-running it replaces these models. Run `build.py` afterwards.
+The game reads `.glb`: turn what was built into one as the last step, see
+[../README.md](../README.md#from-gltf-to-glb). `check.py` and `preview.py`
+read either.
+
+`tools/assetgen --legacy-figures` writes block figures of the same six names
+into `models/legacy/`, where they replace nothing.
 
 | File | What |
 |---|---|
@@ -63,7 +67,10 @@ blender -b --factory-startup --python tools/blender/humanoids/preview.py -- C:/p
   have the same skeleton and keep their clips in one file, `folk_man.bin` and so
   on; each `.gltf` names two buffers. After a change of `chores.py` or of the
   skeleton build everybody with `--clips`; without it a build stops if its
-  clips are not those in the shared file.
+  clips are not those in the shared file. In the `.glb` each person has the
+  clips in the file (half a megabyte each), and the shared file is gone with
+  the `.gltf`: one person built alone then writes it anew and is compared
+  with nobody, so build everybody of that kind before turning them into `.glb`.
 - Every person has the same 16 clips (`ORDER` in `chores.py`), all loops, with
   20 keys a second. `walk` and `carry` go at 1.30 m/s. In `sit` and `sit_drink`
   the place of the model is under the middle of a seat 0.45 m high; the feet of

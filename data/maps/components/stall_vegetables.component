@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "stall_vegetables",
   "category": "market",
-  "model": "models/stall_vegetables.gltf",
+  "model": "models/stall_vegetables.glb",
   "mount": "ground",
   "sway": [0, 0.01, 0],
   "solid": [

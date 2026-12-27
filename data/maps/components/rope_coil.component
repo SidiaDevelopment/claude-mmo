@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "rope_coil",
   "category": "harbour",
-  "model": "models/rope_coil.gltf",
+  "model": "models/rope_coil.glb",
   "mount": "ground",
   "bare": [[-0.24, -0.24], [0.24, 0.24]]
 }

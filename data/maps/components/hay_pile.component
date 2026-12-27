@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "hay_pile",
   "category": "market",
-  "model": "models/hay_pile.gltf",
+  "model": "models/hay_pile.glb",
   "mount": "ground",
   "solid": [
     { "shape": "cylinder", "center": [0, 0], "radius": 0.7, "height": 1.628 }

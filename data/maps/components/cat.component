@@ -4,6 +4,6 @@
   "kind": "map",
   "name": "cat",
   "category": "market",
-  "model": "models/cat.gltf",
+  "model": "models/cat.glb",
   "mount": "ground"
 }

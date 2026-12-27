@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "patch_marigold",
   "category": "plants",
-  "model": "models/patch_marigold.gltf",
+  "model": "models/patch_marigold.glb",
   "mount": "ground",
   "sway": [0.5, 0.01, 0]
 }

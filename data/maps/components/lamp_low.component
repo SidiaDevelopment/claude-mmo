@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "lamp_low",
   "category": "market",
-  "model": "models/lamp_low.gltf",
+  "model": "models/lamp_low.glb",
   "mount": "ground",
   "solid": [
     { "shape": "cylinder", "center": [0, 0], "radius": 0.16, "height": 1.79 }

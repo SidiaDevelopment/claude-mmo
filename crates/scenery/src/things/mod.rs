@@ -6,9 +6,9 @@ mod seats;
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::rc::Rc;
 use std::sync::Arc;
 
+use assets::{Maker, Reader};
 use engine::{Color, Context, Mat4, Mesh, MeshData, ModelError, Ray, Sway, Vec2, Vec3};
 
 use gamedata::map::component::Behaviour;
@@ -61,7 +61,7 @@ struct Stands {
 }
 
 struct Kind {
-    model: Rc<ThingModel>,
+    model: Arc<ThingModel>,
     /// Nothing solid in a crown: it is hidden while it covers the player.
     is_tree: bool,
     is_sails: bool,
@@ -141,8 +141,8 @@ impl ThingScene {
     /// `sitting`: the places where somebody sits. `elsewhere`: things that are drawn by
     /// others.
     pub fn new(
-        ctx: &Context,
-        props: &Props,
+        gpu: &dyn Maker,
+        (props, files): (&Props, &Reader),
         things: &[&Placed],
         land: &Land,
         sitting: &[Vec2],
@@ -165,8 +165,7 @@ impl ThingScene {
                 shape: shapes.contains(&**model),
             })
             .collect();
-        let from = (&*props.assets, &props.pictures);
-        let models = props.models.get(ctx, from, &wanted)?;
+        let models = props.models.get(gpu, files, &wanted)?;
         let shape = |name: &str| {
             let mut known = models.iter().zip(&wanted);
             known.find_map(|(model, w)| model.shape.as_ref().filter(|_| **w.model == *name))
@@ -199,7 +198,7 @@ impl ThingScene {
                 sway: None,
                 shape: true,
             };
-            let models = props.models.get(ctx, from, &[wanted])?;
+            let models = props.models.get(gpu, files, &[wanted])?;
             others.extend(models.into_iter().map(|model| Kind {
                 is_tree: false,
                 is_sails: false,

@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "house_stair",
   "category": "buildings",
-  "model": "models/house_stair.gltf",
+  "model": "models/house_stair.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0.675], "half": [4.5, 3.925], "height": 9 }

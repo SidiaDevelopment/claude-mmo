@@ -4,6 +4,6 @@
   "kind": "map",
   "name": "beach_pebbles",
   "category": "nature",
-  "model": "models/beach_pebbles.gltf",
+  "model": "models/beach_pebbles.glb",
   "mount": "ground"
 }

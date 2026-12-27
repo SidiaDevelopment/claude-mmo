@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "gravestone_slab",
   "category": "buildings",
-  "model": "models/gravestone_slab.gltf",
+  "model": "models/gravestone_slab.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [0.36, 0.3], "height": 0.92 }

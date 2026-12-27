@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "market_barrow_flowers",
   "category": "carts",
-  "model": "models/market_barrow_flowers.gltf",
+  "model": "models/market_barrow_flowers.glb",
   "mount": "ground",
   "sway": [0, 0.01, 0.9],
   "solid": [

@@ -78,6 +78,7 @@ pub(crate) use grass::GrassList;
 pub use grass::{Grass, GrassPatch};
 pub use mesh::{AnimatedModel, Mesh};
 pub use stats::{CpuTimes, GpuTimes, GpuTiming, PassStats, PostTimes, RenderStats};
+pub(crate) use texture::decode_ahead;
 
 use crate::animation::AnimatedModelData;
 use crate::effects::EffectList;

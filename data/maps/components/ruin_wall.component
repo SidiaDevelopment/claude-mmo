@@ -5,7 +5,7 @@
   "name": "ruin_wall",
   "title": "Ruined wall",
   "category": "buildings",
-  "model": "models/ruin_wall.gltf",
+  "model": "models/ruin_wall.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [4, 1], "height": 2 }

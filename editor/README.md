@@ -68,9 +68,18 @@ file; View, "Level of detail" (or `--level 2`) shows one level, however
 near the model is. `crates/engine/IMPORT.md` describes all of it. `--import-all` imports every
 model and every picture of an effect without a window and stops.
 
+A picture, a model or a sound that is open is read again when it changes on
+disk: the file itself, its `.meta`, an `import.json` in a folder above it,
+and for a model each picture it names (with the `.meta` and `import.json`
+of those). The files are looked at once a second, with the folders of the
+Project panel (`project::INTERVAL`), by their time and size; the camera and
+the zoom stay as they are. A file that cannot be read just then (half
+written) says so in the middle of the window and is shown again when it next
+changes. `Open::look` and `sources` in `viewer.rs` are all of it.
+
 A run without anything on the command line opens the files the last one had
 open and lays the window out as it was (`.editor/session.json` beside the
-assets, which is not checked in). `--open assets/models/barrel.gltf` starts
+assets, which is not checked in). `--open assets/models/barrel.glb` starts
 with a file open, as a click on it would.
 
 For whoever adds a workspace: `editor/src/shell.rs` is all of the above, and
@@ -879,3 +888,12 @@ undo), `brush` (strokes on the ground), `days` (the people), `bench` (components
 mouse), `walk` (going over a map on foot), `tree`, `shelf` and `thumbs` (the components and their pictures),
 `inspector`, `names` (what everything is called), `script`, and `mod` (the
 window).
+
+## Play
+
+**Play > Play** (F5) starts the game in a window of its own, without a
+server and straight in the world; **Play on <map>** begins on that map,
+**Stop** (Shift+F5) closes it. It is `mmo-client --play [MAP[@X,Z]] --watch`
+with the editor's `assets` and `data`, so a file that is saved in the editor
+shows in the running game. The game's program has to be built beside the
+editor's (`cargo build -p client`).

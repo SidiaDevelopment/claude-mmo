@@ -25,6 +25,7 @@ from mathutils import Matrix, Vector  # noqa: E402
 
 import painting  # noqa: E402
 import stage  # noqa: E402
+import glb  # noqa: E402  (stage has put its folder on the path)
 
 HOLDS = {"player": "sword", "bandit": "saber", "merchant": None}
 IN_HAND = {"hammer": "tool_hammer", "saw": "tool_saw", "sweep": "tool_broom", "drink": "tool_cup", "sit_drink": "tool_cup", "fish": "tool_rod"}
@@ -83,7 +84,7 @@ class Actor:
 
     def __init__(self, name):
         before = set(bpy.data.objects)
-        bpy.ops.import_scene.gltf(filepath=os.path.join(stage.MODELS, name + ".gltf"), bone_heuristic="BLENDER")
+        bpy.ops.import_scene.gltf(filepath=glb.file(os.path.join(stage.MODELS, name + ".gltf")), bone_heuristic="BLENDER")
         new = [o for o in bpy.data.objects if o not in before]
         self.meshes = [o for o in new if o.type == "MESH" and len(o.data.vertices) > 45 or o.type == "MESH" and o.name == name]
         self.rig = next((o for o in new if o.type == "ARMATURE"), None)

@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "basket_bread",
   "category": "vessels",
-  "model": "models/basket_bread.gltf",
+  "model": "models/basket_bread.glb",
   "mount": "ground",
   "bare": [[-0.215, -0.214], [0.217, 0.216]]
 }

@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "rose_bush_cream",
   "category": "plants",
-  "model": "models/rose_bush_cream.gltf",
+  "model": "models/rose_bush_cream.glb",
   "mount": "ground",
   "sway": [0.25, 0.015, 0]
 }

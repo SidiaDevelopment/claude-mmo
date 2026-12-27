@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "boat_sail",
   "category": "harbour",
-  "model": "models/boat_sail.gltf",
+  "model": "models/boat_sail.glb",
   "mount": "ground",
   "behaviour": "boat"
 }

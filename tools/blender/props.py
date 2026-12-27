@@ -21,6 +21,7 @@ import zlib
 from mathutils.geometry import tessellate_polygon
 from mathutils import Matrix, Vector
 
+import glb
 import kit
 from buildings import BOARDS, BRASS, DARK_IRON, IRON, OLD_TIMBER, RED_TILES, SLATE, STONE, TIMBER, bucket, stone
 from kit import Model, between, linear, move, turn
@@ -2882,8 +2883,7 @@ add("puddle", "paving", puddle)
 def describe(name):
     """What there is to say about an exported model, in the game's axes (Y up, front +Z)."""
     spec = SPECS[name]
-    with open(os.path.join(kit.MODELS, name + ".gltf"), encoding="utf-8") as f:
-        data = json.load(f)
+    data = glb.document(os.path.join(kit.MODELS, name + ".gltf"))
     parts = data["meshes"][0]["primitives"]
     corners = [data["accessors"][p["attributes"]["POSITION"]] for p in parts]
     low = [round(min(a["min"][i] for a in corners), 3) + 0.0 for i in range(3)]

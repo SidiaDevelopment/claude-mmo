@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "stairs_2",
   "category": "buildings",
-  "model": "models/stairs_2.gltf",
+  "model": "models/stairs_2.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [-1.425, 0], "half": [0.175, 1], "height": 1.399 },

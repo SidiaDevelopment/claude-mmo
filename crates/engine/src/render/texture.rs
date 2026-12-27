@@ -5,15 +5,15 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Weak};
+use std::sync::{Arc, LazyLock, OnceLock, Weak};
 
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::{DeviceExt, TextureDataOrder};
 
-use super::detail::{pack, Last, LinearColor};
+use super::detail::{pack, split, Last, LinearColor};
 use super::stats::Memory;
 use crate::color::{linear_to_srgb, srgb_to_linear};
-use crate::import::{self, TextureImport, Wrap};
+use crate::import::{self, Blocks, Form, TextureImport, Wrap};
 use crate::{Detail, Material, TextureData};
 
 /// Keeps ground that is seen at a flat angle sharp.
@@ -142,6 +142,11 @@ impl Textures {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         // Displacement reads heights for each vertex.
         let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
+        let uniform = wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        };
         let picture = |binding, visibility| wgpu::BindGroupLayoutEntry {
             binding,
             visibility,
@@ -169,13 +174,16 @@ impl Textures {
             wgpu::BindGroupLayoutEntry {
                 binding: 7,
                 visibility: both,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
+                ty: uniform,
                 count: None,
             },
+        ];
+        // What is not ground has its detail in two pictures.
+        let detailed = [
+            entries[0],
+            entries[1],
+            picture(2, only_colors),
+            picture(8, only_colors),
         ];
         let layout = |label, entries| {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -209,17 +217,18 @@ impl Textures {
         let samplers = std::array::from_fn(sampler);
         let sampler = &samplers[0];
         // Not of the game, so these are not counted.
-        let one_pixel = |pixel: [u8; 4], format| {
+        let one_pixel = |pixel: &[u8], form, format| {
             let mips = Mips {
                 size: (1, 1),
                 count: 1,
                 pixels: pixel.to_vec(),
-                blocks: false,
+                form,
+                keep: true,
             };
             Arc::new(Picture::new(device, queue, &mips, format, Arc::default()))
         };
-        let white = one_pixel([255; 4], COLORS);
-        let flat = one_pixel([128, 128, 255, 0], NUMBERS);
+        let white = one_pixel(&[255; 4], Form::Rgba, COLORS);
+        let flat = one_pixel(&[128, 128, 255, 0], Form::Rgba, NUMBERS);
         let plain_layout = layout("material", &entries[..2]);
         let white = bind(
             device,
@@ -229,16 +238,19 @@ impl Textures {
             vec![white],
             None,
         );
+        let blocks = device
+            .features()
+            .contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+        // The first device is the one of the program.
+        let _ = BLOCKS.set(blocks);
         Self {
             layout: plain_layout,
-            detailed_layout: layout("detailed material", &entries[..3]),
+            detailed_layout: layout("detailed material", &detailed),
             ground_layout: layout("ground", &entries),
             memory: Arc::default(),
             white: Arc::new(white),
             flat,
-            blocks: device
-                .features()
-                .contains(wgpu::Features::TEXTURE_COMPRESSION_BC),
+            blocks,
             skip: std::cell::Cell::new(0),
             samplers,
             known: RefCell::default(),
@@ -303,7 +315,7 @@ impl Textures {
 
         // In the order of the bindings.
         let color = |texture: &Arc<TextureData>| {
-            let key = hash(|h| (0u8, texture.content_hash(), cutoff.map(f32::to_bits)).hash(h));
+            let key = color_key(texture, cutoff);
             let how = texture.import();
             self.picture(device, queue, key, COLORS, how, || {
                 Mips::new(texture, cutoff)
@@ -311,9 +323,10 @@ impl Textures {
         };
         // The maps of a surface go with its colours.
         let of_surface = material.texture.import();
+        // One picture for ground, the two of `split` for everything else.
         let detail = |detail: &Detail, color: Option<&Arc<TextureData>>| {
             if !detailed {
-                return self.flat.clone();
+                return vec![self.flat.clone()];
             }
             let last = if ground {
                 // Only read if there is no height map.
@@ -322,30 +335,36 @@ impl Textures {
             } else {
                 Last::Metallic
             };
-            let key = hash(|h| {
-                (1u8, ground, detail.roughness.to_bits()).hash(h);
-                detail.metallic.to_bits().hash(h);
-                detail.normal.as_ref().map(|n| n.scale.to_bits()).hash(h);
-                let optional = [
-                    detail.normal.as_ref().map(|n| &n.texture),
-                    detail.metallic_roughness.as_ref(),
-                    detail.height.as_ref().map(|m| &m.texture),
-                    color.filter(|_| detail.height.is_none()),
-                ];
-                optional
-                    .map(|texture| texture.map(|t| t.content_hash()))
-                    .hash(h);
-            });
-            // Numbers are read as they are: blocks would show in the light.
-            let how = TextureImport {
-                compress: false,
-                ..of_surface
+            let key = detail_key(detail, ground, color);
+            if ground {
+                // As it is, in one picture: with three layers, two pictures
+                // for each are three more to read for every pixel, which
+                // costs more than the few pictures of a ground are worth. In
+                // one compressed picture the numbers would leave their
+                // blocks in each other, and they would show in the light.
+                let how = TextureImport {
+                    compress: false,
+                    ..of_surface
+                };
+                let packed = self.picture(device, queue, key, NUMBERS, how, || pack(detail, &last));
+                return vec![packed];
+            }
+            // Packed once for both, and only if one of them is not known.
+            let parts = RefCell::new(None);
+            let part = |part: u8| {
+                let key = part_key(key, part);
+                self.picture(device, queue, key, NUMBERS, of_surface, || {
+                    let mut parts = parts.borrow_mut();
+                    let parts = parts.get_or_insert_with(|| split(&pack(detail, &last)).map(Some));
+                    parts[usize::from(part)].take().expect("made once")
+                })
             };
-            self.picture(device, queue, key, NUMBERS, how, || pack(detail, &last))
+            vec![part(0), part(1)]
         };
+        // In the order of `bindings`.
         let mut pictures = vec![color(&material.texture)];
         if detailed || ground {
-            pictures.push(detail(&material.detail, None));
+            pictures.extend(detail(&material.detail, None));
         }
         let mut settings = None;
         let mut reach = 0.0;
@@ -355,11 +374,11 @@ impl Textures {
             let colors = |i| layer(i).map_or(pictures[0].clone(), |l| color(&l.texture));
             let more = [colors(0), colors(1)];
             let details = |i| {
-                layer(i).map_or(self.flat.clone(), |l| {
+                layer(i).map_or(vec![self.flat.clone()], |l| {
                     detail(&l.detail, (l.relief > 0.0).then_some(&l.texture))
                 })
             };
-            let details = [details(0), details(1)];
+            let details = [details(0), details(1)].concat();
             pictures.extend(more);
             pictures.extend(details);
 
@@ -428,7 +447,9 @@ impl Textures {
         make: impl FnOnce() -> Mips,
     ) -> Arc<Picture> {
         let skip = self.skip.get();
-        let key = hash(|h| (key, how.compress, how.mipmaps, skip).hash(h));
+        // What is kept has all of its versions.
+        let (kept, compress) = kept_key(key, &how, self.blocks);
+        let key = hash(|h| (kept, skip).hash(h));
         let mut pictures = self.pictures.borrow_mut();
         pictures.retain(|_, picture| picture.strong_count() > 0);
         let entry = pictures.entry(key).or_default();
@@ -441,9 +462,10 @@ impl Textures {
                 }
                 mips
             };
-            let cache = import::cache().filter(|_| how.compress && self.blocks);
-            let mut mips = match cache {
-                Some(cache) => Mips::imported(&cache, key, make),
+            // Also what is not compressed: making it takes longer than
+            // reading it.
+            let mut mips = match import::cache() {
+                Some(cache) => Mips::imported(&cache, kept, compress, make),
                 None => make(),
             };
             mips.skip(skip);
@@ -454,9 +476,90 @@ impl Textures {
     }
 }
 
+/// Whether the first device of the program reads compressed pictures; empty
+/// as long as there is none.
+static BLOCKS: OnceLock<bool> = OnceLock::new();
+
+/// What names the picture of a colour texture, before [`kept_key`].
+fn color_key(texture: &TextureData, cutoff: Option<f32>) -> u64 {
+    hash(|h| (0u8, texture.content_hash(), cutoff.map(f32::to_bits)).hash(h))
+}
+
+/// What names the packed maps of a detail. `color`: of a layer with relief.
+fn detail_key(detail: &Detail, ground: bool, color: Option<&Arc<TextureData>>) -> u64 {
+    hash(|h| {
+        (1u8, ground, detail.roughness.to_bits()).hash(h);
+        detail.metallic.to_bits().hash(h);
+        detail.normal.as_ref().map(|n| n.scale.to_bits()).hash(h);
+        let optional = [
+            detail.normal.as_ref().map(|n| &n.texture),
+            detail.metallic_roughness.as_ref(),
+            detail.height.as_ref().map(|m| &m.texture),
+            color.filter(|_| detail.height.is_none()),
+        ];
+        optional
+            .map(|texture| texture.map(|t| t.content_hash()))
+            .hash(h);
+    })
+}
+
+/// One of the two pictures of [`split`].
+fn part_key(detail: u64, part: u8) -> u64 {
+    hash(|h| (detail, part).hash(h))
+}
+
+/// Under which number a picture is kept, and whether as blocks.
+fn kept_key(key: u64, how: &TextureImport, blocks: bool) -> (u64, bool) {
+    let compress = how.compress && blocks;
+    (hash(|h| (key, how.mipmaps, compress).hash(h)), compress)
+}
+
+/// Reads the pixels of the pictures of a model's material now, on the
+/// thread that loads it, unless what [`Textures::upload`] makes of them was
+/// kept before: then nobody will ask for them. Without this they would be
+/// read when the material is uploaded, on the thread of the window.
+/// Nothing is read as long as the program has no graphics device.
+pub(crate) fn decode_ahead(material: &Material) {
+    let Some(&blocks) = BLOCKS.get() else {
+        return;
+    };
+    let cache = import::cache();
+    let is_kept = |key: u64, how: &TextureImport| {
+        let (kept, _) = kept_key(key, how, blocks);
+        cache.as_ref().is_some_and(|c| import::is_kept(c, kept))
+    };
+    let cutoff = material.alpha_cutoff.filter(|c| *c > 0.0);
+    let texture = &material.texture;
+    if !is_kept(color_key(texture, cutoff), &texture.import()) {
+        texture.pixels();
+    }
+    let detail = &material.detail;
+    if *detail == Detail::default() {
+        return;
+    }
+    let key = detail_key(detail, false, None);
+    if !(0..2).all(|part| is_kept(part_key(key, part), &texture.import())) {
+        maps(detail).for_each(|map| {
+            map.pixels();
+        });
+    }
+}
+
 /// The device turns sRGB into linear light when it reads it.
 const COLORS: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const NUMBERS: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// Where the pictures of a material are bound, in the order they are made
+/// in. Ground: its colours, its detail, the colours of the two layers and
+/// their details. Everything else: its colours and the two pictures of its
+/// detail.
+fn bindings(surface: Surface) -> &'static [u32] {
+    if surface.is_ground() {
+        &[0, 2, 3, 4, 5, 6]
+    } else {
+        &[0, 2, 8]
+    }
+}
 
 /// Which of the samplers shows a picture that is imported like this.
 fn sampler_of(import: &TextureImport) -> usize {
@@ -499,13 +602,15 @@ fn bind(
         binding: 1,
         resource: wgpu::BindingResource::Sampler(sampler),
     }];
-    let free = [0, 2, 3, 4, 5, 6];
-    entries.extend(free.into_iter().zip(&pictures).map(|(binding, picture)| {
-        wgpu::BindGroupEntry {
-            binding,
-            resource: wgpu::BindingResource::TextureView(&picture.view),
-        }
-    }));
+    entries.extend(
+        bindings(surface)
+            .iter()
+            .zip(&pictures)
+            .map(|(binding, picture)| wgpu::BindGroupEntry {
+                binding: *binding,
+                resource: wgpu::BindingResource::TextureView(&picture.view),
+            }),
+    );
     if let Some(settings) = &settings {
         entries.push(wgpu::BindGroupEntry {
             binding: 7,
@@ -570,28 +675,35 @@ impl Picture {
 pub(super) struct Mips {
     pub size: (u32, u32),
     pub count: u32,
-    /// Four bytes for each pixel, or BC7 blocks.
     pub pixels: Vec<u8>,
-    pub blocks: bool,
+    pub form: Form,
+    /// `false`: made of a picture that could not be read. It is shown, but
+    /// not kept for the next run.
+    pub keep: bool,
 }
 
 impl Mips {
-    /// The format of the device for it, if it would be `plain` as pixels.
+    /// The format of the device for it, if it would be `plain` with four
+    /// bytes for each pixel.
     pub fn format(&self, plain: wgpu::TextureFormat) -> wgpu::TextureFormat {
-        match (self.blocks, plain.is_srgb()) {
-            (false, _) => plain,
-            (true, true) => wgpu::TextureFormat::Bc7RgbaUnormSrgb,
-            (true, false) => wgpu::TextureFormat::Bc7RgbaUnorm,
+        use wgpu::TextureFormat as Format;
+        match (self.form, plain.is_srgb()) {
+            (Form::Rgba, _) => plain,
+            (Form::Rg, _) => Format::Rg8Unorm,
+            (Form::Blocks(Blocks::Bc7), true) => Format::Bc7RgbaUnormSrgb,
+            (Form::Blocks(Blocks::Bc7), false) => Format::Bc7RgbaUnorm,
+            (Form::Blocks(Blocks::Bc5), _) => Format::Bc5RgUnorm,
+            (Form::Blocks(Blocks::Bc4), _) => Format::Bc4RUnorm,
         }
+    }
+
+    fn is_blocks(&self) -> bool {
+        matches!(self.form, Form::Blocks(_))
     }
 
     /// The bytes of a level of this size.
     fn level_len(&self, (width, height): (u32, u32)) -> usize {
-        if self.blocks {
-            import::bc7_len(width, height)
-        } else {
-            width as usize * height as usize * 4
-        }
+        self.form.level_len(width, height)
     }
 
     /// Without its smaller versions.
@@ -608,7 +720,7 @@ impl Mips {
         for _ in 0..levels {
             let (width, height) = self.size;
             let next = (width / 2, height / 2);
-            let whole = !self.blocks || (next.0 % 4 == 0 && next.1 % 4 == 0);
+            let whole = !self.is_blocks() || (next.0 % 4 == 0 && next.1 % 4 == 0);
             if self.count < 2 || next.0.min(next.1) < LEAST || !whole {
                 break;
             }
@@ -618,38 +730,46 @@ impl Mips {
         }
     }
 
-    /// As BC7 blocks: read from `cache` if it was made before, and made and
-    /// kept there otherwise. A picture whose sides are not multiples of
-    /// four stays as it is, which is all the device takes.
-    pub fn imported(cache: &std::path::Path, key: u64, make: impl FnOnce() -> Self) -> Self {
-        if let Some((size, count, pixels)) = import::kept_texture(cache, key) {
+    /// As it was kept in `cache`, if it was made before; `make` is not
+    /// called then. Otherwise as it is, and another thread keeps it for the
+    /// next time: as blocks if `compress` says so and its sides are
+    /// multiples of four, which is all the device takes.
+    pub fn imported(
+        cache: &std::path::Path,
+        key: u64,
+        compress: bool,
+        make: impl FnOnce() -> Self,
+    ) -> Self {
+        if let Some(kept) = import::kept_texture(cache, key) {
             return Self {
-                size,
-                count,
-                pixels,
-                blocks: true,
+                size: kept.size,
+                count: kept.count,
+                pixels: kept.bytes,
+                form: kept.form,
+                keep: true,
             };
         }
         let plain = make();
-        let (mut width, mut height) = plain.size;
-        if plain.blocks || width % 4 != 0 || height % 4 != 0 {
+        if !plain.keep {
             return plain;
         }
-        let mut pixels = Vec::with_capacity(plain.pixels.len() / 4);
-        let mut at = 0;
-        for _ in 0..plain.count {
-            let len = width as usize * height as usize * 4;
-            pixels.extend(import::bc7(width, height, &plain.pixels[at..at + len]));
-            at += len;
-            (width, height) = ((width / 2).max(1), (height / 2).max(1));
-        }
-        import::keep_texture(cache, key, plain.size, plain.count, &pixels);
-        Self {
-            size: plain.size,
-            count: plain.count,
-            pixels,
-            blocks: true,
-        }
+        let (width, height) = plain.size;
+        let blocks = match plain.form {
+            Form::Rgba => Blocks::Bc7,
+            // Without a second number there is no need to keep one: the
+            // device reads 0 where there is none.
+            Form::Rg if plain.pixels.as_chunks::<2>().0.iter().all(|p| p[1] == 0) => Blocks::Bc4,
+            Form::Rg => Blocks::Bc5,
+            Form::Blocks(_) => return plain,
+        };
+        let form = if compress && width % 4 == 0 && height % 4 == 0 {
+            Form::Blocks(blocks)
+        } else {
+            plain.form
+        };
+        let pixels = plain.pixels.clone();
+        import::keep_later(cache, key, form, plain.size, plain.count, pixels);
+        plain
     }
 
     /// `halve` makes the next level from one of the given size.
@@ -672,7 +792,8 @@ impl Mips {
             size,
             count,
             pixels,
-            blocks: false,
+            form: Form::Rgba,
+            keep: true,
         }
     }
 
@@ -708,7 +829,8 @@ impl Mips {
             size,
             count,
             pixels,
-            blocks: false,
+            form: Form::Rgba,
+            keep: texture.is_sound(),
         }
     }
 }
@@ -859,17 +981,74 @@ mod tests {
             made.set(made.get() + 1);
             Mips::new(&smooth, None)
         };
-        let first = Mips::imported(&cache, 3, make);
+        // As it is at first, and compressed by the time it was waited for.
+        let first = Mips::imported(&cache, 3, true, make);
+        assert_eq!((first.form, first.pixels.len()), (Form::Rgba, 171 * 4));
+        import::wait();
+        let again = Mips::imported(&cache, 3, true, make);
         // 16x8, 8x4, 4x2, 2x1, 1x1: eight blocks, two, and one for each of the rest.
-        assert!(first.blocks);
-        assert_eq!((first.count, first.pixels.len()), (5, (8 + 2 + 3) * 16));
-        assert_eq!(first.format(COLORS), wgpu::TextureFormat::Bc7RgbaUnormSrgb);
-        let again = Mips::imported(&cache, 3, make);
-        assert_eq!(made.get(), 1);
-        assert_eq!((again.size, again.pixels), (first.size, first.pixels));
+        assert_eq!(again.form, Form::Blocks(Blocks::Bc7));
+        assert_eq!((again.count, again.pixels.len()), (5, (8 + 2 + 3) * 16));
+        assert_eq!(again.format(COLORS), wgpu::TextureFormat::Bc7RgbaUnormSrgb);
+        assert_eq!((made.get(), again.size), (1, first.size));
         // The device takes no blocks of a picture with such sides.
-        let odd = Mips::imported(&cache, 4, || Mips::new(&picture(6, 4, |_, _| [9; 4]), None));
-        assert!(!odd.blocks);
+        let odd = || Mips::new(&picture(6, 4, |_, _| [9; 4]), None);
+        // They are kept as they are, like those that are not to be compressed.
+        assert_eq!(Mips::imported(&cache, 4, true, odd).form, Form::Rgba);
+        let large = Mips::imported(&cache, 5, false, make);
+        import::wait();
+        let never = || -> Mips { panic!("it was kept") };
+        let odd = Mips::imported(&cache, 4, true, never);
+        assert_eq!(
+            (odd.form, odd.size, odd.pixels.len()),
+            (Form::Rgba, (6, 4), 31 * 4)
+        );
+        let again = Mips::imported(&cache, 5, false, never);
+        assert_eq!((again.form, &again.pixels), (Form::Rgba, &large.pixels));
+        assert_eq!(made.get(), 2);
+        std::fs::remove_dir_all(cache).unwrap();
+    }
+
+    #[test]
+    fn the_maps_of_a_surface_are_kept_as_two_numbers_each() {
+        let cache = std::env::temp_dir().join(format!("mmo-maps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cache);
+        let bumps = picture(8, 8, |x, y| {
+            [(100 + x * 7) as u8, (100 + y * 7) as u8, 255, 255]
+        });
+        let detail = |metallic| Detail {
+            normal: Some(crate::NormalMap {
+                texture: Arc::new(bumps.clone()),
+                scale: 1.0,
+            }),
+            roughness: 0.5,
+            metallic,
+            ..Detail::default()
+        };
+        let parts = |detail: &Detail| split(&pack(detail, &Last::Metallic));
+        let forms = |detail: &Detail, key: u64| {
+            let [lean, rest] = parts(detail);
+            let lean = Mips::imported(&cache, key, true, || lean);
+            let rest = Mips::imported(&cache, key + 1, true, || rest);
+            (
+                (lean.form, lean.pixels.len()),
+                (rest.form, rest.pixels.len()),
+            )
+        };
+        // 8x8, 4x4, 2x2, 1x1.
+        let (pixels, blocks) = (64 + 16 + 4 + 1, 4 + 1 + 1 + 1);
+        let plain = (Form::Rg, pixels * 2);
+        assert_eq!(forms(&detail(0.0), 10), (plain, plain));
+        assert_eq!(forms(&detail(1.0), 20), (plain, plain));
+        import::wait();
+        let two = (Form::Blocks(Blocks::Bc5), blocks * 16);
+        // Nothing metallic: only the roughness is kept.
+        let one = (Form::Blocks(Blocks::Bc4), blocks * 8);
+        assert_eq!(forms(&detail(0.0), 10), (two, one));
+        assert_eq!(forms(&detail(1.0), 20), (two, two));
+        let [lean, rest] = parts(&detail(1.0));
+        assert_eq!(lean.format(NUMBERS), wgpu::TextureFormat::Rg8Unorm);
+        assert_eq!((lean.count, rest.count, rest.size), (4, 4, (8, 8)));
         std::fs::remove_dir_all(cache).unwrap();
     }
 

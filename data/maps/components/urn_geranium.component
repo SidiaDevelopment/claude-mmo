@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "urn_geranium",
   "category": "vessels",
-  "model": "models/urn_geranium.gltf",
+  "model": "models/urn_geranium.glb",
   "mount": "ground",
   "sway": [0, 0.01, 0.7],
   "solid": [

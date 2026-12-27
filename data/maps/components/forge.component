@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "forge",
   "category": "buildings",
-  "model": "models/forge.gltf",
+  "model": "models/forge.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [-3.25, 0], "half": [2.25, 3.75], "height": 7.7 },

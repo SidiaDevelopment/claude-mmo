@@ -9,6 +9,7 @@ description = "The player's own character: its steps, its keys, its camera and i
 workspace = true
 
 [dependencies]
+assets.workspace = true
 collision.workspace = true
 engine.workspace = true
 gamedata.workspace = true

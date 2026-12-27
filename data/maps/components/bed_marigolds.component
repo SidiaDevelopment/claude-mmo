@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "bed_marigolds",
   "category": "plants",
-  "model": "models/bed_marigolds.gltf",
+  "model": "models/bed_marigolds.glb",
   "mount": "ground",
   "sway": [0.5, 0.01, 0.1],
   "bare": [[-0.975, -0.363], [0.998, 0.343]]

@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "bucket_water",
   "category": "vessels",
-  "model": "models/bucket_water.gltf",
+  "model": "models/bucket_water.glb",
   "mount": "ground",
   "bare": [[-0.098, -0.087], [0.097, 0.087]]
 }

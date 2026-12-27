@@ -116,7 +116,7 @@ pub fn new_entry(store: &Store, map: &MapFile, what: New, at: Place, height: f32
                 id,
                 key: store.free_key(At::Object(id), "object"),
                 name: "a new object".to_owned(),
-                model: Some("models/barrel.gltf".to_owned()),
+                model: Some("models/barrel.glb".to_owned()),
                 at: Some(at),
                 yaw: 0.0,
                 of: None,

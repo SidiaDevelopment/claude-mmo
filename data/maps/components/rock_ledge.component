@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "rock_ledge",
   "category": "nature",
-  "model": "models/rock_ledge.gltf",
+  "model": "models/rock_ledge.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [-0.141, -0.103], "half": [2.935, 2.02], "height": 1.348 }

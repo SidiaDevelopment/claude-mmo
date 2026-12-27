@@ -115,7 +115,7 @@ mod tests {
 
     #[test]
     fn seats_of_the_town_are_as_high_as_what_stands_there() {
-        let assets = testing::assets();
+        let files = testing::reader();
         let data = testing::data();
         let map = &data.maps["town"];
         let town = Layout::of(map).land;
@@ -131,7 +131,7 @@ mod tests {
         let near: Vec<&Placed> = near(&things, &places).collect();
         for model in near.iter().filter_map(|t| t.model.as_deref()) {
             let shape = shapes.entry(model.to_owned());
-            shape.or_insert_with(|| engine::load_gltf(assets.join(model)).unwrap());
+            shape.or_insert_with(|| files.shape(model).unwrap());
         }
         let seats = measure(&near, &town, &places, |name| shapes.get(name));
         assert_eq!(seats.len(), 4, "nothing to sit on in the square: {seats:?}");

@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "well",
   "category": "buildings",
-  "model": "models/well.gltf",
+  "model": "models/well.glb",
   "mount": "ground",
   "solid": [
     { "shape": "box", "center": [0, 0], "half": [1.5, 1.35], "height": 3.084 }

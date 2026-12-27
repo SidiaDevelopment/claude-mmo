@@ -4,7 +4,7 @@
   "kind": "map",
   "name": "boat",
   "category": "harbour",
-  "model": "models/boat.gltf",
+  "model": "models/boat.glb",
   "mount": "ground",
   "bare": [[-0.94, -0.94], [0.94, 0.94]],
   "behaviour": "boat"
