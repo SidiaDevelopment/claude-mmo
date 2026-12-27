@@ -9,7 +9,7 @@ const GRAVITY: f32 = 9.81;
 /// Seconds of one step. Always the same, so that the frame rate changes nothing.
 const STEP: f64 = 1.0 / 120.0;
 /// After a longer gap it does not go on from where it was...
-const LONGEST: f64 = 1.0;
+const LONGEST: f64 = 6.0;
 /// It is drawn back to where it belongs, as by a second rope that is hardly tight:
 /// so strongly for each metre, and for each radian.
 const HOME: f32 = 0.2;

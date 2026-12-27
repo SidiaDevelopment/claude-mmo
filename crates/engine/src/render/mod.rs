@@ -31,6 +31,7 @@
 //! screenshot does not depend on the window being visible, focused or even
 //! drawable.
 
+mod ahead;
 mod batch;
 mod capture;
 mod clouds;
@@ -90,7 +91,7 @@ use crate::water::Contacts;
 use crate::{
     Atmosphere, Camera, Cloudscape, Color, Effects, EngineError, GrassPlant, GrassStyle, Light,
     LightLevels, Lighting, LocalLightStats, MeshData, ModelError, Night, ShadowQuality, Sky,
-    Surroundings, SurroundingsStats, Water, Weather,
+    Surroundings, SurroundingsStats, Water, WaterQuality, Weather,
 };
 use capture::Capturer;
 use gpu::Gpu;
@@ -285,6 +286,12 @@ impl Renderer {
         data: &AnimatedModelData,
     ) -> Result<AnimatedModel, ModelError> {
         AnimatedModel::upload(&self.uploader, data)
+    }
+
+    /// Makes on threads what skies, water and rain need when they are first drawn.
+    pub fn make_ahead(&mut self, water: WaterQuality) {
+        let Gpu { device, queue, .. } = &self.gpu;
+        self.mesh_pass.make_ahead(device, queue, water);
     }
 
     pub fn create_grass(&self, style: &GrassStyle) -> Result<Grass, ModelError> {

@@ -10,6 +10,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{DVec2, DVec3, Vec2, Vec3};
 use wgpu::util::DeviceExt;
 
+use super::ahead::Ahead;
 use super::gpu_timer::{GpuTimer, Pass};
 use super::sky::SkyPass;
 use super::targets::{Targets, DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
@@ -155,6 +156,7 @@ struct Pipelines {
 #[derive(Default)]
 pub(super) struct RainPass {
     made: Option<Pipelines>,
+    ahead: Ahead<Pipelines>,
     drift: Drift,
     drops: u32,
     splashes: u32,
@@ -174,6 +176,24 @@ pub(super) struct Layouts<'a> {
 }
 
 impl RainPass {
+    /// Makes on a thread what is needed when it first rains, or could.
+    pub fn make_ahead(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, layouts: &Layouts) {
+        if self.made.is_some() {
+            return;
+        }
+        let (device, queue) = (device.clone(), queue.clone());
+        let layouts = [layouts.globals, layouts.arriving, layouts.sky].map(Clone::clone);
+        self.ahead.begin(move || {
+            let [globals, arriving, sky] = &layouts;
+            let layouts = Layouts {
+                globals,
+                arriving,
+                sky,
+            };
+            Pipelines::new(&device, &queue, &layouts)
+        });
+    }
+
     pub fn buffer_bytes(&self) -> u64 {
         self.made.as_ref().map_or(0, |m| m.model.size())
             + self.bolt_parts.as_ref().map_or(0, |(b, _)| b.size())
@@ -223,7 +243,8 @@ impl RainPass {
         let needed = self.drops > 0 || self.has_bolt || self.has_distant;
         // With a cover rain will come some day: better now than when it does.
         if self.made.is_none() && (needed || weather.cover.is_some()) {
-            self.made = Some(Pipelines::new(device, queue, layouts));
+            let make = || Pipelines::new(device, queue, layouts);
+            self.made = Some(self.ahead.take_or(make));
         }
         if !needed {
             self.drift.clock = None;

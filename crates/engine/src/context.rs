@@ -266,6 +266,14 @@ impl Context {
         self.create_animated_model(&load_animated_gltf(path)?)
     }
 
+    /// Water, clouds and rain need something that is only made when they are first drawn,
+    /// which takes some tenths of a second altogether. This has it made on threads now, for
+    /// whoever will show a landscape in a moment and must not stop for it. `water`: how it
+    /// is going to be drawn.
+    pub fn make_ahead(&mut self, water: crate::WaterQuality) {
+        self.renderer.make_ahead(water);
+    }
+
     /// Uploads an animated model that was loaded before, for example on
     /// another thread.
     pub fn create_animated_model(

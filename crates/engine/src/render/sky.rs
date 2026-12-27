@@ -7,6 +7,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Vec2, Vec3};
 use wgpu::util::DeviceExt;
 
+use super::ahead::Ahead;
 use super::clouds::{CloudInput, Clouds, ShadowPlace};
 use super::gpu_timer::GpuTimer;
 use super::stats::texture_bytes;
@@ -65,6 +66,8 @@ pub(super) struct SkyPass {
     bind_group: wgpu::BindGroup,
     /// Once the game has set a [`Cloudscape`].
     clouds: Option<Clouds>,
+    clouds_ahead: Ahead<Clouds>,
+    noise_ahead: Ahead<Vec<[u8; 2]>>,
     /// The same without the cube, the shadows of clouds and the light of water, for drawing
     /// into them.
     bare_bind_group: wgpu::BindGroup,
@@ -316,6 +319,8 @@ impl SkyPass {
             fill_cube: cube_pipeline(device, &bindings.layout),
             bindings,
             clouds: None,
+            clouds_ahead: Ahead::default(),
+            noise_ahead: Ahead::default(),
             model,
             picture,
             cube,
@@ -437,6 +442,32 @@ impl SkyPass {
         }
     }
 
+    /// Makes on threads what is needed when a sky and clouds are first drawn. `globals`:
+    /// layout of group 0.
+    pub fn make_ahead(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        globals: &wgpu::BindGroupLayout,
+    ) {
+        if !self.has_noise {
+            self.noise_ahead.begin(cloud_noise);
+        }
+        if self.clouds.is_some() {
+            return;
+        }
+        let (device, queue) = (device.clone(), queue.clone());
+        let (globals, sky) = (globals.clone(), self.bindings.layout.clone());
+        self.clouds_ahead.begin(move || {
+            let label = Some("clouds ahead");
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label });
+            let clouds = Clouds::new(&device, &mut encoder, &globals, &sky);
+            queue.submit([encoder.finish()]);
+            clouds
+        });
+    }
+
     /// Whether the light of the sky is still that of an earlier sun.
     pub fn is_unfinished(&self) -> bool {
         self.next.is_some()
@@ -465,7 +496,8 @@ impl SkyPass {
             return;
         };
         let clouds = self.clouds.get_or_insert_with(|| {
-            let clouds = Clouds::new(device, encoder, globals.0, &self.bindings.layout);
+            let make = || Clouds::new(device, encoder, globals.0, &self.bindings.layout);
+            let clouds = self.clouds_ahead.take_or(make);
             self.bindings.cloud_shadow = Some(clouds.shadow().clone());
             self.bind_group = self.bindings.group(device, &self.cube, true);
             clouds
@@ -521,8 +553,8 @@ impl SkyPass {
         false
     }
 
-    fn upload_noise(&self, queue: &wgpu::Queue) {
-        let mut pixels = cloud_noise();
+    fn upload_noise(&mut self, queue: &wgpu::Queue) {
+        let mut pixels = self.noise_ahead.take_or(cloud_noise);
         let mut side = NOISE;
         for level in 0..self.noise.mip_level_count() {
             queue.write_texture(

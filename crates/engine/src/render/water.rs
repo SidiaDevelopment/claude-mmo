@@ -13,6 +13,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
+use super::ahead::Ahead;
 use super::gpu_timer::{GpuTimer, Pass};
 use super::sky::SkyPass;
 use super::stats::texture_bytes;
@@ -399,6 +400,7 @@ struct Parts {
 #[derive(Default)]
 pub(super) struct WaterPass {
     parts: Option<Parts>,
+    ahead: Ahead<Parts>,
     /// What `water_model.wgsl` reads, and the map that was uploaded for it.
     shore: Option<(Arc<Shore>, u64)>,
     model: WaterModel,
@@ -416,6 +418,26 @@ pub(super) struct WaterPass {
 pub(super) type Layouts<'a> = [&'a wgpu::BindGroupLayout; 2];
 
 impl WaterPass {
+    /// Makes on a thread what is needed when water is first in view. `layouts`: of group 0,
+    /// 2 and 3.
+    pub fn make_ahead(
+        &mut self,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        layouts: [&wgpu::BindGroupLayout; 3],
+        quality: WaterQuality,
+    ) {
+        if self.parts.is_some() || quality == WaterQuality::Off {
+            return;
+        }
+        let (device, queue, layouts) = (device.clone(), queue.clone(), layouts.map(Clone::clone));
+        self.ahead.begin(move || {
+            let mut parts = Parts::new(&device, &queue, layouts.each_ref());
+            parts.ensure_pipeline(&device, quality);
+            parts.ensure_inland_pipeline(&device, quality);
+            parts
+        });
+    }
+
     /// Call before anything of the frame is drawn: what gets wet needs it too.
     /// Returns whether water is in view, which is when the depth of the scene has
     /// to be kept.
@@ -474,9 +496,10 @@ impl WaterPass {
             return false;
         }
         self.quality = water.quality;
-        let parts = self
-            .parts
-            .get_or_insert_with(|| Parts::new(device, queue, [globals, arriving, sky.layout()]));
+        let parts = self.parts.get_or_insert_with(|| {
+            let make = || Parts::new(device, queue, [globals, arriving, sky.layout()]);
+            self.ahead.take_or(make)
+        });
         parts.ensure_pipeline(device, water.quality);
         if let Some(inland) = inland {
             parts.ensure_inland(device, water.quality, inland);
@@ -870,13 +893,7 @@ impl Parts {
         self.pipelines.push((quality, pipeline));
     }
 
-    /// What is needed to draw these streams and ponds.
-    fn ensure_inland(
-        &mut self,
-        device: &wgpu::Device,
-        quality: WaterQuality,
-        inland: &Arc<InlandWater>,
-    ) {
+    fn ensure_inland_pipeline(&mut self, device: &wgpu::Device, quality: WaterQuality) {
         if !self.inland_pipelines.iter().any(|p| p.0 == quality) {
             let buffer = wgpu::VertexBufferLayout {
                 array_stride: size_of::<InlandVertex>() as u64,
@@ -886,6 +903,16 @@ impl Parts {
             let pipeline = self.pipeline(device, quality, ["vs_inland", "fs_inland"], buffer);
             self.inland_pipelines.push((quality, pipeline));
         }
+    }
+
+    /// What is needed to draw these streams and ponds.
+    fn ensure_inland(
+        &mut self,
+        device: &wgpu::Device,
+        quality: WaterQuality,
+        inland: &Arc<InlandWater>,
+    ) {
+        self.ensure_inland_pipeline(device, quality);
         let known = self.inland.as_ref();
         if known.is_some_and(|known| Arc::ptr_eq(&known.from, inland)) {
             return;

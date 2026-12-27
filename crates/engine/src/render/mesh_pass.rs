@@ -410,6 +410,26 @@ impl MeshPass {
             + self.rain.buffer_bytes()
     }
 
+    /// See `Renderer::make_ahead`.
+    pub fn make_ahead(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        water: crate::WaterQuality,
+    ) {
+        let sky = self.calculated_sky.layout().clone();
+        let (globals, arriving) = (&self.globals_layout, &self.arriving_layout);
+        let layouts = [globals, arriving, &sky];
+        self.water.make_ahead((device, queue), layouts, water);
+        let layouts = Layouts {
+            globals,
+            arriving,
+            sky: &sky,
+        };
+        self.rain.make_ahead(device, queue, &layouts);
+        self.calculated_sky.make_ahead(device, queue, globals);
+    }
+
     pub fn is_sky_unfinished(&self) -> bool {
         self.calculated_sky.is_unfinished()
     }
