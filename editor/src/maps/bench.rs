@@ -524,6 +524,7 @@ impl Maps {
 
     /// The component of a file is opened at the bench. False: it cannot be.
     pub(super) fn open_component(&mut self, path: &Path) -> bool {
+        self.stop_walk();
         self.finish_change();
         if self.bench.is_none() {
             match Self::at_bench(&self.store.folder, self.assets.clone()) {

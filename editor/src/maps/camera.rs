@@ -165,6 +165,25 @@ impl View {
     }
 }
 
+/// A camera of the game, for the free part of the window: what the window of the game
+/// would show from its top to its bottom is seen there.
+pub fn in_room(camera: Camera, room: &Room) -> Camera {
+    let [_, top, _, bottom] = room.free;
+    let part = ((bottom - top) / room.window[1].max(1.0)).clamp(0.2, 1.0);
+    let tan = (camera.fov_y * 0.5).tan() / part;
+    let ahead = (camera.target - camera.position).normalize_or(Vec3::NEG_Z);
+    let right = ahead.cross(camera.up).normalize_or(Vec3::X);
+    let up = right.cross(ahead);
+    let [across, down] = room.middle();
+    let aspect = room.window[0] / room.window[1].max(1.0);
+    let aim = ahead - right * (across * tan * aspect) - up * (down * tan);
+    Camera {
+        fov_y: 2.0 * tan.atan(),
+        target: camera.position + aim * camera.position.distance(camera.target),
+        ..camera
+    }
+}
+
 /// The camera of a frame and the size of the window in points: from the map to the picture
 /// and back.
 #[derive(Debug, Clone, Copy)]

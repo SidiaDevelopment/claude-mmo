@@ -1228,18 +1228,25 @@ name = "editor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "character",
  "clap",
  "collision",
+ "core-service",
  "engine",
  "gamedata",
  "ids",
  "interface",
  "png",
+ "protocol",
+ "rpc",
  "scenery",
  "serde_json",
  "story",
+ "tokio",
  "toml_edit 0.22.27",
+ "tonic",
  "trash",
+ "uuid",
  "vfx",
 ]
 

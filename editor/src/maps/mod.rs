@@ -27,6 +27,7 @@ mod tests;
 mod thumbs;
 mod tree;
 mod view;
+mod walk;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -94,6 +95,10 @@ pub const KEYS: Keys = &[
     ("Ctrl+A", "Choose all instances"),
     ("Del", "Delete; a corner of an area if one is chosen"),
     ("F2", "Rename"),
+    ("P", "Walk on the map, and stop"),
+    ("Walking: W A S D, arrows", "Go"),
+    ("Walking: right drag, scroll", "Turn the camera, zoom"),
+    ("Walking: Esc", "Back to the view before"),
 ];
 
 /// A component that is dragged from the list into the scene.
@@ -198,6 +203,11 @@ pub struct Maps {
     edit: Option<ids::AssetId>,
     /// At the bench: something on a map that is to be shown.
     leaves: Option<(String, Option<Item>)>,
+    /// Somebody walks on the map: nothing of it is changed meanwhile.
+    walk: Option<Box<walk::Walk>>,
+    /// Who walks, once it was read. The second: it cannot be.
+    player: Option<character::body::PlayerModel>,
+    no_player: bool,
 }
 
 impl Maps {
@@ -254,6 +264,9 @@ impl Maps {
             is_at_bench: false,
             edit: None,
             leaves: None,
+            walk: None,
+            player: None,
+            no_player: false,
         }
     }
 
@@ -336,6 +349,7 @@ impl Maps {
         };
         let key = self.store.docs[index].key().to_owned();
         if self.open != key {
+            self.stop_walk();
             self.finish_change();
             self.open = key;
             self.ghost = None;
@@ -489,6 +503,14 @@ impl Maps {
         let Some(doc) = self.doc() else {
             return Can::default();
         };
+        if self.walk.is_some() {
+            return Can {
+                save: doc.changed() && self.store.doing().is_none(),
+                file: true,
+                new_panel: true,
+                ..Can::default()
+            };
+        }
         Can {
             save: doc.changed() && self.store.doing().is_none(),
             undo: doc.can_undo(),
@@ -509,7 +531,8 @@ impl Maps {
             return Vec::new();
         };
         let mut said = Vec::new();
-        if let Some(at) = self.pointer {
+        let walker = self.walk.as_ref().map(|walk| walk.position());
+        if let Some(at) = walker.or(self.pointer) {
             said.push(format!("{:.1}, {:.1}  height {:.2}", at.x, at.z, at.y));
         }
         said.push(match doc.chosen.len() {
@@ -534,6 +557,7 @@ impl Maps {
 
     /// Shows an entry of a map: chooses it and looks at it.
     fn go(&mut self, key: &str, item: Option<Item>) {
+        self.stop_walk();
         let Some(index) = self.store.by_key(key) else {
             self.leaves = Some((key.to_owned(), item));
             return;
@@ -656,9 +680,16 @@ impl Maps {
 
     /// On the ground in the middle of the view.
     fn view_middle(&self) -> Vec3 {
+        let mut at = self.ground_in_middle().unwrap_or_default();
+        [at.x, at.z] = self.snap.place([at.x, at.z]).map(tidy);
+        at
+    }
+
+    /// The same without the grid. None: there is no ground.
+    fn ground_in_middle(&self) -> Option<Vec3> {
         let [left, top, right, bottom] = self.room.free;
         let middle = engine::Vec2::new((left + right) / 2.0, (top + bottom) / 2.0);
-        let at = self.stage().and_then(|stage| {
+        self.stage().and_then(|stage| {
             let mut at = stage.ground_under(&self.lens.ray(middle))?;
             let map = &stage.def;
             // Not beyond the end of the map.
@@ -666,10 +697,7 @@ impl Maps {
             at.z = at.z.clamp(map.min[1] + 1.0, map.max[1] - 1.0);
             at.y = stage.height(at.x, at.z);
             Some(at)
-        });
-        let mut at = at.unwrap_or_default();
-        [at.x, at.z] = self.snap.place([at.x, at.z]).map(tidy);
-        at
+        })
     }
 
     fn copy(&mut self) -> bool {
@@ -849,6 +877,9 @@ impl Maps {
         if let Some(bench) = self.at_work_mut() {
             return bench.run(command);
         }
+        if self.walk.is_some() && !matches!(command, Command::Save | Command::SaveAll) {
+            return;
+        }
         match command {
             Command::Save => self.save_open(),
             Command::SaveAll => {
@@ -964,6 +995,9 @@ impl Maps {
         }
         if let Some(outside) = self.store.changed_outside() {
             self.reload(false);
+            if let Some(walk) = &mut self.walk {
+                walk.stale = true;
+            }
             if outside.components {
                 self.workshop = None;
                 self.stages.clear();
@@ -999,6 +1033,8 @@ impl Maps {
         self.follow();
         if self.dialog.is_none() {
             self.keys(ctx);
+        } else {
+            self.walk_waits();
         }
         self.dialogs(ctx);
     }
@@ -1034,6 +1070,9 @@ impl Maps {
     }
 
     fn keys(&mut self, ctx: &egui::Context) {
+        if self.walk.is_some() {
+            return self.walk_keys(ctx);
+        }
         if ctx.egui_wants_keyboard_input() {
             return;
         }
@@ -1111,6 +1150,9 @@ impl Maps {
             }
             if pressed(none, Key::T) {
                 self.toggle_top();
+            }
+            if pressed(none, Key::P) {
+                return self.start_walk(None);
             }
         }
         if pressed(none, Key::Escape) {
@@ -1369,12 +1411,23 @@ impl Maps {
             return bench.view_menu(ui);
         }
         ui.separator();
-        if ui.button("Show all of the map").clicked() {
+        let edits = self.walk.is_none();
+        if ui
+            .add_enabled(edits, egui::Button::new("Show all of the map"))
+            .clicked()
+        {
             self.frame_map();
         }
         let top = egui::Button::new("From above").shortcut_text("T");
-        if ui.add(top).clicked() {
+        if ui.add_enabled(edits, top).clicked() {
             self.toggle_top();
+        }
+        let walk = egui::Button::new("Walk").shortcut_text("P");
+        if ui
+            .add_enabled(!self.is_bench(), walk.selected(!edits))
+            .clicked()
+        {
+            self.toggle_walk();
         }
         ui.separator();
         for (on, name, about, _) in self.show.all() {
@@ -1410,8 +1463,13 @@ impl Maps {
                 root.painter().rect_filled(around, 0.0, fill);
             }
         }
+        let fill = if self.walk.is_some() {
+            fill.lerp_to_gamma(overlay::CHOSEN, 0.28)
+        } else {
+            fill
+        };
         let frame = egui::Frame::new()
-            .fill(root.visuals().panel_fill)
+            .fill(fill)
             .inner_margin(egui::Margin::symmetric(8, 5));
         egui::Panel::top("map tools").frame(frame).show(root, |ui| {
             ui.horizontal(|ui| self.tools(ui));
@@ -1450,6 +1508,26 @@ impl Maps {
     }
 
     fn tools(&mut self, ui: &mut Ui) {
+        if !self.is_bench() {
+            self.walk_button(ui);
+            ui.separator();
+        }
+        if self.walk.is_none() {
+            self.edit_tools(ui);
+        }
+        let blocks = egui::Button::new("What blocks").selected(self.show.blocks);
+        if ui.add(blocks).clicked() {
+            self.show.blocks = !self.show.blocks;
+        }
+        if self.walk.is_none() {
+            self.view_tools(ui);
+        }
+        ui.separator();
+        self.hour_tools(ui);
+    }
+
+    /// What changes the map.
+    fn edit_tools(&mut self, ui: &mut Ui) {
         for (tool, name, key) in [
             (Tool::Move, "Move", "W"),
             (Tool::Turn, "Turn", "E"),
@@ -1494,10 +1572,9 @@ impl Maps {
             }
             ui.checkbox(&mut self.grass, "Grass");
         });
-        let blocks = egui::Button::new("What blocks").selected(self.show.blocks);
-        if ui.add(blocks).clicked() {
-            self.show.blocks = !self.show.blocks;
-        }
+    }
+
+    fn view_tools(&mut self, ui: &mut Ui) {
         let spots = if self.is_bench() { "Marks" } else { "Spots" };
         let spots = egui::Button::new(spots).selected(self.show.spots);
         if ui.add(spots).clicked() {
@@ -1510,7 +1587,9 @@ impl Maps {
         if ui.add(button).on_hover_text("Key T").clicked() {
             self.toggle_top();
         }
-        ui.separator();
+    }
+
+    fn hour_tools(&mut self, ui: &mut Ui) {
         let hours = self.hour as u32;
         let minutes = (self.hour.fract() * 60.0) as u32;
         ui.label(format!("{hours:02}:{minutes:02}"))
@@ -1531,6 +1610,9 @@ impl Maps {
         if let Some(bench) = self.at_work_mut() {
             return bench.lower(ui);
         }
+        if self.walk.is_some() {
+            ui.disable();
+        }
         self.hierarchy(ui);
     }
 
@@ -1545,7 +1627,12 @@ impl Maps {
             .resizable(true)
             .default_size(360.0)
             .size_range(360.0..=560.0)
-            .show(root, |ui| self.inspect(ui));
+            .show(root, |ui| {
+                if self.walk.is_some() {
+                    ui.disable();
+                }
+                self.inspect(ui);
+            });
     }
 
     pub fn center(&mut self, root: &mut Ui) {
@@ -1556,7 +1643,12 @@ impl Maps {
             .resizable(true)
             .default_size(236.0)
             .size_range(110.0..=620.0)
-            .show(root, |ui| self.lower_panel(ui));
+            .show(root, |ui| {
+                if self.walk.is_some() {
+                    ui.disable();
+                }
+                self.lower_panel(ui);
+            });
         egui::CentralPanel::default()
             .frame(egui::Frame::new())
             .show(root, |ui| self.viewport(ui));
@@ -1573,6 +1665,7 @@ impl Maps {
             ctx.set_hidden_frame_interval(std::time::Duration::ZERO);
         }
         self.follow();
+        self.prepare_walk(ctx);
         let resting = !self.doc().is_some_and(Doc::in_gesture) && self.ghost.is_none();
         let Some(assets) = &self.assets else {
             return;
@@ -1606,6 +1699,7 @@ impl Maps {
 
     /// Another workspace is shown: nothing of the map stays in its scene.
     pub fn leave(ctx: &mut Context) {
+        ctx.set_cursor_captured(false);
         ctx.set_water(None);
         ctx.set_surroundings(None);
         ctx.set_grass_pushers([]);
@@ -1634,9 +1728,16 @@ impl Maps {
         };
         let eye = self.lens.camera.position;
         let above = eye.y - stage.height(eye.x, eye.z);
-        let eyes = Eyes {
-            subject: None,
-            reach: View::reach(above),
+        let eyes = match &self.walk {
+            // As far as in the game, and nothing between the camera and who walks.
+            Some(walk) => Eyes {
+                subject: Some(walk.drawn()),
+                reach: 1.0,
+            },
+            None => Eyes {
+                subject: None,
+                reach: View::reach(above),
+            },
         };
         // Pictures of scripts are the same each time.
         let still = self.script.is_some();
@@ -1653,6 +1754,9 @@ impl Maps {
         }
         let time = self.started.elapsed().as_secs_f64();
         scenery.draw_for(ctx, eyes, grass, time);
+        if let (Some(walk), Some(player)) = (&mut self.walk, &self.player) {
+            walk.draw(ctx, scenery.land(), player);
+        }
     }
 }
 

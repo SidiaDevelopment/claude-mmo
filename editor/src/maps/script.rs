@@ -79,6 +79,12 @@ enum Act {
     /// Chooses the group of a thing.
     Group(u32),
     Wait(u32),
+    /// Walks from x, z, or from where the view looks; with the camera turned, raised and so
+    /// many metres away.
+    Walk(Option<[f32; 2]>, Option<[f32; 3]>),
+    NoWalk,
+    /// The keys for walking that are held from now on: letters of "wasd".
+    Hold(String),
     /// Draw so many pictures while turning, and say how long they took.
     Measure(u32),
     /// The same while the chosen are dragged.
@@ -202,6 +208,19 @@ impl Act {
             "new-map" => Self::NewMap(rest.join(" ")),
             "make" => Self::Make(rest.join(" ")),
             "group" => Self::Group(rest.first()?.parse().ok()?),
+            "walk" => match rest {
+                [] => Self::Walk(None, None),
+                ["off"] => Self::NoWalk,
+                [at] => Self::Walk(Some(numbers(&[at])?), None),
+                [at, camera @ ..] => Self::Walk(Some(numbers(&[at])?), Some(numbers(camera)?)),
+            },
+            "hold" => {
+                let keys = rest.concat();
+                if !keys.chars().all(|key| "wasd".contains(key)) {
+                    return None;
+                }
+                Self::Hold(keys)
+            }
             "wait" => Self::Wait(numbers::<1>(rest)?[0] as u32),
             "measure" => Self::Measure(numbers::<1>(rest)?[0] as u32),
             "drag" => Self::Drag(numbers::<1>(rest)?[0] as u32),
@@ -431,6 +450,25 @@ impl Maps {
                 }
                 self.tree.reveal = Some(Item::Of(At::Thing(n)));
             }
+            Act::Walk(at, camera) => {
+                self.start_walk(at);
+                if let (Some(walk), Some([angle, pitch, far])) = (&mut self.walk, camera) {
+                    let turn = (angle + 180.0).to_radians();
+                    walk.camera.set(turn, Some(pitch.to_radians()), Some(far));
+                }
+            }
+            Act::NoWalk => self.stop_walk(),
+            Act::Hold(keys) => match &mut self.walk {
+                Some(walk) => {
+                    walk.scripted = character::controls::Held {
+                        forward: keys.contains('w'),
+                        back: keys.contains('s'),
+                        left: keys.contains('a'),
+                        right: keys.contains('d'),
+                    }
+                }
+                None => println!("nobody walks"),
+            },
             Act::Wait(frames) => script.wait = frames,
             Act::Measure(count) | Act::Drag(count) => {
                 let drags = matches!(act, Act::Drag(_));
@@ -443,6 +481,8 @@ impl Maps {
                 script.wait = 0;
                 if drags {
                     self.drag_a_little(script.total, count);
+                } else if let Some(walk) = &mut self.walk {
+                    walk.camera.yaw += 0.5f32.to_radians();
                 } else if let Some(view) = self.doc_mut().and_then(|doc| doc.view.as_mut()) {
                     view.angle = (view.angle + 0.5).rem_euclid(360.0);
                 }
@@ -456,6 +496,8 @@ impl Maps {
                 } else {
                     let what = if drags {
                         "while dragging"
+                    } else if self.walk.is_some() {
+                        "while walking"
                     } else {
                         "while turning"
                     };
@@ -530,7 +572,19 @@ mod tests {
                 Act::Stroke(vec![[0.0, 0.0], [3.0, 0.0]], 4.0),
             ]
         );
-        for wrong in ["camera 1", "choose cat 3", "dance"] {
+        let walk = Script::parse("walk; walk 1,2; walk 1,2 90 30 8; hold wd; hold; walk off");
+        assert_eq!(
+            walk.unwrap().acts,
+            [
+                Act::Walk(None, None),
+                Act::Walk(Some([1.0, 2.0]), None),
+                Act::Walk(Some([1.0, 2.0]), Some([90.0, 30.0, 8.0])),
+                Act::Hold("wd".to_owned()),
+                Act::Hold(String::new()),
+                Act::NoWalk,
+            ]
+        );
+        for wrong in ["camera 1", "choose cat 3", "dance", "hold x", "walk 1"] {
             assert!(Script::parse(wrong).is_err());
         }
     }

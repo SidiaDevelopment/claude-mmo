@@ -22,7 +22,9 @@ gamedata.workspace = true
 ids.workspace = true
 story.workspace = true
 # For the maps workspace.
+character.workspace = true
 collision.workspace = true
+protocol.workspace = true
 scenery.workspace = true
 png = "0.18.1"
 serde_json = "1"
@@ -31,3 +33,11 @@ toml_edit = "0.22"
 anyhow.workspace = true
 clap = { version = "4.6", features = ["derive"] }
 trash = "5"
+
+[dev-dependencies]
+# Walking on a map is compared with the simulation of the server.
+core-service = { path = "../services/core" }
+rpc.workspace = true
+tokio.workspace = true
+tonic.workspace = true
+uuid.workspace = true

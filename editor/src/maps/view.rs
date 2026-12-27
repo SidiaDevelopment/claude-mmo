@@ -182,6 +182,10 @@ impl Maps {
         #[cfg(test)]
         ui.ctx()
             .data_mut(|data| data.insert_temp(egui::Id::unique(("map", "view")), rect));
+        if self.walk.is_some() {
+            self.walk_on(ui, &response, rect);
+            return;
+        }
         let mouse = ui
             .input(|i| i.pointer.hover_pos())
             .filter(|_| response.contains_pointer() || response.dragged() || self.drag.is_some());
@@ -215,7 +219,7 @@ impl Maps {
     }
 
     /// The camera of this frame.
-    fn look_from_here(&mut self) {
+    pub(super) fn look_from_here(&mut self) {
         let room = self.room;
         let Some(index) = self.index() else {
             return;
@@ -782,7 +786,7 @@ impl Maps {
     }
 
     /// What is said over the scene.
-    fn messages(&self, ui: &Ui, painter: &egui::Painter, rect: Rect) {
+    pub(super) fn messages(&self, ui: &Ui, painter: &egui::Painter, rect: Rect) {
         let say = |lines: &[(&str, f32)]| {
             let mut at = rect.center() - vec2(0.0, 14.0);
             let around = Rect::from_center_size(rect.center(), vec2(620.0, 84.0));
@@ -809,7 +813,7 @@ impl Maps {
             ui.ctx().request_repaint();
         }
         let inside = self.doc().and_then(|doc| doc.inside);
-        if inside.is_some() {
+        if inside.is_some() && self.walk.is_none() {
             let text = "Inside of a group.  Esc goes out.";
             let at = Vec2::new(rect.left() + 14.0, rect.top() + 18.0);
             overlay::label(painter, at, text, CHOSEN);

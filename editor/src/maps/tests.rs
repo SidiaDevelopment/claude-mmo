@@ -1,6 +1,8 @@
 //! The whole workspace, driven with a mouse and keys that are made up, without a window
 //! and without models.
 
+mod walking;
+
 use std::path::PathBuf;
 
 use engine::egui::{self, pos2, vec2, Event, Key, Modifiers, PointerButton, Pos2, Rect};
