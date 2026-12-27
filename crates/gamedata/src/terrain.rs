@@ -142,14 +142,9 @@ impl Heightfield {
         )
     }
 
-    /// The same places with other heights, each as a picture with this range can hold it.
-    /// `heights`: as many as there are.
-    pub fn with_samples(&self, mut heights: Vec<f32>, range: [f32; 2]) -> Self {
-        assert_eq!(heights.len(), self.heights.len());
-        for height in &mut heights {
-            *height = rounded(*height, range);
-        }
-        Self { heights, ..*self }
+    /// Another height for one of the samples, as a picture with this range can hold it.
+    pub fn set(&mut self, index: usize, height: f32, range: [f32; 2]) {
+        self.heights[index] = rounded(height, range);
     }
 
     pub(crate) fn samples_mut(&mut self) -> &mut [f32] {
@@ -277,7 +272,7 @@ fn step(height: f32, range: [f32; 2]) -> u16 {
 }
 
 /// The height that a picture with this range has for it.
-pub fn rounded(height: f32, range: [f32; 2]) -> f32 {
+fn rounded(height: f32, range: [f32; 2]) -> f32 {
     height_of(step(height, range), range)
 }
 
@@ -319,13 +314,8 @@ impl Terrain {
         &self.heights
     }
 
-    pub(crate) fn heights_mut(&mut self) -> &mut Heightfield {
+    pub fn heights_mut(&mut self) -> &mut Heightfield {
         &mut self.heights
-    }
-
-    /// The same rules for other heights.
-    pub fn with_heights(&self, heights: Heightfield) -> Self {
-        Self { heights, ..*self }
     }
 
     pub fn water_level(&self) -> Option<f32> {

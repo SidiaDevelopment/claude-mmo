@@ -143,7 +143,7 @@ pub struct Touched {
     pub heights: Option<(Vec2, Vec2)>,
     /// Cobbles and earth.
     pub cover: Option<(Vec2, Vec2)>,
-    /// Where grass grows, or what stands in it.
+    /// Where the grass has to grow again, for whatever reason.
     pub grass: Vec<(Vec2, Vec2)>,
 }
 
@@ -367,8 +367,6 @@ impl Scenery {
         map: &MapDef,
         touched: &Touched,
     ) -> Result<(), ModelError> {
-        /// So much farther a change is seen in the grass.
-        const MORE: f32 = 1.0;
         let map = &*Coast::land(map);
         self.layout = Rc::new(Layout::of(map));
         self.land = self.layout.land.clone();
@@ -397,10 +395,9 @@ impl Scenery {
             cobbles.replace(ctx, self.layout.clone(), &pieces, &areas)?;
         }
         self.undressed |= !areas.is_empty() || self.layout.painted.is_none();
-        let mut grass = touched.grass.clone();
-        grass.extend(areas.iter().map(|(low, high)| (*low - MORE, *high + MORE)));
         let kind = &self.props.grass;
-        self.grass.regrow(ctx, kind, map, &self.layout, &grass)
+        self.grass
+            .regrow(ctx, kind, map, &self.layout, &touched.grass)
     }
 
     /// Some pieces of the ground, on several processor cores.

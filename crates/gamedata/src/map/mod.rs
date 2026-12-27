@@ -5,8 +5,8 @@
 //! [`People`](crate::People) of the map. [`place`] is the one place that works out what is
 //! in the way.
 
-mod check;
 pub mod bare;
+mod check;
 pub mod component;
 pub mod edit;
 pub mod file;

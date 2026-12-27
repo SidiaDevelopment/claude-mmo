@@ -131,6 +131,19 @@ impl Layout {
     }
 }
 
+/// What lies on the ground of a map that is not painted: metres inside cobbles, inside bare
+/// earth, and to the next thing, for whoever paints it like that.
+pub fn cover(map: &MapDef) -> impl Fn([f32; 2]) -> [f32; 3] {
+    let layout = Layout::of(map);
+    move |at| {
+        let at = Vec2::from(at);
+        let (cobbles, path) = layout.depths(at);
+        // Rock faces are earth by themselves here, but not on painted ground.
+        let earth = path.max((layout.land.bare(at) - 0.5) * 2.0);
+        [cobbles, earth, gamedata::map::painted::REACH].map(|v| v.max(-4.0))
+    }
+}
+
 fn to_the_border(map: &MapDef, from: Vec2, direction: Vec2) -> Vec2 {
     let direction = direction.normalize_or(Vec2::NEG_Y);
     let (min, max) = (Vec2::from(map.min), Vec2::from(map.max));

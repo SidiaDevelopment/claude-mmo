@@ -96,9 +96,8 @@ fn places(
             (last as usize + 1).min(size[i])
         }
     });
-    (first[1]..end[1]).flat_map(move |j| {
-        (first[0]..end[0]).map(move |i| (j * size[0] + i, grid.position(i, j)))
-    })
+    (first[1]..end[1])
+        .flat_map(move |j| (first[0]..end[0]).map(move |i| (j * size[0] + i, grid.position(i, j))))
 }
 
 fn around(grid: &Heightfield, shape: &Shape) -> impl Iterator<Item = (usize, [f32; 2])> {

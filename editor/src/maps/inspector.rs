@@ -9,9 +9,10 @@ use gamedata::map::edit::{self, tidy, tidy_degrees, Entry, Head, MapEdit};
 use gamedata::map::file::{MapFile, Thing, Water};
 use gamedata::map::look::{Beyond, Border, Coast, Colour, Look, Way};
 use gamedata::map::problem::At;
-use gamedata::{Pose, Shape};
+use gamedata::{Pose, Shape as Outline};
 
 use super::acts;
+use super::brush::{Mode, Paint, Shape, RADIUS};
 use super::doc::Item;
 use super::names::{self, Lists};
 use super::shapes::Place;
@@ -475,7 +476,127 @@ fn look_fields(ui: &mut Ui, look: &mut Look) {
 }
 
 impl Maps {
+    /// How the brush is set that is on.
+    fn brush_card(&mut self, ui: &mut Ui, mode: Mode) {
+        let Some((is_painted, has_heights)) = self
+            .doc()
+            .map(|doc| (doc.ground.painted.is_some(), doc.ground.terrain.is_some()))
+        else {
+            return;
+        };
+        shell::header(
+            ui,
+            match mode {
+                Mode::Paint => "Paint the ground",
+                Mode::Shape => "Shape the ground",
+            },
+            |_| {},
+        );
+        if !has_heights || (mode == Mode::Paint && !is_painted) {
+            ui.add_space(6.0);
+            if has_heights {
+                ui.label("The paths of this map follow from its portals.");
+                ui.add_space(4.0);
+                let about = "It looks the same at first. After that the paths are as painted, \
+                             wherever the portals are.";
+                if ui.button("Paint it by hand").on_hover_text(about).clicked() {
+                    self.paint_by_hand();
+                }
+            } else {
+                ui.label("This map has no heights.");
+            }
+            return;
+        }
+        let brushes = &mut self.brushes;
+        card(ui, "Brush", |ui| {
+            let choose = |ui: &mut Ui, is: bool, name: &str, about: &str| {
+                let button = egui::Button::new(name).selected(is);
+                let button = ui.add_sized([ui.available_width(), 26.0], button);
+                #[cfg(test)]
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(egui::Id::unique(("map brush", name)), button.rect);
+                });
+                button.on_hover_text(about).clicked()
+            };
+            match mode {
+                Mode::Paint => {
+                    for (paint, name, about) in Paint::ALL {
+                        if choose(ui, brushes.paint == paint, name, about) {
+                            brushes.paint = paint;
+                        }
+                    }
+                }
+                Mode::Shape => {
+                    for (shape, name, about) in Shape::ALL {
+                        if choose(ui, brushes.shape == shape, name, about) {
+                            brushes.shape = shape;
+                        }
+                    }
+                }
+            }
+        });
+        card(ui, "How it is applied", |ui| {
+            if let Some(tip) = brushes.tip() {
+                let slider = |ui: &mut Ui, name: &str, slider: egui::Slider, about: &str| {
+                    let there = field(ui, name, |ui| {
+                        ui.spacing_mut().slider_width = 150.0;
+                        ui.add(slider)
+                    });
+                    there.on_hover_text(about);
+                };
+                let radius = egui::Slider::new(&mut tip.radius, RADIUS)
+                    .logarithmic(true)
+                    .max_decimals(2)
+                    .suffix(" m");
+                slider(ui, "Radius", radius, "Keys [ and ]");
+                let part = |value| {
+                    egui::Slider::new(value, 0.0..=1.0)
+                        .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
+                        .custom_parser(|text| {
+                            let number = text.trim().trim_end_matches('%').trim();
+                            number.parse::<f64>().ok().map(|v| v / 100.0)
+                        })
+                };
+                let about = match mode {
+                    Mode::Paint => "With less there are gaps in it",
+                    Mode::Shape => "How quickly the height changes",
+                };
+                slider(ui, "Strength", part(&mut tip.strength), about);
+                slider(
+                    ui,
+                    "Softness",
+                    part(&mut tip.softness),
+                    "How gently it ends at its edge",
+                );
+            }
+            if mode == Mode::Shape && brushes.shape == Shape::Flatten {
+                field(ui, "Height", |ui| {
+                    let mut fixed = brushes.level.is_some();
+                    if ui
+                        .checkbox(&mut fixed, "Fixed")
+                        .on_hover_text("Shift + click takes it from the ground")
+                        .changed()
+                    {
+                        brushes.level = fixed.then_some(0.0);
+                    }
+                    match &mut brushes.level {
+                        Some(level) => {
+                            number(ui, level, FAR, "m");
+                        }
+                        None => {
+                            ui.weak("where the stroke begins");
+                        }
+                    }
+                });
+            }
+        });
+    }
+
     pub(super) fn inspect(&mut self, ui: &mut Ui) {
+        if let Some(mode) = self.brushes.mode {
+            self.brush_card(ui, mode);
+            return;
+        }
         let Some(doc) = self.doc() else {
             shell::header(ui, "Inspector", |_| {});
             return;
@@ -766,11 +887,11 @@ impl Maps {
                 );
                 key_field(ui, key, at, &e.key, wish);
                 match &mut e.shape {
-                    Shape::Circle { center, radius } => {
+                    Outline::Circle { center, radius } => {
                         place(ui, "Middle", center);
                         metres(ui, "Radius", radius, 0.1..=1000.0);
                     }
-                    Shape::Polygon(corners) => {
+                    Outline::Polygon(corners) => {
                         field(ui, "Corners", |ui| ui.label(corners.len().to_string()));
                         about(
                             ui,
@@ -779,7 +900,7 @@ impl Maps {
                         );
                     }
                 }
-                let round = matches!(e.shape, Shape::Circle { .. });
+                let round = matches!(e.shape, Outline::Circle { .. });
                 let change = if round {
                     ui.small_button("Make it an outline")
                 } else {
@@ -1096,9 +1217,9 @@ fn day(ui: &mut Ui, map: &MapFile, person: &gamedata::map::file::Person, wish: &
     }
 }
 
-fn other_shape(shape: &Shape) -> Shape {
+fn other_shape(shape: &Outline) -> Outline {
     match shape {
-        Shape::Circle { center, radius } => {
+        Outline::Circle { center, radius } => {
             let corners = (0..8).map(|i| {
                 let turn = std::f32::consts::TAU * i as f32 / 8.0;
                 let (sin, cos) = turn.sin_cos();
@@ -1107,13 +1228,13 @@ fn other_shape(shape: &Shape) -> Shape {
                     tidy(center[1] + radius * cos),
                 ]
             });
-            Shape::Polygon(corners.collect())
+            Outline::Polygon(corners.collect())
         }
-        Shape::Polygon(corners) => {
+        Outline::Polygon(corners) => {
             let center = super::shapes::middle(corners.iter().copied()).unwrap_or_default();
             let away = corners.iter();
             let away = away.map(|c| (c[0] - center[0]).hypot(c[1] - center[1]));
-            Shape::Circle {
+            Outline::Circle {
                 center: center.map(tidy),
                 radius: tidy(away.fold(0.1, f32::max)),
             }

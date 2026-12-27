@@ -1,13 +1,15 @@
 //! What is done with whole entries: new ones, copies, deleting. Plain functions over the
 //! maps, which say what is to be changed or why it cannot be.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use gamedata::map::component::{MarkKind, Solid};
+use gamedata::map::component::{Components, MarkKind, Solid};
 use gamedata::map::edit::{self, tidy, tidy_degrees, Entry, MapEdit, Unfit};
 use gamedata::map::file::{
     Area, Bridge, MapFile, Npc, Object, Portal, Spawner, Spot, Thing, Water,
 };
+use gamedata::map::painted::Painted;
+use gamedata::map::place::{place, Placed};
 use gamedata::map::problem::At;
 use gamedata::{Pose, Shape};
 use ids::{AreaId, Id, ObjectId, SpotId};
@@ -499,4 +501,24 @@ pub fn with_group(map: &MapFile, n: u32, inside: Option<u32>) -> Vec<u32> {
         }
         _ => vec![n],
     }
+}
+/// The painted ground after some of the things of a map were changed. None: it is the same.
+pub fn grass_after(
+    painted: &Painted,
+    was: &MapFile,
+    is: &MapFile,
+    components: &Components,
+) -> Option<Painted> {
+    let placed = |things: &[&Thing]| -> Vec<Placed> {
+        let things = things.iter();
+        things.flat_map(|t| place(t, components, None)).collect()
+    };
+    fn changed<'a>(of: &'a MapFile, than: &MapFile) -> Vec<&'a Thing> {
+        let others: HashMap<u32, &Thing> = than.things.iter().map(|t| (t.n, t)).collect();
+        let things = of.things.iter();
+        things.filter(|t| others.get(&t.n) != Some(t)).collect()
+    }
+    let (old, new) = (placed(&changed(was, is)), placed(&changed(is, was)));
+    let all = placed(&is.things.iter().collect::<Vec<_>>());
+    gamedata::map::bare::follow(painted, &old, &new, &all, &is.waters)
 }

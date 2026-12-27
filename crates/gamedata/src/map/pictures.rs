@@ -7,7 +7,7 @@ use std::sync::Arc;
 use super::file::Ground;
 use super::painted::Painted;
 use super::Draft;
-use crate::{Heightfield, Terrain, TerrainConfig};
+use crate::{Heightfield, Terrain};
 
 /// The heights where one walks, and the ground as it is drawn with what covers it.
 #[derive(Clone, Debug, Default)]
@@ -91,7 +91,10 @@ fn difference<T: PartialEq>(
         let first = (0..old.len()).find(differs);
         let last = (0..old.len()).rev().find(differs);
         if let Some((first, last)) = first.zip(last) {
-            found = join(found, Some(Cells::of([first, j]).with(Cells::of([last, j]))));
+            found = join(
+                found,
+                Some(Cells::of([first, j]).with(Cells::of([last, j]))),
+            );
         }
     }
     found
@@ -176,16 +179,36 @@ impl Pictures {
         changes
     }
 
-    /// Writes those that differ from what is there. A picture that the map has no more is
-    /// deleted.
-    pub fn write(&self, folder: &Path, key: &str, ground: Option<&Ground>) -> Result<(), String> {
+    /// Writes them. A picture that the map has no more is deleted, and one that is as in
+    /// `there`, which the folder has, stays as it is, byte by byte.
+    pub fn write(
+        &self,
+        there: &Self,
+        folder: &Path,
+        key: &str,
+        ground: Option<&Ground>,
+    ) -> Result<(), String> {
         let range = ground.map_or([0.0, 1.0], |ground| [ground.low, ground.high]);
         let heights = |field: &Heightfield| field.to_png(range);
         let terrain = self.terrain.as_ref().map(|t| heights(t.heights()));
         let drawn = self.painted.as_ref().map(|p| heights(&p.ground));
         let surface = self.painted.as_ref().map(|p| p.surface.to_png());
-        for (ending, picture) in [("height", terrain), ("ground", drawn), ("surface", surface)] {
+        let same = |a: &Heightfield, b: &Heightfield| {
+            (a.bounds(), a.size(), a.samples()) == (b.bounds(), b.size(), b.samples())
+        };
+        let walked = self.terrain.as_ref().zip(there.terrain.as_ref());
+        let painted = self.painted.as_ref().zip(there.painted.as_ref());
+        let is_there = [
+            walked.is_some_and(|(a, b)| same(a.heights(), b.heights())),
+            painted.is_some_and(|(a, b)| same(&a.ground, &b.ground)),
+            painted.is_some_and(|(a, b)| a.surface.pixels == b.surface.pixels),
+        ];
+        let pictures = [("height", terrain), ("ground", drawn), ("surface", surface)];
+        for ((ending, picture), is_there) in pictures.into_iter().zip(is_there) {
             let path = folder.join(format!("{key}.{ending}.png"));
+            if is_there && path.exists() {
+                continue;
+            }
             let written = match picture.transpose()? {
                 Some(png) => std::fs::write(&path, png),
                 None if path.exists() => std::fs::remove_file(&path),
@@ -309,15 +332,11 @@ pub fn painted_by(terrain: &Terrain, cover: impl Fn([f32; 2]) -> [f32; 3]) -> Pa
     Painted { ground, surface }
 }
 
-/// The heights with the rules for walking on them, for others than those of a terrain.
-pub fn terrain(heights: Heightfield, ground: &Ground, rules: &TerrainConfig) -> Arc<Terrain> {
-    Arc::new(Terrain::new(heights, ground.water, rules))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::map::painted::Surface;
+    use crate::TerrainConfig;
 
     fn pictures() -> Pictures {
         let size = [9, 7];
@@ -379,14 +398,10 @@ mod tests {
         let read = Surface::from_png(&surface.to_png().unwrap()).unwrap();
         assert_eq!(read, *surface);
         // Any height becomes one that the picture can hold.
-        let heights = vec![0.123_456; 63];
-        let rounded = field.with_samples(heights, range);
-        let read = Heightfield::from_png(
-            &rounded.to_png(range).unwrap(),
-            [0.0; 2],
-            [8.0, 6.0],
-            range,
-        );
+        let mut rounded = field.clone();
+        rounded.set(3 * 9 + 3, 0.123_456, range);
+        let read =
+            Heightfield::from_png(&rounded.to_png(range).unwrap(), [0.0; 2], [8.0, 6.0], range);
         assert_eq!(read.unwrap(), rounded);
         assert!((rounded.sample(3, 3) - 0.123_456).abs() < 2e-4);
     }

@@ -727,6 +727,24 @@ Things stand on the ground by themselves; "Lift" is how far above it. Several
 chosen things move and turn as one. Copy and paste also work from one map to
 another.
 
+### The ground
+
+* **Paint** (B) lays cobbles, earth or grass, or says where grass grows; the
+  inspector shows the brushes with radius, strength and softness. `[` and `]`
+  make the brush smaller and larger, Esc puts it away.
+* **Shape** (H) raises, lowers, smooths and flattens for as long as the button
+  is held. Shift turns raise and lower around. Flatten takes the height where
+  the stroke begins, or a fixed one: Shift and a click takes that from the
+  ground. What stands there goes along; the deck of a bridge stays.
+* A stroke is one step back.
+* When a thing is moved, added or deleted, the grass follows: it grows where
+  the thing was and goes where it is, as a part of the same step. A component
+  says with `bare` or with its solids what ground it covers. Places painted
+  bare by hand stay bare.
+* A map without painted ground (the meadow) has paths to its portals by
+  itself, and they follow the portals. "Paint it by hand" in the inspector
+  makes pictures of them that can be painted; the paths stay then.
+
 ### Saving
 
 Save checks **all** maps together, as portals lead from one to another. What
@@ -751,14 +769,10 @@ on another map.
 
 ### Not yet
 
-* The ground cannot be raised or painted here.
-* No grass grows where something stood when the ground was painted. After a
-  thing was moved its **old place stays bare**, and grass can stick out at the
-  new one.
+* The ground cannot get higher or lower than the pictures of its map reach
+  (`low` and `high`), and a new map has no other size than it was made with.
 * The days of people are shown but not changed, and people cannot be copied.
 * Components are chosen and placed, not changed.
-* On a map whose ground is not painted (the meadow), plants and paths that
-  come from the things follow only after "Draw the scene again" (menu View).
 * "Play here" is missing.
 
 ### Pictures without a window
@@ -777,6 +791,9 @@ changes something. `@FILE` instead of the steps reads them from a file.
 | `show NAME`, `hide NAME` | an overlay, or `everything` |
 | `ghost COMPONENT X,Z`, `place COMPONENT X,Z` | holds one there; puts it there |
 | `move X,Z`, `delete`, `save` | what is chosen; the map |
+| `brush NAME RADIUS STRENGTH SOFTNESS`, `brush off` | takes a brush by the word on its button |
+| `stroke PACE X,Z X,Z ...` | goes over these places with it, in PACE pictures for each metre, and prints how long they took |
+| `undo`, `redo`, `again` | `again` makes the whole picture anew |
 | `mouse X,Y` | the mouse over a point of the window |
 | `components WORDS`, `problems`, `tree WORDS`, `inspector Y` | the panels |
 | `new-map NAME`, `make NAME` | the question; a new map without it |
@@ -786,7 +803,7 @@ changes something. `@FILE` instead of the steps reads them from a file.
 ### In the code
 
 `editor/src/maps`: `store` (all maps, the check, saving), `doc` (one map with
-undo), `acts` (what can be done to what is chosen), `fresh` (a new map),
+undo), `brush` (strokes on the ground), `acts` (what can be done to what is chosen), `fresh` (a new map),
 `stage` (the scene and where things are in it), `camera`, `gizmo` (handles),
 `shapes`, `lines` and `overlay` (what is drawn over the scene), `view` (the
 mouse), `tree`, `shelf` and `thumbs` (the components and their pictures),

@@ -176,7 +176,7 @@ fn lay(
 }
 
 /// Blocks along each side of a piece.
-const PIECE: i32 = 9;
+const PIECE: i32 = 5;
 
 pub fn piece_of((x, z): Block) -> Block {
     (x.div_euclid(PIECE), z.div_euclid(PIECE))

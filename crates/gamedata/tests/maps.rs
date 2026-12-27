@@ -417,13 +417,14 @@ fn a_broken_map_can_still_be_opened_to_repair_it() {
 
 #[test]
 fn grass_goes_where_things_go() {
-    let data = GameData::load(&repository_data()).unwrap();
+    let data = GameData::load(repository_data()).unwrap();
     let scene = &data.maps["town"].scene;
     let painted = scene.painted.as_ref().unwrap();
     // A cart is taken away from a meadow, and comes back.
-    let cart = scene.things.iter().find(|t| {
-        t.component.name == "wheelbarrow" && painted.depths([t.at[0], t.at[2]]).1 < -1.0
-    });
+    let cart = scene
+        .things
+        .iter()
+        .find(|t| t.component.name == "wheelbarrow" && painted.depths([t.at[0], t.at[2]]).1 < -1.0);
     let cart = cart.unwrap();
     let at = [cart.at[0], cart.at[2]];
     assert!(painted.free(at) < 0.1);

@@ -4,12 +4,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use engine::{Context, Ray, Vec3};
+use engine::{Context, Ray, Vec2, Vec3};
 use gamedata::map::file::{MapFile, Thing};
+use gamedata::map::pictures::{Cells, Pictures};
 use gamedata::map::place::{blockers, place, Blocker, Placed};
-use gamedata::{MapDef, People, Portal};
+use gamedata::{MapDef, Obstacle, People, Portal};
 use scenery::raycast;
-use scenery::scene::{Scenery, Workshop};
+use scenery::scene::{Scenery, Touched, Workshop};
 
 use super::doc::Doc;
 use super::store::Store;
@@ -28,7 +29,8 @@ pub struct Work {
 }
 
 impl Work {
-    pub fn between(old: &MapFile, new: &MapFile) -> Self {
+    /// `painted`: whether the ground is.
+    pub fn between(old: &MapFile, new: &MapFile, painted: bool) -> Self {
         let (a, b) = (&old.look, &new.look);
         let grown = a.seed != b.seed
             || a.border != b.border
@@ -36,7 +38,7 @@ impl Work {
             || a.coast != b.coast
             || a.settled != b.settled;
         // Without a painted ground there are paths to the portals.
-        let paths = old.terrain.is_none()
+        let paths = !painted
             && (old.spawn != new.spawn || old.portals != new.portals || old.npcs != new.npcs);
         let things = old.things != new.things;
         Self {
@@ -55,9 +57,80 @@ impl Work {
     }
 }
 
+/// Corners of a part of the map.
+type Area = (Vec2, Vec2);
+
+/// So much farther a change of the ground is seen in the grass.
+const WANDERS: f32 = 1.0;
+
+/// So far from a thing the ground may lie that it stands on: larger ones are placed again
+/// when the change is over.
+const STANDS: f32 = 6.0;
+/// So far around something the grass is another because of it.
+const BESIDE: f32 = 4.0;
+
+fn area(cells: Option<Cells>, ground: &Pictures) -> Option<Area> {
+    let (low, high) = cells?.area(ground.grid()?);
+    Some((low.into(), high.into()))
+}
+
+fn around(at: [f32; 2], radius: f32) -> Area {
+    let at = Vec2::from(at);
+    (at - radius - BESIDE, at + radius + BESIDE)
+}
+
+/// Where grass grows otherwise because something stands elsewhere, or because feet tread
+/// elsewhere.
+fn beside(store: &Store, old: &MapFile, new: &MapFile) -> Vec<Area> {
+    let mut areas = Vec::new();
+    let components = &store.base.components;
+    if old.things != new.things {
+        let mut add = |list: &[Thing], others: &[Thing]| {
+            let others: HashMap<u32, &Thing> = others.iter().map(|t| (t.n, t)).collect();
+            let changed = list.iter().filter(|t| others.get(&t.n) != Some(t));
+            for placed in changed.flat_map(|thing| place(thing, components, None)) {
+                areas.extend(placed.bare().map(|obstacle| match obstacle {
+                    Obstacle::Box {
+                        center,
+                        half_extents: [x, z],
+                        ..
+                    } => around(center, x.hypot(z)),
+                    Obstacle::Cylinder { center, radius, .. } => around(center, radius),
+                }));
+            }
+        };
+        add(&old.things, &new.things);
+        add(&new.things, &old.things);
+    }
+    if old.walls != new.walls {
+        let walls = old.walls.iter().chain(&new.walls);
+        areas.extend(walls.map(|wall| match wall {
+            gamedata::map::component::Solid::Box { center, half, .. } => {
+                around(*center, half[0].hypot(half[1]))
+            }
+            gamedata::map::component::Solid::Cylinder { center, radius, .. } => {
+                around(*center, *radius)
+            }
+        }));
+    }
+    if old.spawn != new.spawn {
+        areas.extend([old, new].map(|map| around(map.spawn.at, map.spawn.radius)));
+    }
+    if old.npcs != new.npcs {
+        let npcs = old.npcs.iter().chain(&new.npcs);
+        areas.extend(npcs.map(|npc| around(npc.at, 0.0)));
+    }
+    if old.portals != new.portals {
+        let portals = old.portals.iter().chain(&new.portals);
+        areas.extend(portals.map(|portal| around(portal.at, portal.radius)));
+    }
+    areas
+}
+
 pub struct Stage {
     /// The state that all of this is about.
     of: Arc<MapFile>,
+    ground: Pictures,
     ghost: Option<Thing>,
     pub def: MapDef,
     pub people: Option<People>,
@@ -67,6 +140,13 @@ pub struct Stage {
     scenery: Option<Scenery>,
     /// The state that the picture shows.
     drawn: Arc<MapFile>,
+    drawn_ground: Pictures,
+    /// The map around whose things the grass grows, and where it has to grow again.
+    grown: Arc<MapFile>,
+    grass: Vec<Area>,
+    /// The ground was changed under them.
+    late_things: bool,
+    pictures: usize,
     drawn_ghost: Option<Thing>,
     /// Shade, smoke and lanterns are still those from before a change.
     unsettled: bool,
@@ -138,6 +218,7 @@ impl Stage {
         let (def, people, blockers, parts) = make(store, doc, None)?;
         Some(Self {
             of: doc.map.clone(),
+            ground: doc.ground.clone(),
             ghost: None,
             def,
             people,
@@ -145,6 +226,11 @@ impl Stage {
             parts,
             scenery: None,
             drawn: doc.map.clone(),
+            drawn_ground: doc.ground.clone(),
+            grown: doc.map.clone(),
+            grass: Vec::new(),
+            late_things: false,
+            pictures: 0,
             drawn_ghost: None,
             unsettled: false,
             late_objects: false,
@@ -156,15 +242,22 @@ impl Stage {
     /// Goes on to the state that is worked on now. `ghost`: something that is only held
     /// over the map. `resting`: nothing is being dragged.
     pub fn follow(&mut self, store: &Store, doc: &Doc, ghost: Option<&Thing>, resting: bool) {
-        let same = Arc::ptr_eq(&self.of, &doc.map) && self.ghost.as_ref() == ghost;
+        let same = Arc::ptr_eq(&self.of, &doc.map)
+            && self.ground.is(&doc.ground)
+            && self.ghost.as_ref() == ghost;
         if same && !(self.rough && resting) {
             return;
         }
-        self.rough = !resting && self.follow_things(store, &doc.map, ghost);
+        self.rough = !resting && self.follow_things(store, doc, ghost);
         if self.rough {
             self.of = doc.map.clone();
+            self.ground = doc.ground.clone();
             self.ghost = ghost.cloned();
             return;
+        }
+        if resting && !Arc::ptr_eq(&self.grown, &doc.map) {
+            self.grass.extend(beside(store, &self.grown, &doc.map));
+            self.grown = doc.map.clone();
         }
         if let Some((def, people, blockers, parts)) = make(store, doc, ghost) {
             self.def = def;
@@ -173,22 +266,41 @@ impl Stage {
             self.parts = parts;
         }
         self.of = doc.map.clone();
+        self.ground = doc.ground.clone();
         self.ghost = ghost.cloned();
     }
 
     /// Places only the things that are others now: quick enough for every picture of a drag.
     /// False: more than that has changed.
-    fn follow_things(&mut self, store: &Store, map: &MapFile, ghost: Option<&Thing>) -> bool {
-        let work = Work::between(&self.of, map);
-        if work.all || work.look || self.of.walls != map.walls {
+    fn follow_things(&mut self, store: &Store, doc: &Doc, ghost: Option<&Thing>) -> bool {
+        let map = &*doc.map;
+        let work = Work::between(&self.of, map, doc.ground.painted.is_some());
+        let changes = self.ground.changes(&doc.ground);
+        if work.all || changes.all || work.look || self.of.walls != map.walls {
             return false;
         }
+        if !changes.is_empty() {
+            self.def.terrain.clone_from(&doc.ground.terrain);
+            Arc::make_mut(&mut self.def.scene)
+                .painted
+                .clone_from(&doc.ground.painted);
+        }
+        let shaped = area(changes.heights, &doc.ground);
+        if !work.things && shaped.is_none() && self.ghost.as_ref() == ghost {
+            return true;
+        }
+        let stands_there = |thing: &Thing| {
+            let at = Vec2::from(thing.at);
+            shaped.is_some_and(|(low, high)| {
+                at.cmpge(low - STANDS).all() && at.cmple(high + STANDS).all()
+            })
+        };
         let terrain = self.def.terrain.clone();
         let components = &store.base.components;
         let before: HashMap<u32, &Thing> = self.of.things.iter().map(|t| (t.n, t)).collect();
         let mut things = Vec::with_capacity(self.def.scene.things.len() + 4);
         for thing in &map.things {
-            if before.get(&thing.n) == Some(&thing) {
+            if before.get(&thing.n) == Some(&thing) && !stands_there(thing) {
                 things.extend_from_slice(self.placed(thing.n));
             } else {
                 things.extend(place(thing, components, terrain.as_deref()));
@@ -214,8 +326,13 @@ impl Stage {
 
     /// The picture will be made again, which takes a moment.
     pub fn will_build(&self, resting: bool) -> bool {
-        self.problem.is_none()
-            && (self.scenery.is_none() || resting && Work::between(&self.drawn, &self.of).all)
+        self.problem.is_none() && (self.scenery.is_none() || resting && self.is_other())
+    }
+
+    /// Whether so much has changed that the picture has to be made again.
+    fn is_other(&self) -> bool {
+        self.drawn_ground.changes(&self.ground).all
+            || Work::between(&self.drawn, &self.of, self.ground.painted.is_some()).all
     }
 
     /// Makes all of the picture again the next time.
@@ -227,7 +344,34 @@ impl Stage {
     /// Brings the picture up to date. `resting`: nothing is being dragged, so that there is
     /// time for what follows from the changes.
     pub fn show(&mut self, ctx: &Context, workshop: &Workshop, resting: bool) {
-        let work = Work::between(&self.drawn, &self.of);
+        // While a brush is at work the ground follows in one picture, and what grows and
+        // stands on it in the next: both would take too long.
+        self.pictures = self.pictures.wrapping_add(1);
+        let is_turn = resting || self.pictures.is_multiple_of(2);
+        let ground = if is_turn {
+            self.ground.clone()
+        } else {
+            self.drawn_ground.clone()
+        };
+        let changes = self.drawn_ground.changes(&ground);
+        let mut work = Work::between(&self.drawn, &self.of, self.ground.painted.is_some());
+        work.all |= changes.all;
+        let mut touched = Touched {
+            heights: area(changes.heights, &ground),
+            cover: area(changes.cover, &ground),
+            grass: Vec::new(),
+        };
+        self.grass.extend(area(changes.grass, &ground));
+        for (low, high) in touched.heights.into_iter().chain(touched.cover) {
+            self.grass.push((low - WANDERS, high + WANDERS));
+        }
+        // What stands on the ground goes up and down with it.
+        self.late_things |= touched.heights.is_some();
+        work.objects |= touched.heights.is_some();
+        if resting || !is_turn {
+            touched.grass.append(&mut self.grass);
+            work.things |= std::mem::take(&mut self.late_things);
+        }
         let made = match &mut self.scenery {
             None if self.problem.is_some() => return,
             Some(scenery) if !(work.all && resting) => {
@@ -235,6 +379,12 @@ impl Stage {
                 let mut change = || {
                     if work.look {
                         scenery.set_look(&self.def.scene.look);
+                    }
+                    if touched != Touched::default() && !work.all {
+                        self.unsettled |= touched.heights.is_some()
+                            || touched.cover.is_some()
+                            || !touched.grass.is_empty();
+                        scenery.set_ground(ctx, &self.def, &touched)?;
                     }
                     if work.things || ghost {
                         scenery.set_things(ctx, &self.def)?;
@@ -266,9 +416,11 @@ impl Stage {
             _ => workshop.build(ctx, &self.def).map(|made| {
                 self.scenery = Some(made);
                 self.unsettled = false;
+                self.grass.clear();
             }),
         };
         self.drawn = self.of.clone();
+        self.drawn_ground = ground;
         self.drawn_ghost.clone_from(&self.ghost);
         if let Err(error) = made {
             self.fail(error);
@@ -380,18 +532,11 @@ mod tests {
 
     #[test]
     fn only_what_changed_is_made_again() {
-        let mut old = MapFile::new(MapId(9), "yard", "Yard", 40.0);
-        old.terrain = Some(gamedata::map::file::Ground {
-            min: old.min,
-            max: old.max,
-            low: 0.0,
-            high: 1.0,
-            water: None,
-        });
+        let old = MapFile::new(MapId(9), "yard", "Yard", 40.0);
         let work = |change: &dyn Fn(&mut MapFile)| {
             let mut new = old.clone();
             change(&mut new);
-            Work::between(&old, &new)
+            Work::between(&old, &new, true)
         };
         let nothing = Work::default();
         assert_eq!(work(&|_| {}), nothing);
@@ -404,6 +549,10 @@ mod tests {
         assert_eq!(work(&|map| map.look.haze = 2.0), look);
         let all = Work { all: true, ..look };
         assert_eq!(work(&|map| map.look.seed += 1), all);
+        // Without a painted ground there are paths to the portals.
+        let mut moved = old.clone();
+        moved.spawn.at = [3.0, 0.0];
+        assert!(Work::between(&old, &moved, false).all);
         let things = Work {
             things: true,
             ..nothing

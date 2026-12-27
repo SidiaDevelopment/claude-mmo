@@ -771,3 +771,204 @@ fn a_drag_shows_the_same_as_what_is_worked_out_after_it() {
     let whole = &window.maps.stage().unwrap().def.scene.things;
     assert_eq!(format!("{rough:?}"), format!("{whole:?}"));
 }
+
+/// Metres inside cobbles, inside bare earth, and to what keeps grass away.
+fn ground_at(window: &Window, at: [f32; 2]) -> [f32; 3] {
+    let painted = window.doc().ground.painted.as_ref().unwrap();
+    let (cobbles, earth) = painted.depths(at);
+    [cobbles, earth, painted.free(at)]
+}
+
+#[test]
+fn the_ground_is_painted_stroke_by_stroke_and_saved() {
+    let mut window = Window::new("paint", "town");
+    let (from, to, middle) = ([-22.0, -57.0], [-16.0, -57.0], [-19.0, -57.0]);
+    window.look(middle, 25.0);
+    let before = window.doc().map.clone();
+    assert!(ground_at(&window, middle)[1] < 0.0);
+    window.keys(Modifiers::NONE, Key::B);
+    window.click(window.rect("map brush", "Earth").center());
+    for _ in 0..2 {
+        window.key(Key::OpenBracket);
+    }
+    let radius = window.maps.brushes.painting.radius;
+    assert!((0.9..1.1).contains(&radius), "{radius}");
+    window.drag(window.at(from), window.at(to));
+    let depth = ground_at(&window, middle)[1];
+    assert!((depth - radius).abs() < 0.1, "{depth}");
+    assert!(ground_at(&window, [-19.0, -54.5])[1] < 0.0);
+    // Nothing was chosen or moved by it, and the picture shows it.
+    assert!(window.doc().chosen.is_empty() && window.doc().map == before);
+    assert!(window.doc().changed());
+    let shown = window.maps.stage().unwrap().def.scene.painted.clone();
+    assert_eq!(shown.unwrap().depths(middle).1, depth);
+
+    window.click(window.rect("map brush", "Cobbles").center());
+    window.click(window.at(middle));
+    assert!(ground_at(&window, middle)[0] > 0.8);
+    // One step for each stroke.
+    window.keys(Modifiers::COMMAND, Key::Z);
+    assert!(ground_at(&window, middle)[0] < 0.0 && ground_at(&window, middle)[1] == depth);
+    window.keys(Modifiers::COMMAND, Key::Z);
+    assert!(ground_at(&window, middle)[1] < 0.0);
+    assert!(!window.doc().changed());
+    window.keys(Modifiers::COMMAND, Key::Y);
+    window.keys(Modifiers::COMMAND, Key::Y);
+    let done = ground_at(&window, middle);
+    assert!(done[0] > 0.8);
+    // Escape within a stroke takes it back.
+    let at = window.at([-19.0, -53.0]);
+    window.wait(10);
+    window.frame(vec![Event::PointerMoved(at)]);
+    window.frame(vec![window.button(at, PointerButton::Primary, true)]);
+    window.wait(2);
+    assert!(ground_at(&window, [-19.0, -53.0])[0] > 0.8);
+    window.key(Key::Escape);
+    assert!(ground_at(&window, [-19.0, -53.0])[0] < 0.0);
+    window.frame(vec![window.button(at, PointerButton::Primary, false)]);
+
+    // Only the picture that was painted is another one.
+    let read = |name: &str| std::fs::read(window.file(name)).unwrap();
+    let old = ["town.height.png", "town.ground.png", "town.surface.png"].map(read);
+    window.keys(Modifiers::COMMAND, Key::S);
+    window.saved();
+    assert!(window.maps.dialog.is_none(), "{}", window.maps.note);
+    assert!(!window.doc().changed());
+    let read = |name: &str| std::fs::read(window.file(name)).unwrap();
+    assert_ne!(read("town.surface.png"), old[2]);
+    assert!(read("town.height.png") == old[0] && read("town.ground.png") == old[1]);
+    let store = Store::load(&window.folder.path).unwrap();
+    let again = store.docs.iter().find(|doc| doc.map.key == "town").unwrap();
+    let same = again.ground.changes(&window.doc().ground);
+    assert!(same.is_empty(), "{same:?}");
+    GameData::load(&window.folder.path).unwrap();
+    assert!(!whole_check(&window).iter().any(|found| found.error));
+    // It can still be taken back after saving.
+    window.keys(Modifiers::COMMAND, Key::Z);
+    assert!(window.doc().changed() && ground_at(&window, middle)[0] < 0.0);
+}
+
+#[test]
+fn grass_grows_where_a_thing_was_and_not_where_it_is() {
+    let mut window = Window::new("bare", "town");
+    let crates = window.component("crate");
+    let place = [-20.0, -95.0];
+    window.look(place, 25.0);
+    let free = |window: &Window, at| ground_at(window, at)[2];
+    let was = free(&window, place);
+    assert!(was > 0.8, "{was}");
+    let new = acts::instance(&window.maps.store, crates, place, 0.0).unwrap();
+    window.maps.place(new);
+    window.wait(2);
+    let n = window.doc().things()[0];
+    assert_eq!(free(&window, place), 0.0);
+    // The thing and its ground are one step.
+    window.keys(Modifiers::COMMAND, Key::Z);
+    assert_eq!(free(&window, place), was);
+    assert!(!window.doc().changed());
+    window.keys(Modifiers::COMMAND, Key::Y);
+    assert_eq!(free(&window, place), 0.0);
+
+    window.maps.doc_mut().unwrap().choose(vec![thing(n)]);
+    window.wait(1);
+    let grip = window.maps.grip(Handle::Ground);
+    let by = window.at([-18.0, -95.0]) - window.at(place);
+    window.drag(grip, grip + by);
+    let there = window.thing(n).at;
+    assert!((there[0] + 18.0).abs() < 0.6);
+    assert_eq!(free(&window, there), 0.0);
+    assert!(free(&window, place) > 0.5, "{}", free(&window, place));
+    window.keys(Modifiers::COMMAND, Key::Z);
+    assert_eq!(free(&window, place), 0.0);
+    assert!(free(&window, there) > 0.5);
+    window.key(Key::Delete);
+    window.wait(1);
+    assert!((free(&window, place) - was).abs() < 0.05);
+}
+
+#[test]
+fn the_ground_is_shaped_and_things_stand_on_it() {
+    let mut window = Window::new("shape", "town");
+    let place = [-19.0, -57.0];
+    window.look(place, 25.0);
+    let crates = window.component("crate");
+    let new = acts::instance(&window.maps.store, crates, place, 0.0).unwrap();
+    window.maps.place(new);
+    window.wait(2);
+    let n = window.doc().things()[0];
+    let height = |window: &Window| {
+        let (stage, ground) = (window.maps.stage().unwrap(), &window.doc().ground);
+        let grid = ground.grid().unwrap().height_at(place[0], place[1]);
+        assert!((stage.height(place[0], place[1]) - grid).abs() < 1e-4);
+        let drawn = &ground.painted.as_ref().unwrap().ground;
+        assert!((drawn.height_at(place[0], place[1]) - grid).abs() < 0.02);
+        assert!((stage.placed(n)[0].at[1] - grid).abs() < 0.02);
+        grid
+    };
+    let before = height(&window);
+    window.keys(Modifiers::NONE, Key::H);
+    let hold = |window: &mut Window, frames: usize| {
+        let at = window.at(place);
+        window.wait(10);
+        window.frame(vec![Event::PointerMoved(at)]);
+        window.frame(vec![window.button(at, PointerButton::Primary, true)]);
+        window.wait(frames);
+        window.frame(vec![window.button(at, PointerButton::Primary, false)]);
+        window.wait(1);
+    };
+    hold(&mut window, 20);
+    let raised = height(&window);
+    assert!(raised > before + 0.5, "{before} {raised}");
+    window.modifiers = Modifiers::SHIFT;
+    hold(&mut window, 10);
+    window.modifiers = Modifiers::NONE;
+    let lowered = height(&window);
+    assert!(lowered < raised - 0.2, "{raised} {lowered}");
+    // Flat at a height taken from elsewhere with Shift.
+    window.click(window.rect("map brush", "Flatten").center());
+    window.modifiers = Modifiers::SHIFT;
+    window.click(window.at([-13.0, -57.0]));
+    window.modifiers = Modifiers::NONE;
+    let level = window.maps.brushes.level.unwrap();
+    window.maps.brushes.shaping.strength = 1.0;
+    hold(&mut window, 40);
+    assert!((height(&window) - level).abs() < 0.05);
+    for expected in [lowered, raised, before] {
+        window.keys(Modifiers::COMMAND, Key::Z);
+        assert!((height(&window) - expected).abs() < 1e-4);
+    }
+    // Ways are found again over the new ground.
+    window.keys(Modifiers::COMMAND, Key::Y);
+    window.keys(Modifiers::COMMAND, Key::S);
+    window.saved();
+    assert!(window.maps.dialog.is_none(), "{}", window.maps.note);
+    GameData::load(&window.folder.path).unwrap();
+    assert!(!whole_check(&window).iter().any(|found| found.error));
+}
+
+#[test]
+fn a_map_without_painted_ground_gets_it_by_hand() {
+    let mut window = Window::new("by-hand", "meadow");
+    let place = window.doc().map.spawn.at;
+    window.look(place, 25.0);
+    window.keys(Modifiers::NONE, Key::B);
+    window.drag(window.at(place), window.at([place[0] + 2.0, place[1]]));
+    assert!(!window.doc().changed());
+    window.maps.paint_by_hand();
+    window.wait(1);
+    window.drag(window.at(place), window.at([place[0] + 2.0, place[1]]));
+    assert!(ground_at(&window, place)[0] > 1.0);
+    window.keys(Modifiers::COMMAND, Key::S);
+    window.saved();
+    assert!(window.maps.dialog.is_none(), "{}", window.maps.note);
+    assert!(window.file("meadow.surface.png").exists());
+    GameData::load(&window.folder.path).unwrap();
+    // Two steps back it is as it was, and so are the files.
+    window.keys(Modifiers::COMMAND, Key::Z);
+    window.keys(Modifiers::COMMAND, Key::Z);
+    assert!(window.doc().ground.painted.is_none());
+    window.keys(Modifiers::COMMAND, Key::S);
+    window.saved();
+    assert!(!window.file("meadow.surface.png").exists());
+    GameData::load(&window.folder.path).unwrap();
+}

@@ -1,10 +1,12 @@
 //! A map that is worked on: the steps back, what is chosen, and whether it is saved.
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use gamedata::map::edit::MapEdit;
 use gamedata::map::file::MapFile;
+use gamedata::map::pictures::{Patch, Pictures};
 use gamedata::map::problem::At;
 use gamedata::map::ways::Ways;
 use gamedata::map::Draft;
@@ -22,17 +24,32 @@ pub enum Item {
     Spawn,
 }
 
+/// The state before or after a change.
+struct Step {
+    map: Arc<MapFile>,
+    /// From the pictures of the ground after this step in the direction of time that one
+    /// goes to those of this state. None: they are the same.
+    ground: Option<Patch>,
+}
+
 pub struct Doc {
     pub path: PathBuf,
-    /// With the pictures of the ground. Its file is the one that is saved: see
-    /// [`Self::map`] for the one that is worked on.
+    /// As it is saved, with the pictures of the ground: see [`Self::map`] and
+    /// [`Self::ground`] for what is worked on.
     pub draft: Draft,
     pub map: Arc<MapFile>,
+    pub ground: Pictures,
+    /// The map with whose things the grass on the ground agrees.
+    pub grown: Arc<MapFile>,
     saved: Arc<MapFile>,
-    undo: Vec<Arc<MapFile>>,
-    redo: Vec<Arc<MapFile>>,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
     /// The change that is going on, like a drag, which is one step however long it takes.
     gesture: Option<u64>,
+    /// The ground as it was when that began.
+    begun: Pictures,
+    /// Whether the ground differed from the saved one at a revision.
+    repainted: Cell<(u64, bool)>,
     /// Grows with every change.
     pub revision: u64,
     pub chosen: Vec<Item>,
@@ -47,14 +64,19 @@ pub struct Doc {
 impl Doc {
     pub fn new(path: PathBuf, draft: Draft) -> Self {
         let map = Arc::new(draft.file.clone());
+        let ground = Pictures::of(&draft);
         Self {
             path,
             draft,
             saved: map.clone(),
+            grown: map.clone(),
             map,
+            begun: ground.clone(),
+            ground,
             undo: Vec::new(),
             redo: Vec::new(),
             gesture: None,
+            repainted: Cell::new((0, false)),
             revision: 0,
             chosen: Vec::new(),
             point: None,
@@ -68,7 +90,22 @@ impl Doc {
     }
 
     pub fn changed(&self) -> bool {
-        !Arc::ptr_eq(&self.map, &self.saved) && self.map != self.saved
+        !Arc::ptr_eq(&self.map, &self.saved) && self.map != self.saved || self.is_repainted()
+    }
+
+    /// Whether the ground is another than in the files.
+    pub fn is_repainted(&self) -> bool {
+        let saved = Pictures::of(&self.draft);
+        if saved.is(&self.ground) {
+            return false;
+        }
+        let (revision, known) = self.repainted.get();
+        if revision == self.revision {
+            return known;
+        }
+        let differs = !saved.changes(&self.ground).is_empty();
+        self.repainted.set((self.revision, differs));
+        differs
     }
 
     pub fn saved(&self) -> &Arc<MapFile> {
@@ -76,11 +113,17 @@ impl Doc {
     }
 
     /// This state is in the file now. Meanwhile there may be a newer one.
-    pub fn mark_saved(&mut self, map: Arc<MapFile>, ways: Option<Ways>) {
+    pub fn mark_saved(&mut self, map: Arc<MapFile>, ways: Option<Ways>, ground: Pictures) {
+        self.draft.set_pictures(ground);
+        // It is compared with others now.
+        self.repainted.set((u64::MAX, false));
         self.draft.file = (*map).clone();
         self.draft.ways = ways;
         // The names of components beside their ids may have been brought up to date.
         if self.map.things.len() == map.things.len() && same_but_labels(&self.map, &map) {
+            if Arc::ptr_eq(&self.grown, &self.map) {
+                self.grown = map.clone();
+            }
             self.map = map.clone();
         }
         self.saved = map;
@@ -88,14 +131,38 @@ impl Doc {
 
     /// As it is now, with its pictures.
     pub fn as_draft(&self) -> Draft {
-        Draft {
-            file: (*self.map).clone(),
-            ..self.draft.clone()
+        self.draft_with(&self.map)
+    }
+
+    /// The ground as it is now with another map on it.
+    pub fn draft_with(&self, map: &MapFile) -> Draft {
+        let mut draft = Draft::new(map.clone());
+        draft.ways.clone_from(&self.draft.ways);
+        draft.set_pictures(self.ground.clone());
+        draft
+    }
+
+    /// Keeps the way back to the ground from before the last step.
+    fn seal(&mut self) {
+        if self.begun.is(&self.ground) {
+            return;
+        }
+        let begun = std::mem::replace(&mut self.begun, self.ground.clone());
+        if let Some(step) = self.undo.last_mut() {
+            let before = match &step.ground {
+                Some(patch) => patch.apply(&begun),
+                None => begun,
+            };
+            step.ground = Patch::between(&self.ground, &before);
         }
     }
 
     fn step(&mut self) {
-        self.undo.push(self.map.clone());
+        self.seal();
+        self.undo.push(Step {
+            map: self.map.clone(),
+            ground: None,
+        });
         if self.undo.len() > STEPS {
             self.undo.remove(0);
         }
@@ -119,6 +186,32 @@ impl Doc {
         self.write(edit);
     }
 
+    /// The ground is another one now, in a change that goes on: a stroke of a brush.
+    pub fn paint(&mut self, tag: u64, ground: Pictures) {
+        if self.gesture != Some(tag) {
+            self.step();
+            self.gesture = Some(tag);
+        }
+        self.ground = ground;
+        self.revision += 1;
+    }
+
+    /// The ground is another one because of the last step, and belongs to that.
+    pub fn follow_ground(&mut self, ground: Pictures) {
+        self.ground = ground;
+        self.revision += 1;
+        if self.gesture.is_none() {
+            self.seal();
+        }
+    }
+
+    /// The ground is another one, as a step of its own.
+    pub fn repaint(&mut self, ground: Pictures) {
+        self.gesture = None;
+        self.step();
+        self.follow_ground(ground);
+    }
+
     /// The same for what is worked out from the map as it was when this began.
     pub fn since_start(&mut self, tag: u64, edit: impl FnOnce(&MapFile) -> MapEdit) {
         if self.gesture != Some(tag) {
@@ -126,7 +219,7 @@ impl Doc {
             self.gesture = Some(tag);
         }
         if let Some(start) = self.undo.last() {
-            self.map = start.clone();
+            self.map = start.map.clone();
         }
         let edit = edit(&self.map);
         self.write(edit);
@@ -146,8 +239,10 @@ impl Doc {
         if self.gesture.take().is_none() {
             return;
         }
+        self.seal();
         // Dragged back to where it was.
-        if self.undo.last().is_some_and(|before| *before == self.map) {
+        let nothing = |before: &Step| before.ground.is_none() && before.map == self.map;
+        if self.undo.last().is_some_and(nothing) {
             self.undo.pop();
         }
     }
@@ -156,7 +251,8 @@ impl Doc {
     pub fn give_up(&mut self) {
         if self.gesture.take().is_some() {
             if let Some(before) = self.undo.pop() {
-                self.map = before;
+                self.map = before.map;
+                self.ground = self.begun.clone();
                 self.revision += 1;
             }
         }
@@ -173,22 +269,34 @@ impl Doc {
     pub fn undo(&mut self) {
         self.rest();
         if let Some(before) = self.undo.pop() {
-            self.redo.push(std::mem::replace(&mut self.map, before));
-            self.moved_in_time();
+            let after = self.go_to(before);
+            self.redo.push(after);
         }
     }
 
     pub fn redo(&mut self) {
         self.rest();
         if let Some(after) = self.redo.pop() {
-            self.undo.push(std::mem::replace(&mut self.map, after));
-            self.moved_in_time();
+            let before = self.go_to(after);
+            self.undo.push(before);
         }
     }
 
-    fn moved_in_time(&mut self) {
+    /// Goes to another state, and gives the way back.
+    fn go_to(&mut self, there: Step) -> Step {
+        self.seal();
+        let mut back = None;
+        if let Some(patch) = there.ground {
+            let ground = patch.apply(&self.ground);
+            back = Patch::between(&ground, &self.ground);
+            self.ground = ground;
+            self.begun = self.ground.clone();
+        }
+        let map = std::mem::replace(&mut self.map, there.map);
+        self.grown = self.map.clone();
         self.revision += 1;
         self.prune();
+        Step { map, ground: back }
     }
 
     /// What is chosen is still there.
@@ -229,7 +337,7 @@ impl Doc {
 
     /// Every state that one can still go back to, and the one in the file.
     pub fn states(&self) -> impl Iterator<Item = &Arc<MapFile>> {
-        let steps = self.undo.iter().chain(&self.redo);
+        let steps = self.undo.iter().chain(&self.redo).map(|step| &step.map);
         steps.chain([&self.map, &self.saved])
     }
 

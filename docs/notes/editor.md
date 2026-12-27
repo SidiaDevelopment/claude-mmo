@@ -50,6 +50,21 @@ and their solids; all else is worked out when the mouse is let go. What is new
 in the scene has to be right on both paths: the test
 `a_drag_shows_the_same_as_what_is_worked_out_after_it` compares them.
 
+### Painting on a map is slow
+
+**Cause:** a new piece of ground takes 3 ms, a square of grass 6 ms, all things
+of the town 10 ms.
+**Fix:** `Stage::show` does the ground in one picture and what stands and grows
+on it in the next. Painting takes about 19 ms a picture and shaping 28 ms.
+
+### Does the scene follow a change completely?
+
+Take the picture twice, the second time with the step `again` after the change,
+and compare them with `ffmpeg -i A -i B -filter_complex "[0][1]psnr" -f null -`.
+They are the same to the last digit but for smoke and lists that scroll; so any
+other difference is a mistake. (Numbers of portals, areas and so on in scripts
+count from 0; instances have their own number.)
+
 ## Tips
 
 ### Look at the editor without a window

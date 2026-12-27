@@ -51,6 +51,18 @@ enum Act {
     Place(String, [f32; 2]),
     Move([f32; 2]),
     Delete,
+    /// What a brush does, with its radius, strength and softness.
+    Brush(String, [f32; 3]),
+    /// Goes over these places with it, a little in every picture, and says how long the
+    /// pictures took. The second number: pictures for each metre.
+    Stroke(Vec<[f32; 2]>, f32),
+    /// The same, from this far on.
+    Stroking(Vec<[f32; 2]>, f32, f32),
+    NoBrush,
+    Undo,
+    Redo,
+    /// Makes the whole picture anew.
+    Again,
     /// Mouse at a place of the window.
     Mouse(Pos2),
     Components(String),
@@ -110,6 +122,20 @@ fn item(words: &[&str]) -> Option<Item> {
     }))
 }
 
+/// The place so many metres along a line. None: behind its end.
+fn along(places: &[[f32; 2]], mut far: f32) -> Option<[f32; 2]> {
+    for ends in places.windows(2) {
+        let way = [ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]];
+        let long = way[0].hypot(way[1]);
+        if far <= long {
+            let part = far / long.max(1e-6);
+            return Some([0, 1].map(|i| ends[0][i] + part * way[i]));
+        }
+        far -= long;
+    }
+    None
+}
+
 impl Act {
     fn parse(text: &str) -> Option<Self> {
         let words: Vec<&str> = text.split_whitespace().collect();
@@ -144,6 +170,22 @@ impl Act {
             }
             "move" => Self::Move(numbers(rest)?),
             "delete" => Self::Delete,
+            "brush" => match rest {
+                ["off"] => Self::NoBrush,
+                [name @ .., radius, strength, softness] => {
+                    Self::Brush(name.join(" "), numbers(&[radius, strength, softness])?)
+                }
+                _ => return None,
+            },
+            "stroke" => {
+                let (pace, places) = rest.split_first()?;
+                let places: Option<Vec<_>> = places.iter().map(|at| numbers(&[at])).collect();
+                let places = places.filter(|places| places.len() > 1)?;
+                Self::Stroke(places, numbers::<1>(&[pace])?[0])
+            }
+            "undo" => Self::Undo,
+            "redo" => Self::Redo,
+            "again" => Self::Again,
             "mouse" => {
                 let [x, y] = numbers(rest)?;
                 Self::Mouse(pos2(x, y))
@@ -319,6 +361,40 @@ impl Maps {
                 }
             }
             Act::Move(by) => self.nudge(by, 0.0),
+            Act::Undo => self.run(&Command::Undo),
+            Act::Redo => self.run(&Command::Redo),
+            Act::Again => {
+                if let Some(stage) = self.stages.get_mut(&self.open) {
+                    stage.forget();
+                }
+            }
+            Act::NoBrush => self.brushes.mode = None,
+            Act::Brush(name, [radius, strength, softness]) => {
+                self.hold_brush(&name, radius, strength, softness);
+            }
+            Act::Stroke(places, pace) => {
+                self.begin_stroke(place(self, places[0]), false);
+                script.acts.push_front(Act::Stroking(places, pace, 0.0));
+            }
+            Act::Stroking(places, pace, far) => {
+                let now = Instant::now();
+                if let Some(last) = script.last.replace(now) {
+                    script.measured.push((now - last).as_secs_f32() * 1000.0);
+                }
+                script.wait = 0;
+                match along(&places, far) {
+                    Some(at) => {
+                        self.pointer = Some(place(self, at));
+                        self.stroke_to(at, 1.0 / 60.0);
+                        let next = far + 1.0 / pace.max(0.01);
+                        script.acts.push_front(Act::Stroking(places, pace, next));
+                    }
+                    None => {
+                        script.say_measured("with the brush");
+                        self.finish_change();
+                    }
+                }
+            }
             Act::Delete => self.delete(),
             Act::Mouse(at) => script.mouse = Some(at),
             Act::Components(search) => {
@@ -382,6 +458,28 @@ impl Maps {
         }
     }
 
+    /// Takes a brush by what is written on its button.
+    fn hold_brush(&mut self, name: &str, radius: f32, strength: f32, softness: f32) {
+        use super::brush::{Mode, Paint, Shape};
+        let is = |shown: &str| shown.eq_ignore_ascii_case(name);
+        if let Some((paint, ..)) = Paint::ALL.into_iter().find(|(_, shown, _)| is(shown)) {
+            self.brushes.mode = Some(Mode::Paint);
+            self.brushes.paint = paint;
+        } else if let Some((shape, ..)) = Shape::ALL.into_iter().find(|(_, shown, _)| is(shown)) {
+            self.brushes.mode = Some(Mode::Shape);
+            self.brushes.shape = shape;
+        } else {
+            println!("there is no brush {name}");
+        }
+        if let Some(tip) = self.brushes.tip() {
+            *tip = super::brush::Tip {
+                radius,
+                strength,
+                softness,
+            };
+        }
+    }
+
     /// Pulls the chosen in a circle, as the handles do.
     fn drag_a_little(&mut self, total: u32, left: u32) {
         let turn = left as f32 / total.max(1) as f32 * std::f32::consts::TAU;
@@ -409,13 +507,19 @@ mod tests {
 
     #[test]
     fn steps_are_read() {
-        let script = Script::parse("camera 0,-3 60 30 45; choose instance 45;hour 18.5").unwrap();
+        let script = Script::parse(
+            "camera 0,-3 60 30 45; choose instance 45;hour 18.5; brush no grass 2 1 0.5; \
+             stroke 4 0,0 3,0",
+        )
+        .unwrap();
         assert_eq!(
             script.acts,
             [
                 Act::Camera([0.0, -3.0], 60.0, 30.0, 45.0),
                 Act::Choose(Item::Of(At::Thing(45))),
                 Act::Hour(18.5),
+                Act::Brush("no grass".to_owned(), [2.0, 1.0, 0.5]),
+                Act::Stroke(vec![[0.0, 0.0], [3.0, 0.0]], 4.0),
             ]
         );
         for wrong in ["camera 1", "choose cat 3", "dance"] {

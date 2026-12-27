@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 use gamedata::map::component::Components;
 use gamedata::map::edit::next_id;
 use gamedata::map::file::MapFile;
+use gamedata::map::pictures::Pictures;
 use gamedata::map::problem::At;
 use gamedata::map::resolve::RetiredIds;
 use gamedata::map::ways::{fingerprint, Ways};
@@ -142,6 +143,7 @@ impl Subject {
 pub struct Ready {
     pub map: Arc<MapFile>,
     pub ways: Option<Ways>,
+    pub ground: Pictures,
 }
 
 /// What saving came to.
@@ -214,6 +216,10 @@ impl Order {
                 }
             }
             ready.push(Ready {
+                ground: Pictures {
+                    terrain: draft.terrain,
+                    painted: draft.painted,
+                },
                 map: Arc::new(draft.file),
                 ways,
             });
@@ -329,10 +335,7 @@ impl Store {
     pub fn define(&self, doc: &Doc, map: &MapFile) -> Option<(MapDef, Option<People>)> {
         let files = MapFiles {
             components: self.base.components.clone(),
-            drafts: vec![Draft {
-                file: map.clone(),
-                ..doc.draft.clone()
-            }],
+            drafts: vec![doc.draft_with(map)],
         };
         let resolved = self.base.data.check_maps(&files, &self.base.retired);
         let people = resolved.people.by_key(&map.key).cloned();
@@ -466,14 +469,14 @@ impl Store {
     fn write(&mut self, outcome: Outcome) -> Result<String, Vec<Found>> {
         let ready = outcome.ready?;
         let mut names = Vec::new();
-        for Ready { map, ways } in ready {
+        for Ready { map, ways, ground } in ready {
             let Some(index) = self.by_key(&map.key) else {
                 continue;
             };
-            self.write_one(index, &map, ways.as_ref())
+            self.write_one(index, &map, ways.as_ref(), &ground)
                 .map_err(|e| vec![failed(e)])?;
             names.push(map.name.clone());
-            self.docs[index].mark_saved(map, ways);
+            self.docs[index].mark_saved(map, ways, ground);
         }
         self.stamps = stamps(&self.folder);
         // What stories can name is another now, also for what is checked next.
@@ -494,6 +497,7 @@ impl Store {
         index: usize,
         map: &MapFile,
         ways: Option<&Ways>,
+        ground: &Pictures,
     ) -> Result<(), String> {
         let doc = &self.docs[index];
         let path = doc.path.clone();
@@ -521,6 +525,10 @@ impl Store {
             let retired = &mut Arc::make_mut(&mut self.base).retired;
             retired.areas.extend(areas.into_iter().map(AreaId));
             retired.objects.extend(objects.into_iter().map(ObjectId));
+        }
+        let there = Pictures::of(&doc.draft);
+        if !there.changes(ground).is_empty() {
+            ground.write(&there, &self.maps(), &map.key, map.terrain.as_ref())?;
         }
         std::fs::write(&path, map.to_text()).map_err(|e| failed(&path, e))?;
         if let Some(ways) = ways {
@@ -570,9 +578,9 @@ impl Store {
             let old = index.map(|index| before.swap_remove(index));
             let doc = match old {
                 None => self.doc(draft),
-                Some(mut old) if **old.saved() == draft.file => {
-                    // Its pictures and ways may be others.
-                    old.draft = draft;
+                Some(mut old) if is_saved(&old, &draft) => {
+                    // Its ways may be others.
+                    old.draft.ways = draft.ways;
                     old.revision += 1;
                     old
                 }
@@ -697,6 +705,12 @@ impl Store {
         after.retain(|problem| problem.problem.is_error() && !before.contains(problem));
         files_of(after)
     }
+}
+
+/// Whether a map is on the disk as it was read or written here.
+fn is_saved(doc: &Doc, disk: &Draft) -> bool {
+    let ground = Pictures::of(&doc.draft).changes(&Pictures::of(disk));
+    **doc.saved() == disk.file && ground.is_empty()
 }
 
 /// The stories among problems, each once, as people call them.

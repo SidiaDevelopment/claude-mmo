@@ -6,6 +6,7 @@
 //! [`gizmo`], which are plain functions; the rest are panels.
 
 mod acts;
+mod brush;
 mod camera;
 mod doc;
 mod fresh;
@@ -44,6 +45,7 @@ use crate::project::Mark;
 use crate::shell::{Can, Command, Keys, BAD, DOUBT};
 
 use acts::{Clip, New, Refusal};
+use brush::{Brushes, Mode};
 use camera::{Lens, View};
 use doc::{Doc, Item};
 use gizmo::{Snap, Tool};
@@ -72,6 +74,13 @@ pub const KEYS: Keys = &[
     ("F", "Show what is chosen, or the whole map"),
     ("T", "Look from above, and back"),
     ("W, E, R", "Handles to move, to turn, to make larger"),
+    ("B", "Brush for what lies on the ground"),
+    ("H", "Brush for how high the ground is"),
+    ("[ and ]", "A smaller or a larger brush"),
+    (
+        "Shift with a brush",
+        "Lower instead of raise; take the height to flatten to",
+    ),
     ("Hold Ctrl", "Without the grid and the steps of angles"),
     ("Arrows, Page up and down", "Move by one step of the grid"),
     ("Ctrl+G, Ctrl+Shift+G", "Make a group, take it apart"),
@@ -145,6 +154,7 @@ pub struct Maps {
     thumbs: Option<Thumbs>,
 
     tool: Tool,
+    brushes: Brushes,
     snap: Snap,
     show: Overlays,
     hour: f32,
@@ -199,6 +209,7 @@ impl Maps {
             thumbs,
             assets,
             tool: Tool::Move,
+            brushes: Brushes::default(),
             snap: Snap::default(),
             show: Overlays::default(),
             hour: 11.0,
@@ -482,6 +493,34 @@ impl Maps {
         if let Some(doc) = self.doc_mut() {
             doc.rest();
         }
+        self.follow_grass();
+    }
+
+    /// Grass grows where things were, and goes where they are: a part of the same step.
+    fn follow_grass(&mut self) {
+        let Some(index) = self.index() else {
+            return;
+        };
+        let doc = &mut self.store.docs[index];
+        if doc.in_gesture() || std::sync::Arc::ptr_eq(&doc.grown, &doc.map) {
+            return;
+        }
+        let was = std::mem::replace(&mut doc.grown, doc.map.clone());
+        let Some(painted) = doc.ground.painted.clone() else {
+            return;
+        };
+        if was.things == doc.map.things {
+            return;
+        }
+        let components = &self.store.base.components;
+        let ground = acts::grass_after(&painted, &was, &doc.map, components);
+        if let Some(ground) = ground {
+            let ground = gamedata::map::pictures::Pictures {
+                painted: Some(ground.into()),
+                ..doc.ground.clone()
+            };
+            doc.follow_ground(ground);
+        }
     }
 
     /// Makes a change, and chooses what is new.
@@ -490,6 +529,10 @@ impl Maps {
             return Vec::new();
         };
         let added = doc.apply(edit);
+        self.follow_grass();
+        let Some(doc) = self.doc_mut() else {
+            return Vec::new();
+        };
         if !added.is_empty() {
             doc.choose(added.iter().map(|at| Item::Of(*at)).collect());
             self.tree.reveal = added.first().map(|at| Item::Of(*at));
@@ -850,6 +893,7 @@ impl Maps {
             if let Some(doc) = self.doc_mut() {
                 doc.rest();
             }
+            self.follow_grass();
         }
         if let Some((key, at)) = self.go_to.take() {
             self.go(&key, None);
@@ -959,7 +1003,17 @@ impl Maps {
                 (Key::R, Tool::Scale),
             ] {
                 if pressed(none, key) {
-                    self.tool = tool;
+                    self.take_tool(tool);
+                }
+            }
+            for (key, mode) in [(Key::B, Mode::Paint), (Key::H, Mode::Shape)] {
+                if pressed(none, key) {
+                    self.take_brush(mode);
+                }
+            }
+            for (key, larger) in [(Key::OpenBracket, false), (Key::CloseBracket, true)] {
+                if pressed(none, key) {
+                    self.brushes.resize(larger);
                 }
             }
             if pressed(none, Key::T) {
@@ -988,12 +1042,51 @@ impl Maps {
         }
     }
 
+    /// Pictures of the ground for a map whose paths follow from its portals: at first it
+    /// looks the same.
+    fn paint_by_hand(&mut self) {
+        let Some(stage) = self.stage() else {
+            return;
+        };
+        let Some(terrain) = stage.def.terrain.clone() else {
+            return;
+        };
+        let cover = scenery::layout::cover(&stage.def);
+        let painted = gamedata::map::pictures::painted_by(&terrain, cover);
+        let scene = &stage.def.scene;
+        let things = &scene.things;
+        let grown = gamedata::map::bare::follow(&painted, [], things, things, &scene.waters);
+        let ground = gamedata::map::pictures::Pictures {
+            terrain: Some(terrain),
+            painted: Some(grown.unwrap_or(painted).into()),
+        };
+        if let Some(doc) = self.doc_mut() {
+            doc.repaint(ground);
+        }
+        self.note = "The ground is painted now: paths no longer follow the portals.".to_owned();
+    }
+
+    fn take_tool(&mut self, tool: Tool) {
+        self.tool = tool;
+        self.brushes.mode = None;
+    }
+
+    /// The same brush again puts it away.
+    fn take_brush(&mut self, mode: Mode) {
+        self.finish_change();
+        self.ghost = None;
+        self.brushes.mode = (self.brushes.mode != Some(mode)).then_some(mode);
+    }
+
     fn escape(&mut self) {
         self.ghost = None;
         if self.drag.take().is_some() {
             if let Some(doc) = self.doc_mut() {
                 doc.give_up();
             }
+            return;
+        }
+        if self.brushes.mode.take().is_some() {
             return;
         }
         let Some(doc) = self.doc_mut() else {
@@ -1028,6 +1121,7 @@ impl Maps {
             }
         });
         doc.apply(edit);
+        self.follow_grass();
     }
 
     fn toggle_top(&mut self) {
@@ -1188,8 +1282,7 @@ impl Maps {
         ui.checkbox(&mut self.grass, "Grass");
         ui.separator();
         let again = ui.button("Draw the scene again");
-        let about = "Also what follows from rules, like flowers and paths of a map without \
-                     painted ground";
+        let about = "Makes the whole picture anew";
         if again.on_hover_text(about).clicked() {
             if let Some(stage) = self.stages.get_mut(&self.open) {
                 stage.forget();
@@ -1227,10 +1320,26 @@ impl Maps {
             (Tool::Turn, "Turn", "E"),
             (Tool::Scale, "Size", "R"),
         ] {
-            let button = egui::Button::new(name).selected(self.tool == tool);
+            let is_on = self.tool == tool && self.brushes.mode.is_none();
+            let button = egui::Button::new(name).selected(is_on);
             let button = ui.add(button.min_size(vec2(52.0, 24.0)));
             if button.on_hover_text(format!("Key {key}")).clicked() {
-                self.tool = tool;
+                self.take_tool(tool);
+            }
+        }
+        ui.separator();
+        for (mode, name, about) in [
+            (
+                Mode::Paint,
+                "Paint",
+                "Cobbles, earth and grass on the ground. Key B",
+            ),
+            (Mode::Shape, "Shape", "How high the ground is. Key H"),
+        ] {
+            let button = egui::Button::new(name).selected(self.brushes.mode == Some(mode));
+            let button = ui.add(button.min_size(vec2(52.0, 24.0)));
+            if button.on_hover_text(about).clicked() {
+                self.take_brush(mode);
             }
         }
         ui.separator();

@@ -6,6 +6,7 @@ use gamedata::map::edit::{tidy, tidy_degrees, Entry};
 use gamedata::map::problem::At;
 
 use super::acts;
+use super::brush::{Mode, Shape, Stroke, Work};
 use super::camera::Lens;
 use super::doc::Item;
 use super::gizmo::{Gizmo, Handle, Hold, Pulled};
@@ -35,6 +36,7 @@ pub enum Drag {
         add: bool,
     },
     Orbit,
+    Brush(Box<Stroke>),
 }
 
 /// What the mouse is over.
@@ -82,6 +84,9 @@ impl Maps {
     }
 
     fn gizmo(&self) -> Option<Gizmo> {
+        if self.brushes.mode.is_some() {
+            return None;
+        }
         let (doc, stage) = (self.doc()?, self.stage()?);
         let middle = self.middle_of_chosen()?;
         let mut at = stage.on(middle);
@@ -200,7 +205,12 @@ impl Maps {
                 self.hover = self.over(&lens, &icons, mouse);
             }
         }
-        self.pull(ui, &response, &lens, &icons);
+        if self.brushes.mode.is_some() {
+            self.hover = Hover::default();
+            self.brush(ui, &response, &lens, mouse);
+        } else {
+            self.pull(ui, &response, &lens, &icons);
+        }
         self.messages(ui, &painter, rect);
     }
 
@@ -287,7 +297,7 @@ impl Maps {
         on_ground.paint(painter);
         let hover = self.hover.icon;
         view.signs(painter, &lines, &icons, hover);
-        let one = self.single();
+        let one = self.single().filter(|_| self.brushes.mode.is_none());
         if let Some((_, entry)) = &one {
             let active = match &self.drag {
                 Some(Drag::Grip { grip, .. }) => Some(*grip),
@@ -326,6 +336,141 @@ impl Maps {
             grip,
             icon: nearest_icon(icons, mouse).filter(|_| handle.is_none() && grip.is_none()),
         }
+    }
+
+    /// What the brush that is on does, and why it does nothing here.
+    fn brush_work(&self, turned: bool) -> Result<Work, &'static str> {
+        let (Some(doc), Some(mode)) = (self.doc(), self.brushes.mode) else {
+            return Err("");
+        };
+        match mode {
+            Mode::Paint if doc.ground.painted.is_none() => {
+                Err("The ground of this map is not painted yet.")
+            }
+            Mode::Shape if doc.ground.terrain.is_none() => Err("This map has no heights."),
+            Mode::Paint => Ok(Work::Paint(self.brushes.paint)),
+            Mode::Shape => {
+                let shape = self.brushes.shape;
+                let shape = if turned { shape.turned() } else { shape };
+                Ok(Work::Shape(shape, self.brushes.level.unwrap_or(f32::NAN)))
+            }
+        }
+    }
+
+    /// A brush is on: the left button goes over the ground with it.
+    fn brush(&mut self, ui: &Ui, response: &egui::Response, lens: &Lens, mouse: Option<Vec2>) {
+        let (modifiers, pressed, down, seconds) = ui.input(|i| {
+            let down = i.pointer.button_down(PointerButton::Primary);
+            let pressed = i.pointer.button_pressed(PointerButton::Primary);
+            (i.modifiers, pressed, down, i.stable_dt.min(0.1))
+        });
+        let held = down && response.is_pointer_button_down_on();
+        // Scripts hold a brush without a button.
+        if !held && self.drag.is_some() && self.script.is_none() {
+            self.finish_change();
+        }
+        if held && pressed && self.drag.is_none() {
+            let place = mouse.and_then(|mouse| self.stage()?.ground_under(&lens.ray(mouse)));
+            if modifiers.alt {
+                self.drag = Some(Drag::Orbit);
+            } else if let Some(at) = place {
+                self.begin_stroke(at, modifiers.shift);
+            }
+        }
+        if let Some(Drag::Brush(stroke)) = &self.drag {
+            let at = mouse.and_then(|mouse| {
+                let ray = lens.ray(mouse);
+                let far = scenery::raycast::ground(&ray, 1500.0, |x, z| stroke.height(x, z))?;
+                Some(ray.at(far))
+            });
+            if let Some(at) = at.filter(|at| at.is_finite()) {
+                self.stroke_to([at.x, at.z], seconds);
+            }
+            // It goes on while the mouse stands still.
+            ui.ctx().request_repaint();
+        }
+        self.brush_ring(&ui.painter_at(response.rect), lens);
+    }
+
+    pub(super) fn begin_stroke(&mut self, at: Vec3, turned: bool) {
+        let work = match self.brush_work(turned) {
+            Ok(work) => work,
+            Err(why) => {
+                why.clone_into(&mut self.note);
+                return;
+            }
+        };
+        let height = self.seen_height(at.x, at.z);
+        let work = match work {
+            Work::Shape(Shape::Flatten, _) if turned => {
+                self.brushes.level = Some(tidy(height));
+                self.note = format!("Flattens to {height:.2} m.");
+                // Nothing more until the button is up.
+                self.drag = Some(Drag::Frame {
+                    from: Vec2::ZERO,
+                    add: true,
+                });
+                return;
+            }
+            Work::Shape(shape, level) if level.is_nan() => Work::Shape(shape, height),
+            work => work,
+        };
+        self.gestures += 1;
+        let tag = self.gestures;
+        let Some(tip) = self.brushes.tip().copied() else {
+            return;
+        };
+        let stroke = self.doc().and_then(|doc| {
+            let ground = doc.map.terrain.as_ref()?;
+            Stroke::begin(tag, work, tip, &doc.ground, [ground.low, ground.high])
+        });
+        self.drag = stroke.map(|stroke| Drag::Brush(Box::new(stroke)));
+    }
+
+    pub(super) fn stroke_to(&mut self, to: Place, seconds: f32) {
+        let Some(Drag::Brush(stroke)) = &mut self.drag else {
+            return;
+        };
+        stroke.go(to, seconds);
+        let (tag, now) = (stroke.tag, stroke.now.clone());
+        if let Some(doc) = self.doc_mut() {
+            doc.paint(tag, now);
+        }
+    }
+
+    /// Of the ground as it is drawn.
+    fn seen_height(&self, x: f32, z: f32) -> f32 {
+        let painted = self.doc().and_then(|doc| doc.ground.painted.as_ref());
+        match painted {
+            Some(painted) => painted.ground.height_at(x, z),
+            None => self.stage().map_or(0.0, |stage| stage.height(x, z)),
+        }
+    }
+
+    /// The edge of the brush, and with a soft one also where it begins to fade.
+    fn brush_ring(&mut self, painter: &egui::Painter, lens: &Lens) {
+        let is_shape = self.brushes.mode == Some(Mode::Shape);
+        let Some((tip, at)) = self.brushes.tip().copied().zip(self.pointer) else {
+            return;
+        };
+        let mut lines = Lines::new(lens, painter.clip_rect());
+        let mut ring = |radius: f32, width: f32, color: Color32| {
+            let around = shapes::circle([at.x, at.z], radius);
+            let around = around.iter().map(|[x, z]| {
+                let height = self.seen_height(*x, *z);
+                Vec3::new(*x, height + 0.04, *z)
+            });
+            let around: Vec<Vec3> = around.collect();
+            // Dark below light: it is seen on stones and on grass.
+            lines.path(&around, width + 2.0, Color32::from_black_alpha(130));
+            lines.path(&around, width, color);
+        };
+        ring(tip.radius, 2.0, Color32::WHITE);
+        let inner = tip.radius * (1.0 - tip.softness);
+        if is_shape && tip.softness > 0.02 && inner > 0.1 {
+            ring(inner, 1.0, Color32::from_white_alpha(150));
+        }
+        lines.paint(painter);
     }
 
     /// Clicks, and what is held.
