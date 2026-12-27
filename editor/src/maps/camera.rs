@@ -245,6 +245,22 @@ impl Lens {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_camera_of_the_game_shows_the_same_between_the_panels() {
+        let room = Room {
+            window: [1920.0, 1080.0],
+            free: [320.0, 90.0, 1560.0, 810.0],
+        };
+        let game = Camera::look_at(Vec3::new(3.0, 6.0, -8.0), Vec3::new(3.0, 1.5, 0.0));
+        let lens = Lens::new(in_room(game, &room), &room);
+        let middle = lens.on_window(game.target).unwrap();
+        // The camera is turned, not its picture moved: that is a little beside it.
+        assert!(middle.distance(Vec2::new(940.0, 450.0)) < 4.0, "{middle}");
+        // Two thirds of the height show what all of it would.
+        let part = (lens.camera.fov_y * 0.5).tan() / (game.fov_y * 0.5).tan();
+        assert!((part - 1080.0 / 720.0).abs() < 1e-3);
+    }
+
     fn view() -> View {
         View {
             look_at: Vec3::new(10.0, 2.0, -5.0),

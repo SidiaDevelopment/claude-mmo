@@ -1592,7 +1592,12 @@ impl Maps {
     fn hour_tools(&mut self, ui: &mut Ui) {
         let hours = self.hour as u32;
         let minutes = (self.hour.fract() * 60.0) as u32;
-        ui.label(format!("{hours:02}:{minutes:02}"))
+        let mut hour = RichText::new(format!("{hours:02}:{minutes:02}"));
+        if self.walk.is_some() {
+            // The bar is another colour then.
+            hour = hour.color(Color32::WHITE);
+        }
+        ui.label(hour)
             .on_hover_text("The hour of the day, only here: nothing of it is saved");
         ui.spacing_mut().slider_width = 200.0;
         ui.add(egui::Slider::new(&mut self.hour, 0.0..=23.99).show_value(false));

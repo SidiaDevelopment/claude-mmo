@@ -96,6 +96,27 @@ compares the file with what the editor would write. Read and write with
 `newline=''` in Python, or all lines are changed. The Python of Blender has numpy; the one
 on the path has not.
 
+### Walking a map: something of the view is not as before afterwards
+
+Walking leaves the view, the tool and what is chosen alone: `viewport` returns
+before `steer`, `keys` before every other key, `run` before every command but
+saving, and the panels are disabled. Anything new that changes one of them from
+elsewhere (a menu, a script step) has to ask for `self.walk` too.
+
+### Keys while walking come from events, not from `key_down`
+
+egui knows held keys by their letter, the game by their place on the keyboard
+(`physical_key`). `walk_keys` therefore keeps its own list, and empties it when
+the window loses the focus or another workspace was shown, as it does not hear
+of keys that are let go then. egui also gives no motion of a captured mouse:
+`prepare_walk` reads that from the engine.
+
+### A test that includes the core
+
+`editor` has `core-service` as a dev-dependency, for one test that compares
+walking with the simulation. Its first build takes some minutes more
+(`sqlx`, `tonic`), and only building tests needs `protoc`.
+
 ## Tips
 
 ### Look at the editor without a window
@@ -109,7 +130,8 @@ stops. With it:
 * `--story KEY` — a story
 * `--map KEY --map-script "STEP; STEP"` — a map; the steps are in the README.
   `measure 200` and `drag 200` print how long frames take. Add `--data FOLDER`
-  with a copy of `data` if a step changes something
+  with a copy of `data` if a step changes something. `walk 2,-7.5 0 22 7; hold w;
+  wait 45` is a picture from the ground, always the same one
 * `--stage question|new-panel|shortcuts|add-behaviour|search=TEXT` — a
   dialog, a menu or a search that is open
 

@@ -750,6 +750,24 @@ another.
   itself, and they follow the portals. "Paint it by hand" in the inspector
   makes pictures of them that can be painted; the paths stay then.
 
+### Walking
+
+"Walk" at the left of the bar, or P, puts the player's character on the map: at
+what is chosen, or in the middle of the view, on the nearest place where one can
+stand. W A S D or the arrows go, the right button turns the camera and the wheel
+zooms, down to the face, as in the game. Esc, P or the button ends it, and the
+view, the tool and what is chosen are as before.
+
+* What blocks is worked out as the server does it, from the map as it is now,
+  changes that are not saved included. The steps and the camera are the code of
+  the client (`crates/character`, `crates/collision`), not a copy.
+* The box in the scene says where one is, how high, how fast, and what one pushes
+  against: an instance with its number, an invisible wall, ground that is too
+  steep, water that is too deep, the edge of the map.
+* "What blocks" and the hour can be changed meanwhile, and Ctrl+S saves. Nothing
+  else can: the panels are grey until it ends. Another map ends it.
+* Nobody else is there: no people, monsters or effects, and portals lead nowhere.
+
 ### Saving
 
 Save checks **all** maps together, as portals lead from one to another. What
@@ -821,7 +839,8 @@ marks have the same handles, fields, copies and steps back as what is on a map.
   (`low` and `high`), and a new map has no other size than it was made with.
 * Grass that is painted on a map does not follow a component whose solid shapes
   or ground were changed; a brush or moving the instance puts that right.
-* "Play here" is missing.
+* "Play here", the game itself with people and monsters from a place of the map,
+  is missing. Walking has neither.
 
 ### Pictures without a window
 
@@ -846,8 +865,10 @@ changes something. `@FILE` instead of the steps reads them from a file.
 | `edit COMPONENT` | opens it in its tab; the steps after it work there |
 | `components WORDS`, `days`, `problems`, `tree WORDS`, `inspector Y` | the panels |
 | `new-map NAME`, `make NAME` | the question; a new map without it |
-| `wait FRAMES` | |
-| `measure FRAMES`, `drag FRAMES` | turns the view, or drags what is chosen, and prints how long the frames took |
+| `walk`, `walk X,Z`, `walk X,Z ANGLE PITCH DISTANCE`, `walk off` | walks, from the view or from a place; the camera as in `camera` |
+| `hold KEYS` | the keys of `wasd` that are held from now on; `hold` alone lets go |
+| `wait FRAMES` | while walking, a frame is a 60th of a second |
+| `measure FRAMES`, `drag FRAMES` | turns the view (or the camera while walking), or drags what is chosen, and prints how long the frames took |
 
 ### In the code
 
@@ -855,6 +876,6 @@ changes something. `@FILE` instead of the steps reads them from a file.
 undo), `brush` (strokes on the ground), `days` (the people), `bench` (components in tabs), `acts` (what can be done to what is chosen), `fresh` (a new map),
 `stage` (the scene and where things are in it), `camera`, `gizmo` (handles),
 `shapes`, `lines` and `overlay` (what is drawn over the scene), `view` (the
-mouse), `tree`, `shelf` and `thumbs` (the components and their pictures),
+mouse), `walk` (going over a map on foot), `tree`, `shelf` and `thumbs` (the components and their pictures),
 `inspector`, `names` (what everything is called), `script`, and `mod` (the
 window).
