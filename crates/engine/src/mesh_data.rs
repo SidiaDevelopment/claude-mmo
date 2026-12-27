@@ -46,13 +46,25 @@ pub struct Vertex {
 /// All solid primitives **stand on the origin** (lowest point at y = 0,
 /// centred on x and z), the same convention the models use. They are white:
 /// colour them with [`colored`](Self::colored) or with the tint when drawing.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub struct MeshData {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
     /// The triangles that have a texture, in the order of `indices`. The others
     /// only have their vertex colours.
     pub textured: Vec<TexturedPart>,
+    /// The file of the model it was read from, as long as it is that model:
+    /// what is imported of it is packed with that file.
+    pub source: Option<std::sync::Arc<std::path::Path>>,
+}
+
+/// The same mesh, wherever it was read from.
+impl PartialEq for MeshData {
+    fn eq(&self, other: &Self) -> bool {
+        self.vertices == other.vertices
+            && self.indices == other.indices
+            && self.textured == other.textured
+    }
 }
 
 /// Point of a [`MeshData::revolve`] outline.

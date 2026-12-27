@@ -322,14 +322,14 @@ impl Renderer {
             compress: false,
             ..Default::default()
         };
-        self.upload_effect_picture(size, rgba, how)
+        self.upload_effect_picture(size, rgba, (how, None))
     }
 
     fn upload_effect_picture(
         &self,
         size: (u32, u32),
         rgba: &[u8],
-        how: crate::import::TextureImport,
+        how: (crate::import::TextureImport, Option<&std::path::Path>),
     ) -> Result<EffectPicture, ModelError> {
         let memory = &self.uploader.textures.memory;
         EffectPicture::upload(&self.gpu.device, &self.gpu.queue, memory, size, rgba, how)
@@ -339,7 +339,7 @@ impl Renderer {
         let (size, rgba) = effect_picture::read_png(path)?;
         let how = crate::import::texture(path);
         let (size, rgba) = crate::import::shrink(size, &rgba, how.max_size);
-        self.upload_effect_picture(size, &rgba, how)
+        self.upload_effect_picture(size, &rgba, (how, Some(path)))
     }
 
     pub fn set_texture_skip(&mut self, levels: u32) {

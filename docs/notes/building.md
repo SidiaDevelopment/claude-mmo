@@ -88,3 +88,11 @@ an object. Every agent has a target folder of its own under
 that are finished (never one of an agent that may still run). When you
 finish, say in your report that your target folder can be deleted, or
 delete it yourself.
+
+### Problem: a chain of commands merged although a test failed
+
+**Cause:** `cargo test ... | grep "test result"; git commit && git merge`:
+the pipe ends with grep's exit code and `;` goes on whatever happened, so
+a failed test did not stop the merge.
+**Fix:** run the tests in a call of their own and read the result before
+the call that commits and merges.

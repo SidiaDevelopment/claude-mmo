@@ -84,11 +84,13 @@ pub(crate) fn import(
     indices: &[u32],
     parts: &[Range<u32>],
     levels: bool,
+    source: Option<&std::path::Path>,
 ) -> Imported {
     let Some(cache) = crate::import::cache() else {
         return make(vertices, skin, indices, parts, levels);
     };
     let key = key_of(vertices, skin, indices, parts, levels);
+    crate::import::came_from(&cache, &name_of(key), source);
     if let Some(kept) = kept(&cache, key, parts.len()) {
         return kept;
     }
@@ -531,7 +533,8 @@ impl ImportStats {
             return empty;
         }
         let (indices, parts, ground) = parts_of(mesh, skin.is_some());
-        let imported = import(&mesh.vertices, skin, &indices, &parts, !ground);
+        // Only looked at here: nothing is noted of it.
+        let imported = import(&mesh.vertices, skin, &indices, &parts, !ground, None);
         let coarser = &imported.levels[1..];
         // Each part is a draw of its own.
         let runs = |indices: &[u32], vertices: usize| {
@@ -642,7 +645,14 @@ mod tests {
             sheet(12),
         ];
         for mesh in meshes {
-            let imported = import(&mesh.vertices, None, &mesh.indices, &whole(&mesh), false);
+            let imported = import(
+                &mesh.vertices,
+                None,
+                &mesh.indices,
+                &whole(&mesh),
+                false,
+                None,
+            );
             assert_eq!(imported.indices.len(), mesh.indices.len());
             assert_eq!(
                 triangles(&imported.vertices, &imported.indices),
@@ -660,7 +670,14 @@ mod tests {
         let mut mesh = sheet(4);
         assert_eq!(mesh.vertices.len(), 64);
         mesh.vertices.push(Vertex::default());
-        let imported = import(&mesh.vertices, None, &mesh.indices, &whole(&mesh), false);
+        let imported = import(
+            &mesh.vertices,
+            None,
+            &mesh.indices,
+            &whole(&mesh),
+            false,
+            None,
+        );
         assert_eq!(imported.vertices.len(), 25);
         // In the order of their first use.
         let mut seen = 0;
@@ -675,7 +692,14 @@ mod tests {
         let mut mesh = sheet(2);
         mesh.vertices[0].uv = [0.5, 0.5];
         mesh.vertices[5].glow = 1.0;
-        let imported = import(&mesh.vertices, None, &mesh.indices, &whole(&mesh), false);
+        let imported = import(
+            &mesh.vertices,
+            None,
+            &mesh.indices,
+            &whole(&mesh),
+            false,
+            None,
+        );
         assert_eq!(imported.vertices.len(), 9 + 2);
     }
 
@@ -687,7 +711,7 @@ mod tests {
         let other = MeshData::cuboid(Vec3::ONE);
         mesh.append(&other);
         let parts = [0..half, half..end, end..mesh.indices.len() as u32];
-        let imported = import(&mesh.vertices, None, &mesh.indices, &parts, false);
+        let imported = import(&mesh.vertices, None, &mesh.indices, &parts, false, None);
         assert_eq!(imported.levels[0].parts, parts);
         for part in parts {
             let range = part.start as usize..part.end as usize;
@@ -714,6 +738,7 @@ mod tests {
             &mesh.indices,
             &whole(&mesh),
             false,
+            None,
         );
         let new = imported.skin.unwrap();
         assert_eq!(new.len(), imported.vertices.len());
@@ -730,6 +755,7 @@ mod tests {
             &mesh.indices,
             &whole(&mesh),
             false,
+            None,
         );
         assert_eq!(imported.vertices.len(), 50);
     }
@@ -745,7 +771,14 @@ mod tests {
     fn a_large_mesh_gets_coarser_levels_inside_its_bounds() {
         let mesh = MeshData::sphere(2.0, 48);
         assert!(mesh.indices.len() / 3 >= LEVEL_FLOOR);
-        let imported = import(&mesh.vertices, None, &mesh.indices, &whole(&mesh), true);
+        let imported = import(
+            &mesh.vertices,
+            None,
+            &mesh.indices,
+            &whole(&mesh),
+            true,
+            None,
+        );
         let levels = &imported.levels;
         assert!(levels.len() >= 3, "{} levels", levels.len());
         let bounds = mesh.bounds().unwrap();
@@ -781,7 +814,14 @@ mod tests {
     fn a_small_mesh_gets_no_levels() {
         let mesh = MeshData::sphere(1.0, 12);
         assert!(mesh.indices.len() / 3 < LEVEL_FLOOR);
-        let imported = import(&mesh.vertices, None, &mesh.indices, &whole(&mesh), true);
+        let imported = import(
+            &mesh.vertices,
+            None,
+            &mesh.indices,
+            &whole(&mesh),
+            true,
+            None,
+        );
         assert_eq!(imported.levels.len(), 1);
         assert_eq!(imported.indices.len(), mesh.indices.len());
     }
@@ -797,7 +837,14 @@ mod tests {
             mesh.append(&MeshData::plane(1.0).transformed(at));
         }
         assert!(mesh.indices.len() / 3 >= LEVEL_FLOOR);
-        let imported = import(&mesh.vertices, None, &mesh.indices, &whole(&mesh), true);
+        let imported = import(
+            &mesh.vertices,
+            None,
+            &mesh.indices,
+            &whole(&mesh),
+            true,
+            None,
+        );
         assert_eq!(imported.levels.len(), 1);
     }
 
@@ -815,7 +862,14 @@ mod tests {
             let crumb = MeshData::cuboid(Vec3::splat(0.02));
             mesh.append(&crumb.transformed(glam::Mat4::from_translation(at)));
         }
-        let imported = import(&mesh.vertices, None, &mesh.indices, &whole(&mesh), true);
+        let imported = import(
+            &mesh.vertices,
+            None,
+            &mesh.indices,
+            &whole(&mesh),
+            true,
+            None,
+        );
         // An eighth of the triangles, and next to nothing has changed: it is
         // the crumbs that went, not the ball.
         let coarsest = imported.levels.last().unwrap();
@@ -830,7 +884,7 @@ mod tests {
         let mesh = sheet(24);
         let half = mesh.indices.len() as u32 / 2;
         let parts = [0..half, half..mesh.indices.len() as u32];
-        let imported = import(&mesh.vertices, None, &mesh.indices, &parts, true);
+        let imported = import(&mesh.vertices, None, &mesh.indices, &parts, true, None);
         assert!(imported.levels.len() > 1);
         // The row of corners between them, z = 12, is in every level of both.
         let on_seam = |indices: &[u32]| {

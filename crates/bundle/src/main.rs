@@ -28,17 +28,52 @@ fn run(arguments: &[String]) -> anyhow::Result<()> {
             let mut files = bundle::files_under(assets)
                 .with_context(|| format!("cannot read {}", assets.display()))?;
             // Which bundle each goes into, where it or its folder says so.
-            let tags = bundle::tags::of(assets, &files)?;
+            let mut tags = bundle::tags::of(assets, &files)?;
+            let asset_files = files.clone();
             // More folders, each under a name of its own.
             let mut rest = arguments[3..].iter();
             while let Some(flag) = rest.next() {
                 let more = rest.next().filter(|_| flag == "--with").context(USAGE)?;
                 let (name, from) = more.split_once('=').context(USAGE)?;
                 let from = PathBuf::from(from);
-                let inside = bundle::files_under(&from)
+                let mut inside = bundle::files_under(&from)
                     .with_context(|| format!("cannot read {}", from.display()))?;
+                // What was imported goes with the asset it was made from, and
+                // what nobody uses any more is left out.
+                let made = match inside.remove(bundle::tags::SOURCES) {
+                    Some(sources) => {
+                        let text = std::fs::read_to_string(&sources)
+                            .with_context(|| format!("cannot read {}", sources.display()))?;
+                        Some(bundle::tags::made_from(&text, &asset_files))
+                    }
+                    None => None,
+                };
+                let (mut with_asset, mut without, mut left_out) = (0, 0, (0, 0));
                 for (path, file) in inside {
+                    match made.as_ref().map(|made| made.get(&path)) {
+                        Some(None) => {
+                            let bytes = std::fs::metadata(&file).map_or(0, |data| data.len());
+                            left_out = (left_out.0 + 1, left_out.1 + bytes);
+                            continue;
+                        }
+                        Some(Some(Some(asset))) => {
+                            let tag = tags.get(asset).cloned();
+                            let tag = tag.unwrap_or_else(|| bundle::group(asset, 1, 1));
+                            tags.insert(format!("{name}/{path}"), tag);
+                            with_asset += 1;
+                        }
+                        Some(Some(None)) => without += 1,
+                        None => {}
+                    }
                     files.insert(format!("{name}/{path}"), file);
+                }
+                if made.is_some() {
+                    println!(
+                        "{name}: {with_asset} files go with their asset, {without} are of none, \
+                         {} that nobody uses are left out ({})",
+                        left_out.0,
+                        megabytes(left_out.1)
+                    );
                 }
             }
             let manifest = bundle::pack(&files, &tags, out)?;

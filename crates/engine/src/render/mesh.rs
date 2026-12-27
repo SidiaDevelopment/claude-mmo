@@ -373,7 +373,14 @@ impl Mesh {
         // Ground is laid on by its vertices and may be moved by its height
         // maps: every triangle of it is needed.
         let ground = parts.iter().any(|p| p.texture.surface.is_ground());
-        let imported = model_import::import(&data.vertices, skin, &indices, &ranges, !ground);
+        let imported = model_import::import(
+            &data.vertices,
+            skin,
+            &indices,
+            &ranges,
+            !ground,
+            data.source.as_deref(),
+        );
         for level in &imported.levels[1..] {
             for (part, range) in parts.iter_mut().zip(&level.parts) {
                 part.coarser.push(range.clone());

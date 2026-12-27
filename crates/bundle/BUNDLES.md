@@ -36,6 +36,32 @@ A file gets its tag from the first of these that says one:
 3. the line of its folder in `import.json`:
    `{ "folder": "models", "bundle": "world" }` (the narrowest folder wins).
 
+**What was imported goes with its asset.** The compressed pictures and the
+prepared meshes in the folder of the import (`--with import=.import`) are
+named by numbers. The engine lists in `.import/sources.txt` every one it
+reads or makes, with the asset it was made from, and `mmo-bundle` goes by
+that list:
+
+* a file made from an asset goes into the bundle of that asset: the
+  compressed walls of the town are in `world` beside their PNG;
+* a file that is in use but of no asset (what the game puts together
+  itself, like the ground of a map) goes into a bundle `import`;
+* a file that is **not listed is left out**: nobody uses it. The folder
+  of the import keeps what older versions of the assets left there, and
+  none of that is to be given out.
+
+`sources.txt` itself is never packed. A folder without one (`data`) is
+packed whole.
+
+**So, before packing a set that is given out:** delete
+`.import/sources.txt`, run the game once over everything it has (every
+map, every character, every effect) with the build that packs, then pack.
+What that run did not show is not in the set, and a packed game makes it
+again at every start, since it keeps nothing: it works, and starts
+slowly. `mmo-bundle pack` prints how many files went where and how much
+was left out. The list is only ever added to, so one that was not
+deleted still names what an older version of an asset left.
+
 A `.meta` goes where the file it is about goes. A tag that is not in the
 list is refused when packing, with the list. A file without a tag goes
 into the bundle of its top folder; so does what `--with` adds (`data`,
@@ -160,9 +186,8 @@ it trusts (`certs/ca.pem`), which is to be compiled into the program.
 * The certificate the client trusts (`certs/ca.pem`) is a file beside the
   game.
 * The editor reads files only.
-* What was imported ahead of time (`import/`) is one bundle of its own and
-  does not follow the tags: its files are named by numbers that only the
-  engine can trace back to a picture. It is most of a set.
+* Nothing checks that the run before packing showed everything. A list of
+  all assets, walked by a tool without a window, would.
 * The pictures are packed as PNG, and what was imported of them besides.
   A picture is known by the bytes of its file, so the client still reads
   each PNG once to hash it, and the first bytes for its size. The hash is
