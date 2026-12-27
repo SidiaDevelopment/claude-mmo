@@ -220,6 +220,27 @@ impl Subject {
     }
 }
 
+/// One map without the others, on any thread.
+pub struct Alone {
+    base: Arc<Base>,
+    draft: Draft,
+}
+
+impl Alone {
+    /// The map as the game would have it, and its people. Takes some hundredths of a second.
+    pub fn define(self) -> Option<(MapDef, Option<People>)> {
+        let key = self.draft.file.key.clone();
+        let files = MapFiles {
+            components: self.base.components.clone(),
+            drafts: vec![self.draft],
+        };
+        let resolved = self.base.data.check_maps(&files, &self.base.retired);
+        let people = resolved.people.by_key(&key).cloned();
+        let map = resolved.maps.by_key(&key).cloned()?;
+        Some((map, people))
+    }
+}
+
 /// A map that may be written.
 pub struct Ready {
     pub map: Arc<MapFile>,
@@ -393,6 +414,28 @@ impl Store {
         Ok(store)
     }
 
+    /// The same maps as they are in their files.
+    pub fn as_read(&self) -> Self {
+        let mut store = Self {
+            folder: self.folder.clone(),
+            base: self.base.clone(),
+            docs: Vec::new(),
+            bench: None,
+            checked: None,
+            checking: None,
+            searched: AllSearched::new(),
+            searching: None,
+            saving: None,
+            look_again: false,
+            changed: (Instant::now(), 0),
+            stamps: self.stamps.clone(),
+            looked: Instant::now(),
+        };
+        let docs = self.docs.iter().map(|doc| store.doc(doc.in_file()));
+        store.docs = docs.collect();
+        store
+    }
+
     fn doc(&self, draft: Draft) -> Doc {
         let path = self.maps().join(format!("{}.map", draft.file.key));
         Doc::new(path, draft)
@@ -424,19 +467,12 @@ impl Store {
         }
     }
 
-    /// One map alone as the game would have it, and its people.
-    pub fn define(&self, doc: &Doc, map: &MapFile) -> Option<(MapDef, Option<People>)> {
-        let files = MapFiles {
-            components: self.base.components.clone(),
-            drafts: vec![doc.draft_with(map)],
-        };
-        let resolved = self.base.data.check_maps(&files, &self.base.retired);
-        let people = resolved.people.by_key(&map.key).cloned();
-        resolved
-            .maps
-            .by_key(&map.key)
-            .cloned()
-            .map(|map| (map, people))
+    /// What it takes to have one map alone as the game would have it.
+    pub fn alone(&self, doc: &Doc, map: &MapFile) -> Alone {
+        Alone {
+            base: self.base.clone(),
+            draft: doc.draft_with(map),
+        }
     }
 
     /// Checks all maps again a moment after the last change. Call it every frame. True
@@ -560,10 +596,7 @@ impl Store {
                 if after && keys.iter().any(|key| key == doc.key()) {
                     doc.as_draft()
                 } else {
-                    Draft {
-                        file: (**doc.saved()).clone(),
-                        ..doc.draft.clone()
-                    }
+                    doc.in_file()
                 }
             });
             Subject {

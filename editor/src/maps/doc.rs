@@ -227,6 +227,14 @@ impl Doc {
         self.revision += 1;
     }
 
+    /// As it is in its files.
+    pub fn in_file(&self) -> Draft {
+        Draft {
+            file: (**self.saved()).clone(),
+            ..self.draft.clone()
+        }
+    }
+
     /// The ground is another one because of the last step, and belongs to that.
     pub fn follow_ground(&mut self, ground: Pictures) {
         self.ground = ground;

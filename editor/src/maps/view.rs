@@ -202,7 +202,7 @@ impl Maps {
             });
         }
         self.drop_component(ui, &response);
-        let icons = self.overlays(&painter, &lens, rect);
+        let icons = assets::laps::timed("overlays", || self.overlays(&painter, &lens, rect));
         if self.script.is_none() || self.hover == Hover::default() {
             self.hover = Hover::default();
             if let Some(mouse) = mouse.filter(|_| response.contains_pointer()) {
@@ -449,7 +449,7 @@ impl Maps {
         let Some(Drag::Brush(stroke)) = &mut self.drag else {
             return;
         };
-        stroke.go(to, seconds);
+        assets::laps::timed("brush", || stroke.go(to, seconds));
         let (tag, now) = (stroke.tag, stroke.now.clone());
         if let Some(doc) = self.doc_mut() {
             doc.paint(tag, now);
@@ -798,18 +798,11 @@ impl Maps {
                 at.y += 28.0;
             }
         };
-        let Some(stage) = self.stage() else {
-            return;
-        };
-        if let Some(problem) = &stage.problem {
+        let problem = self.stage().and_then(|stage| stage.problem.as_ref());
+        if let Some(problem) = problem {
             say(&[("The scene cannot be drawn", 18.0), (problem, 13.0)]);
-        } else if self.assets.is_some() && self.announced {
-            let more = if stage.is_bare() {
-                "Its models are read. The first time this takes some seconds."
-            } else {
-                "The ground, the water and the grass are made again."
-            };
-            say(&[("Making the scene…", 18.0), (more, 13.0)]);
+        } else if let Some(progress) = self.loading() {
+            self.loading_panel(painter, rect, progress);
             ui.ctx().request_repaint();
         }
         let inside = self.doc().and_then(|doc| doc.inside);
@@ -817,6 +810,38 @@ impl Maps {
             let text = "Inside of a group.  Esc goes out.";
             let at = Vec2::new(rect.left() + 14.0, rect.top() + 18.0);
             overlay::label(painter, at, text, CHOSEN);
+        }
+    }
+
+    /// How far the picture of the map is, over what is there of it already.
+    fn loading_panel(&self, painter: &egui::Painter, rect: Rect, progress: assets::Progress) {
+        let assets::Progress { what, done, of } = progress;
+        let size = vec2(300.0, 62.0);
+        let top = pos2(rect.center().x, rect.top() + 16.0);
+        let panel = Rect::from_min_size(top - vec2(size.x * 0.5, 0.0), size);
+        painter.rect_filled(panel, 6.0, Color32::from_black_alpha(200));
+        let inner = panel.shrink2(vec2(14.0, 10.0));
+        let name = self.doc().map_or("", |doc| doc.map.name.as_str());
+        let (light, grey) = (Color32::from_gray(235), Color32::from_gray(170));
+        let text = |at, align, text: &str, size, color| {
+            painter.text(at, align, text, FontId::proportional(size), color);
+        };
+        let title = format!("Loading {name}");
+        text(inner.left_top(), Align2::LEFT_TOP, &title, 14.0, light);
+        let row = inner.top() + 19.0;
+        let left = pos2(inner.left(), row);
+        text(left, Align2::LEFT_TOP, what, 12.5, grey);
+        if of > 0 {
+            let count = format!("{done} of {of}");
+            let right = pos2(inner.right(), row);
+            text(right, Align2::RIGHT_TOP, &count, 12.5, grey);
+        }
+        let track = Rect::from_min_max(pos2(inner.left(), inner.bottom() - 4.0), inner.max);
+        painter.rect_filled(track, 2.0, Color32::from_gray(70));
+        if of > 0 {
+            let part = (done as f32 / of as f32).clamp(0.0, 1.0);
+            let full = track.with_max_x(track.left() + track.width() * part);
+            painter.rect_filled(full, 2.0, CHOSEN);
         }
     }
 

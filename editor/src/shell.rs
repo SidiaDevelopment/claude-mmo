@@ -362,6 +362,14 @@ impl Shell {
         });
     }
 
+    /// The middle for a moment, while what belongs there is read.
+    pub fn stage(root: &mut Ui) {
+        let frame = egui::Frame::new().fill(STAGE);
+        egui::CentralPanel::default()
+            .frame(frame)
+            .show(root, |_| {});
+    }
+
     /// The middle while no file is open.
     pub fn empty(root: &mut Ui) {
         egui::CentralPanel::default()

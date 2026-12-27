@@ -1,6 +1,7 @@
 //! The whole workspace, driven with a mouse and keys that are made up, without a window
 //! and without models.
 
+mod beside;
 mod walking;
 
 use std::path::PathBuf;
@@ -20,6 +21,8 @@ struct Window {
     folder: Folder,
     frames: u32,
     modifiers: Modifiers,
+    /// After every picture all is there that threads work out.
+    waits: bool,
 }
 
 fn screen() -> Rect {
@@ -37,6 +40,7 @@ impl Window {
             folder,
             frames: 0,
             modifiers: Modifiers::NONE,
+            waits: true,
         };
         window.wait(3);
         window
@@ -67,6 +71,9 @@ impl Window {
             maps.center(root);
         });
         output.textures_delta.clear();
+        if self.waits {
+            self.maps.catch_up();
+        }
     }
 
     fn wait(&mut self, frames: usize) {
@@ -769,7 +776,7 @@ fn a_drag_shows_the_same_as_what_is_worked_out_after_it() {
     window.maps.follow();
     let rough = window.maps.stage().unwrap().def.scene.things.clone();
     window.maps.finish_change();
-    window.maps.follow();
+    window.maps.now();
     let whole = &window.maps.stage().unwrap().def.scene.things;
     assert_eq!(format!("{rough:?}"), format!("{whole:?}"));
 }
@@ -1242,6 +1249,7 @@ fn a_component_is_changed_and_all_maps_are_checked_with_it() {
             folder,
             frames: 0,
             modifiers: Modifiers::NONE,
+            waits: true,
         }
     };
     window.wait(3);

@@ -27,7 +27,7 @@ use super::inspector::{
     words, Wish,
 };
 use super::store::{found_in, search, stamps, Base, Checked, Found, Store, Subject};
-use super::{names, Maps, Tool};
+use super::{names, Maps, Read, Tool};
 use crate::stories::pick::{card, field, one_of};
 
 /// The number of the component itself among its parts.
@@ -247,9 +247,9 @@ fn attempt(
 }
 
 impl Store {
-    /// A store of components. No one is open yet.
-    pub fn bench(folder: &Path) -> Result<Self, String> {
-        let mut store = Self::load(folder)?;
+    /// A store of components, for a store of maps that was just read. No one is open yet.
+    pub fn into_bench(self) -> Self {
+        let mut store = self;
         let maps = std::mem::take(&mut store.docs);
         let maps = maps.into_iter().map(|doc| doc.draft).collect();
         let bench = Bench {
@@ -263,7 +263,7 @@ impl Store {
         };
         store.set_core(&bench);
         store.bench = Some(bench);
-        Ok(store)
+        store
     }
 
     fn set_core(&mut self, bench: &Bench) {
@@ -441,7 +441,7 @@ impl Store {
 
     /// Everything is read again; components with changes stay as they are.
     pub fn reload_bench(&mut self) -> Result<Vec<String>, String> {
-        let fresh = Self::bench(&self.folder)?;
+        let fresh = Self::load(&self.folder)?.into_bench();
         let mut before = std::mem::replace(self, fresh);
         let mut kept = Vec::new();
         let core = before.bench.as_ref().map(|bench| bench.core);
@@ -527,13 +527,8 @@ impl Maps {
         self.stop_walk();
         self.finish_change();
         if self.bench.is_none() {
-            match Self::at_bench(&self.store.folder, self.assets.clone()) {
-                Ok(bench) => self.bench = Some(Box::new(bench)),
-                Err(problem) => {
-                    self.note = format!("The components cannot be read: {problem}");
-                    return false;
-                }
-            }
+            let store = self.store.as_read().into_bench();
+            self.bench = Some(Box::new(self.at_bench(store)));
         }
         let Some(bench) = &mut self.bench else {
             return false;
@@ -576,16 +571,19 @@ impl Maps {
         bench.room = self.room;
     }
 
-    fn at_bench(data: &Path, assets: Option<PathBuf>) -> Result<Self, String> {
-        let store = Store::bench(data)?;
-        let mut maps = Self::with(store, assets);
+    fn at_bench(&self, store: Store) -> Self {
+        let read = Read {
+            lists: self.lists.clone(),
+            store,
+        };
+        let mut maps = Self::of(read, self.assets.clone());
         maps.thumbs = None;
         maps.show.blocks = true;
         maps.show.spots = true;
         maps.show.portals = false;
         maps.snap.grid = 0.1;
         maps.tool = Tool::Move;
-        Ok(maps)
+        maps
     }
 
     pub(super) fn bench_tools(&mut self, ui: &mut Ui) {
