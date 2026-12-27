@@ -150,6 +150,7 @@ pub(super) fn solid(ui: &mut Ui, solid: &mut Solid) {
             height,
             yaw,
             soft,
+            ..
         } => {
             field(ui, "Middle", |ui| {
                 number(ui, &mut center[0], near.clone(), "");
@@ -181,6 +182,16 @@ pub(super) fn solid(ui: &mut Ui, solid: &mut Solid) {
             metres(ui, "Height", height, 0.02..=200.0);
             how_it_blocks(ui, soft);
         }
+    }
+}
+
+/// For a shape of a component. A wall of a map is never stretched.
+pub(super) fn when_stretched(ui: &mut Ui, solid: &mut Solid) {
+    if let Solid::Box { rigid, .. } = solid {
+        field(ui, "Stretched", |ui| {
+            ui.radio_value(rigid, false, "with the instance");
+            ui.radio_value(rigid, true, "never");
+        });
     }
 }
 
@@ -281,6 +292,7 @@ fn own(ui: &mut Ui, thing: &mut Thing, store: &Store, lists: &Lists) {
             ui.push_id(i, |ui| {
                 ui.separator();
                 solid(ui, one);
+                when_stretched(ui, one);
                 if ui.small_button("Remove").clicked() {
                     gone = Some(i);
                 }
@@ -297,6 +309,7 @@ fn own(ui: &mut Ui, thing: &mut Thing, store: &Store, lists: &Lists) {
                     height: 1.0,
                     yaw: 0.0,
                     soft: false,
+                    rigid: false,
                 });
             }
             if ui.small_button("+ Cylinder").clicked() {

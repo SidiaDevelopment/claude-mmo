@@ -1197,6 +1197,7 @@ fn what_a_day_cannot_be_is_said_before_saving() {
                 height: 3.0,
                 yaw: 0.0,
                 soft: false,
+                rigid: false,
             }));
     }
     window.maps.change(edit);

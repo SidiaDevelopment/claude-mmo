@@ -805,6 +805,8 @@ marks have the same handles, fields, copies and steps back as what is on a map.
 * "Add" makes a solid box or cylinder (for everybody, or only for the people of
   the map), a mark (door, seat, place to do something), and the ground on which
   no grass grows. Parts are dragged from the list below.
+* "Stretched: never" keeps a box as long as it is where an instance is stretched,
+  as with the town wall, whose pieces are fitted between two corners.
 * The list says where it is used, and leads there.
 * A new component is a copy of another one (the menu of its file in the Project
   panel): the copy has an id of its own, and nothing uses it yet.

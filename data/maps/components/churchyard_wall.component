@@ -7,7 +7,7 @@
   "model": "models/churchyard_wall.gltf",
   "mount": "ground",
   "solid": [
-    { "shape": "box", "center": [0, 0], "half": [2, 0.22], "height": 1.109 }
+    { "shape": "box", "center": [0, 0], "half": [2, 0.22], "height": 1.109, "rigid": true }
   ],
   "bare": [[-2, -0.22], [2, 0.22]]
 }

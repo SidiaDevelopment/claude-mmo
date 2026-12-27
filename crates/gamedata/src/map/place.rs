@@ -93,16 +93,21 @@ impl Placed {
             let place = self.to_map(solid.center());
             let obstacle = match solid {
                 Solid::Box {
-                    half, height, yaw, ..
+                    half,
+                    height,
+                    yaw,
+                    rigid,
+                    ..
                 } => {
+                    let stretch = if *rigid { 1.0 } else { self.stretch };
                     // Along the axis that the box lies on; at others it is only about right.
                     let along = half[0] * scale;
                     let across = half[1] * scale;
                     let turned = (yaw % 180.0).abs();
                     let half = if (45.0..135.0).contains(&turned) {
-                        [along, across * self.stretch]
+                        [along, across * stretch]
                     } else {
-                        [along * self.stretch, across]
+                        [along * stretch, across]
                     };
                     Obstacle::Box {
                         center: place,

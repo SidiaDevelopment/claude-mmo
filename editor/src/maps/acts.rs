@@ -185,6 +185,7 @@ pub fn new_entry(store: &Store, map: &MapFile, what: New, at: Place, height: f32
             height: 2.0,
             yaw: 0.0,
             soft: false,
+            rigid: false,
         }),
         New::RoundWall => Entry::Wall(Solid::Cylinder {
             center: at,

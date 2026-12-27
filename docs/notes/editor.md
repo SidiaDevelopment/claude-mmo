@@ -65,6 +65,37 @@ They are the same to the last digit but for smoke and lists that scroll; so any
 other difference is a mistake. (Numbers of portals, areas and so on in scripts
 count from 0; instances have their own number.)
 
+### egui stops with "changed layer_id" or two widgets share a state
+
+A tooltip takes the id `widget.id.with(0)`, so an own widget that is made with
+`id.with(i)` in a loop meets it at `i = 0`. Give own ids a word:
+`id.with(("border", i))`.
+
+### What is dragged runs away from the mouse
+
+A side panel grows with its content, and what is chosen while dragging changes
+that content. The scene and the lower panel then change their width under the
+mouse. The inspector of maps has a fixed smallest width for that reason; a new
+field has to fit into it. A test looks at the width.
+
+### Keys do nothing in a test of the maps
+
+A new person or map has its name field focused, and that takes the keys. Call
+`maps.duplicate()`, `maps.delete()` or `maps.save_open()` instead.
+
+### A test elsewhere no longer builds after a field was added to the map format
+
+`crates/collision/tests` makes entries of maps by hand.
+Run clippy with `--all-targets` for it too, not only for `gamedata` and the
+editor.
+
+### Editing a map with a script
+
+The order of the fields in a line is fixed (`group` before `set`); a test
+compares the file with what the editor would write. Read and write with
+`newline=''` in Python, or all lines are changed. The Python of Blender has numpy; the one
+on the path has not.
+
 ## Tips
 
 ### Look at the editor without a window

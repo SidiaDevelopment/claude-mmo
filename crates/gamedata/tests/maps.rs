@@ -199,6 +199,7 @@ fn an_edit_is_undone_by_the_map_before() {
         yaw: 0.0,
         height: 1.0,
         soft: false,
+        rigid: false,
     });
     let at = edit::add(&map, wall.clone()).apply(&mut map)[0];
     assert_eq!(map.entry(at), Some(wall.clone()));
@@ -529,4 +530,31 @@ fn groups_lie_in_each_other() {
         .unwrap()
         .apply(&mut map);
     assert_eq!(map, before);
+}
+
+/// The pieces of the town wall are stretched to fit, and what they block is not.
+#[test]
+fn a_rigid_shape_keeps_its_size_when_it_is_stretched() {
+    let components = sources().files.components;
+    let wall = components.iter().find(|c| c.name == "town_wall").unwrap();
+    let half = |rigid: bool| {
+        let mut thing = Thing::new(1, wall.id, "town_wall", [0.0; 2]);
+        thing.stretch = 0.5;
+        thing.set.solid = Some(vec![Solid::Box {
+            center: [0.0; 2],
+            half: [2.0, 0.6],
+            height: 3.0,
+            yaw: 0.0,
+            soft: false,
+            rigid,
+        }]);
+        let placed = gamedata::map::place::place(&thing, &components, None);
+        let blocker = placed[0].obstacles().next().unwrap();
+        match blocker.obstacle {
+            Obstacle::Box { half_extents, .. } => half_extents,
+            Obstacle::Cylinder { .. } => panic!("it is a box"),
+        }
+    };
+    assert_eq!(half(true), [2.0, 0.6]);
+    assert_eq!(half(false), [1.0, 0.6]);
 }

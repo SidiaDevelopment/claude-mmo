@@ -23,7 +23,8 @@ use ids::{AssetId, MapId, SpotId};
 
 use super::doc::{Doc, Item};
 use super::inspector::{
-    self, angle, does_and_moves, key_field, metres, number, place, solid, tools, words, Wish,
+    self, angle, does_and_moves, key_field, metres, number, place, solid, tools, when_stretched,
+    words, Wish,
 };
 use super::store::{found_in, search, stamps, Base, Checked, Found, Store, Subject};
 use super::{names, Maps, Tool};
@@ -709,7 +710,10 @@ impl Maps {
                     number(ui, &mut e.scale, 0.01..=100.0, "");
                 });
             }),
-            Entry::Wall(one) => card(ui, "Solid shape", |ui| solid(ui, one)),
+            Entry::Wall(one) => card(ui, "Solid shape", |ui| {
+                solid(ui, one);
+                when_stretched(ui, one);
+            }),
             Entry::Spot(e) => card(ui, "Mark", |ui| {
                 key_field(ui, key, at, &e.key, wish);
                 let kinds = KINDS.map(|(key, name, _)| (key.to_owned(), name.to_owned()));

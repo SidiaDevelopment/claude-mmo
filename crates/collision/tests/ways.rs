@@ -21,6 +21,7 @@ fn yard() -> MapFile {
         beside: vec![],
         of: None,
         mark: None,
+        group: None,
         pose: Pose::Ground,
         roof: true,
         doing: "stand".into(),
@@ -58,6 +59,7 @@ fn wall(center: [f32; 2], half: [f32; 2], soft: bool) -> Solid {
         height: 2.0,
         yaw: 0.0,
         soft,
+        rigid: false,
     }
 }
 

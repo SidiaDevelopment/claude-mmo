@@ -33,6 +33,10 @@ pub enum Solid {
         /// Players walk through it, the people of the map go around it: a bush, a crate.
         #[serde(default, skip_serializing_if = "is_false")]
         soft: bool,
+        /// Its size stays when an instance is stretched: the pieces of a wall that are made to
+        /// fit then still meet. Means nothing for a wall of a map.
+        #[serde(default, skip_serializing_if = "is_false")]
+        rigid: bool,
     },
     Cylinder {
         center: [f32; 2],

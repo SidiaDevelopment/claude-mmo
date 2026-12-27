@@ -416,6 +416,7 @@ mod tests {
             height: 3.0,
             yaw: 90.0,
             soft: false,
+            rigid: false,
         })
     }
 
