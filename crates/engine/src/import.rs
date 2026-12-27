@@ -124,6 +124,10 @@ impl SoundRule {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Meta {
+    /// The bundle the file is packed into: read by `crates/bundle`, kept here
+    /// so that writing how the file is imported does not lose it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bundle: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     texture: Option<TextureRule>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -136,6 +140,9 @@ struct Meta {
 struct Folder {
     /// From the folder of the `import.json`, with `/`. Empty: all of it.
     folder: String,
+    /// The bundle its files are packed into: for `crates/bundle`, not for here.
+    #[serde(default, rename = "bundle")]
+    _bundle: Option<String>,
     #[serde(default)]
     texture: Option<TextureRule>,
     #[serde(default)]
@@ -145,6 +152,9 @@ struct Folder {
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Folders {
+    /// The bundles there are: for `crates/bundle`, not for here.
+    #[serde(default, rename = "bundles")]
+    _bundles: Vec<serde_json::Value>,
     #[serde(default)]
     folders: Vec<Folder>,
 }
@@ -373,6 +383,19 @@ fn sweep(cache: &Path) -> usize {
         }
     }
     removed
+}
+
+static WRITES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// `false`: nothing is written into the folder of the import from now on. What
+/// is there or was packed is still used; what is not is made in every run. For
+/// a game that was packed and must leave nothing of itself as files.
+pub fn set_writes(writes: bool) {
+    WRITES.store(writes, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn writes() -> bool {
+    WRITES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 pub fn cache() -> Option<PathBuf> {
@@ -791,6 +814,9 @@ pub(crate) fn levels_len(form: Form, mut width: u32, mut height: u32, count: u32
 }
 
 pub(crate) fn keep_texture(cache: &Path, key: u64, kept: &Kept) {
+    if !writes() {
+        return;
+    }
     let mut bytes = Vec::with_capacity(kept.bytes.len() + HEADER);
     bytes.extend_from_slice(MAGIC);
     let (width, height) = kept.size;
@@ -923,6 +949,9 @@ pub(crate) fn keep_later(
     count: u32,
     pixels: Vec<u8>,
 ) {
+    if !writes() {
+        return;
+    }
     let work = &*WORK;
     let mut waiting = work.waiting();
     if !waiting.known.insert((cache.to_owned(), key)) {

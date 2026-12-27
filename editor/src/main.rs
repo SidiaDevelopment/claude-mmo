@@ -26,8 +26,10 @@ mod workspace;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
 use anyhow::Context as _;
+use assets::laps::timed;
 use clap::Parser;
 use engine::{egui, App, AppConfig, Context, ScreenshotError};
 use interface::style::Sort;
@@ -214,6 +216,8 @@ struct Editor {
     stories: Option<Stories>,
     /// Made when a map is first opened.
     maps: Option<Maps>,
+    /// A thread reads the maps for that.
+    reading: Option<Reading>,
     /// The folder of the game data, with the stories and the maps.
     data: PathBuf,
     /// Where the open files and the layout are kept for the next run, and
@@ -235,8 +239,19 @@ struct Editor {
     was_maps: bool,
     styled: bool,
     shots: Shots,
+    /// Pictures that were asked for besides those, and have not arrived.
+    beside: Vec<PathBuf>,
     frames: u32,
+    pace: assets::laps::Frames,
     title: String,
+}
+
+/// All maps are being read, and what is to be done when they are.
+struct Reading {
+    read: Receiver<Result<maps::Read, String>>,
+    /// To be opened then.
+    open: Option<PathBuf>,
+    ask_new: bool,
 }
 
 impl Editor {
@@ -247,7 +262,10 @@ impl Editor {
             Active::Interface => Some(self.workspace.current_path()),
             Active::Effects => self.effects.current_path(),
             Active::Stories => self.stories.as_ref().and_then(Stories::current_path),
-            Active::Maps => self.maps.as_ref().and_then(Maps::current_path),
+            Active::Maps => match &self.maps {
+                Some(maps) => maps.current_path(),
+                None => self.reading.as_ref()?.open.clone(),
+            },
             Active::Viewer => self.viewer.current_path(),
         }
     }
@@ -270,12 +288,70 @@ impl Editor {
     /// The workspace of the maps. None: they cannot be read, which is said.
     fn maps(&mut self) -> Option<&mut Maps> {
         if self.maps.is_none() {
-            match Maps::new(&self.data, self.shell.project.assets()) {
-                Ok(maps) => self.maps = Some(maps),
-                Err(problem) => self.say(format!("The maps cannot be read: {problem}")),
-            }
+            self.read_maps();
+            self.maps_read(true);
         }
         self.maps.as_mut()
+    }
+
+    /// Begins to read the maps, unless that is going on already.
+    fn read_maps(&mut self) -> &mut Reading {
+        let (data, assets) = (&self.data, self.shell.project.assets());
+        self.reading.get_or_insert_with(|| {
+            let (give, read) = channel();
+            let data = data.clone();
+            std::thread::spawn(move || {
+                // Nobody waits for it any more if the window is gone.
+                let _ = give.send(maps::Read::new(&data, assets.as_deref()));
+            });
+            Reading {
+                read,
+                open: None,
+                ask_new: false,
+            }
+        })
+    }
+
+    /// Goes on once the maps are read. `wait`: until then.
+    fn maps_read(&mut self, wait: bool) {
+        let Some(reading) = &self.reading else {
+            return;
+        };
+        let failed = || Err("reading them has failed".to_owned());
+        let read = match reading.read.try_recv() {
+            Ok(read) => read,
+            Err(TryRecvError::Empty) if wait => reading.read.recv().unwrap_or_else(|_| failed()),
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => failed(),
+        };
+        let Some(Reading { open, ask_new, .. }) = self.reading.take() else {
+            return;
+        };
+        match read {
+            Ok(read) => {
+                let mut maps = Maps::of(read, self.shell.project.assets());
+                if ask_new {
+                    maps.ask_new();
+                }
+                self.maps = Some(maps);
+                if let Some(path) = open {
+                    let shown = self.active;
+                    self.open(&path, None);
+                    // Something else may have been gone to meanwhile.
+                    if shown != Active::Maps {
+                        self.active = shown;
+                    } else if self.current().as_ref() != Some(&path) {
+                        self.active = Active::Nothing;
+                    }
+                }
+            }
+            Err(problem) => {
+                if self.active == Active::Maps {
+                    self.active = Active::Nothing;
+                }
+                self.say(format!("The maps cannot be read: {problem}"));
+            }
+        }
     }
 
     fn stories(&mut self) -> &mut Stories {
@@ -329,10 +405,13 @@ impl Editor {
             }
         } else if self.is_map(path) {
             let short = self.shell.project.short(path);
-            match self.maps().map(|maps| maps.open_path(path)) {
+            match self.maps.as_mut().map(|maps| maps.open_path(path)) {
                 Some(true) => self.active = Active::Maps,
                 Some(false) => self.say(format!("{short} cannot be opened here.")),
-                None => {}
+                None => {
+                    self.read_maps().open = Some(path.to_owned());
+                    self.active = Active::Maps;
+                }
             }
         } else if self.viewer.open_path(path) {
             self.active = Active::Viewer;
@@ -546,6 +625,9 @@ impl Editor {
             if let Some(maps) = &mut self.maps {
                 maps.discard(path);
             }
+            if let Some(reading) = &mut self.reading {
+                reading.open.take_if(|open| open == path);
+            }
         } else {
             self.workspace.close_path(path);
         }
@@ -568,6 +650,10 @@ impl Editor {
         let egui = ctx;
         let mut root = shell::root(egui);
         let mut quit = false;
+        self.maps_read(false);
+        if self.reading.is_some() {
+            egui.request_repaint();
+        }
         // A story that was renamed or deleted has no tab any more.
         if let Some(stories) = &self.stories {
             let folder = self.data.join("stories");
@@ -685,6 +771,7 @@ impl Editor {
                 stories.maps_changed();
             }
         }
+        let told;
         let (note, right) = match (active, &self.stories) {
             (Active::Interface, _) => {
                 (self.workspace.shared.note.as_str(), self.workspace.status())
@@ -693,8 +780,11 @@ impl Editor {
             (Active::Stories, Some(stories)) => (stories.note(), stories.status()),
             (Active::Viewer, _) => (self.note.as_str(), self.viewer.status()),
             (Active::Maps, _) => match &self.maps {
-                Some(maps) => (maps.told(), maps.status()),
-                None => (self.note.as_str(), Vec::new()),
+                Some(maps) => {
+                    told = maps.told();
+                    (&*told, maps.status())
+                }
+                None => ("Reading the maps…", Vec::new()),
             },
             _ => (self.note.as_str(), Vec::new()),
         };
@@ -791,6 +881,7 @@ impl Editor {
                     maps.center(&mut root);
                 }
             }
+            (Active::Maps, _) => Shell::stage(&mut root),
             _ => Shell::empty(&mut root),
         }
         match active {
@@ -841,10 +932,11 @@ impl Editor {
             self.stories().ask_new(asked.new_piece);
         }
         if asked.new_map {
-            if let Some(maps) = self.maps() {
-                maps.ask_new();
-                self.active = Active::Maps;
+            match &mut self.maps {
+                Some(maps) => maps.ask_new(),
+                None => self.read_maps().ask_new = true,
             }
+            self.active = Active::Maps;
         }
         if let Some(note) = asked.note {
             self.say(note);
@@ -986,6 +1078,12 @@ impl Editor {
 
 impl App for Editor {
     fn frame(&mut self, ctx: &mut Context) {
+        let cpu = ctx.cpu_times();
+        self.pace.next(&[
+            ("[panels", cpu.ui),
+            ("render", cpu.render),
+            ("present]", cpu.present),
+        ]);
         let egui = ctx.egui();
         fit(&egui);
         if !std::mem::replace(&mut self.styled, true) {
@@ -1011,13 +1109,18 @@ impl App for Editor {
         }
         let in_maps = self.active == Active::Maps;
         if let Some(maps) = self.maps.as_mut().filter(|_| in_maps) {
-            maps.prepare(ctx);
+            timed("prepare", || maps.prepare(ctx));
+        }
+        if !in_maps {
+            if let Some(maps) = &mut self.maps {
+                timed("prepare", || maps.load_on(ctx));
+            }
         }
         if self.was_maps && !in_maps {
             Maps::leave(ctx);
         }
         self.was_maps = in_maps;
-        let quit = self.panels(&egui);
+        let quit = timed("ui", || self.panels(&egui));
         // Now and then, so that a run that is killed is remembered too.
         if quit || self.frames.is_multiple_of(120) {
             let size = egui.content_rect().size() * egui.pixels_per_point();
@@ -1037,7 +1140,7 @@ impl App for Editor {
         }
         if in_maps && self.active == Active::Maps {
             if let Some(maps) = &mut self.maps {
-                maps.finish(ctx);
+                timed("draw", || maps.finish(ctx));
             }
         }
         let title = self.window_title();
@@ -1045,7 +1148,11 @@ impl App for Editor {
             ctx.set_window_title(&title);
             self.title = title;
         }
-        let ready = self.maps.as_ref().is_none_or(Maps::is_ready);
+        if let Some(path) = self.maps.as_mut().and_then(Maps::take_picture) {
+            self.beside.push(path.clone());
+            ctx.save_screenshot(path);
+        }
+        let ready = self.reading.is_none() && self.maps.as_ref().is_none_or(Maps::is_ready);
         if let Some(path) = self.shots.due(self.frames, ready) {
             ctx.save_screenshot(path);
         }
@@ -1057,6 +1164,14 @@ impl App for Editor {
         path: &Path,
         result: Result<(), ScreenshotError>,
     ) {
+        if let Some(at) = self.beside.iter().position(|beside| beside == path) {
+            self.beside.remove(at);
+            match result {
+                Ok(()) => println!("picture written: {}", path.display()),
+                Err(error) => eprintln!("{}: {error}", path.display()),
+            }
+            return;
+        }
         if self.shots.saved(path, result) {
             ctx.exit();
         }
@@ -1240,7 +1355,9 @@ fn run(options: Options) -> anyhow::Result<()> {
         "--map cannot be used with --effect or --story"
     );
     let maps = in_maps.then(|| -> Result<Maps, String> {
+        let mut laps = assets::laps::Laps::of("maps");
         let mut maps = Maps::new(&data, assets.clone())?;
+        laps.done("read");
         maps.start(&options.maps)?;
         Ok(maps)
     });
@@ -1327,6 +1444,7 @@ fn run(options: Options) -> anyhow::Result<()> {
             effects,
             stories,
             maps,
+            reading: None,
             viewer: viewer::Viewer::new(),
             play: play::Play::default(),
             data,
@@ -1340,7 +1458,9 @@ fn run(options: Options) -> anyhow::Result<()> {
             was_maps: false,
             styled: false,
             shots,
+            beside: Vec::new(),
             frames: 0,
+            pace: assets::laps::Frames::default(),
             title: String::new(),
         };
         if options.import_all {
@@ -1421,6 +1541,7 @@ mod tests {
             effects: Effects::new(start).unwrap(),
             stories: None,
             maps: None,
+            reading: None,
             viewer: viewer::Viewer::new(),
             play: play::Play::default(),
             data: data.clone(),
@@ -1434,7 +1555,9 @@ mod tests {
             was_maps: false,
             styled: false,
             shots: Shots::plan(None, None, &[], None, false).unwrap(),
+            beside: Vec::new(),
             frames: 0,
+            pace: assets::laps::Frames::default(),
             title: String::new(),
         };
         (editor, assets)
@@ -1781,6 +1904,43 @@ mod tests {
         editor.close(&meadow, false);
         assert!(!editor.shell.tabs.contains(&meadow));
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn the_editor_goes_on_while_the_maps_are_read() {
+        let (mut editor, assets) = editor();
+        let ctx = egui::Context::default();
+        frames(&mut editor, &ctx, 2);
+        let map = |name: &str| editor.data.join("maps").join(name);
+        let (meadow, town) = (map("meadow.map"), map("town.map"));
+        // The tab is there at once, before anything is read.
+        editor.open(&meadow, None);
+        assert!(editor.active == Active::Maps && editor.maps.is_none());
+        assert_eq!(editor.current(), Some(meadow.clone()));
+        frames(&mut editor, &ctx, 1);
+        assert!(editor.shell.tabs.contains(&meadow));
+        // Another file can be worked on meanwhile, and stays in front.
+        let shop = assets.join("ui").join("panels").join("shop.json");
+        editor.open(&shop, None);
+        frames(&mut editor, &ctx, 2);
+        editor.maps_read(true);
+        assert!(editor.active == Active::Interface && editor.reading.is_none());
+        frames(&mut editor, &ctx, 1);
+        assert_eq!(editor.current(), Some(shop));
+        editor.open(&meadow, None);
+        frames(&mut editor, &ctx, 1);
+        assert_eq!(editor.maps().unwrap().current_path(), Some(meadow.clone()));
+
+        // A tab that is closed before it is there does not come back.
+        editor.maps = None;
+        editor.open(&town, None);
+        frames(&mut editor, &ctx, 1);
+        if editor.maps.is_none() {
+            editor.close(&town, false);
+            editor.maps_read(true);
+            frames(&mut editor, &ctx, 1);
+            assert!(!editor.shell.tabs.contains(&town));
+        }
     }
 
     #[test]

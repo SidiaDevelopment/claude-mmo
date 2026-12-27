@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use assets::{Maker, Reader};
+use assets::{Maker, Progress, Reader};
 use engine::{Color, Mark, Mesh, MeshData, ModelError, Sway, Vec3};
 
 use super::super::lamps;
@@ -110,7 +110,12 @@ impl Models {
             .zip(&found)
             .filter(|(_, model)| model.is_none());
         let missing: Vec<Wanted> = missing.map(|(wanted, _)| *wanted).collect();
-        let mut loaded = load(gpu, files, &missing)?.into_iter().zip(&missing);
+        // Another thread may load for seconds, and waits for the window while it does. The
+        // window must never wait for that thread here.
+        drop(known);
+        let loaded = load(gpu, files, &missing)?;
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut loaded = loaded.into_iter().zip(&missing);
         let all = found.into_iter().filter_map(|model| {
             model.or_else(|| {
                 let (model, wanted) = loaded.next()?;
@@ -141,8 +146,20 @@ impl Models {
 /// Loads models in this order. Only putting them on the graphics card is not shared by all
 /// processor cores.
 fn load(gpu: &dyn Maker, files: &Reader, models: &[Wanted]) -> Result<Vec<ThingModel>, ModelError> {
+    let of = models.len();
+    let tell = |done| {
+        if of > 0 {
+            gpu.tell(Progress {
+                what: "Models",
+                done,
+                of,
+            });
+        }
+    };
+    tell(0);
     let parsed = side_by_side(models, |wanted| parse(files, wanted))?;
-    let upload = |(parsed, wanted): (Parsed, &Wanted)| {
+    let upload = |(i, (parsed, wanted)): (usize, (Parsed, &Wanted))| {
+        tell(i);
         let mesh = gpu.create_mesh(&parsed.shape)?;
         let create = |mesh: Option<MeshData>| mesh.map(|m| gpu.create_mesh(&m)).transpose();
         Ok(ThingModel {
@@ -159,7 +176,8 @@ fn load(gpu: &dyn Maker, files: &Reader, models: &[Wanted]) -> Result<Vec<ThingM
             sways: wanted.sway.is_some(),
         })
     };
-    parsed.into_iter().zip(models).map(upload).collect()
+    let all = parsed.into_iter().zip(models).enumerate();
+    all.map(upload).collect()
 }
 
 fn parse(files: &Reader, wanted: &Wanted) -> Result<Parsed, ModelError> {

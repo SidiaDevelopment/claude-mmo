@@ -36,8 +36,8 @@ use anyhow::Context as _;
 
 use engine::{AnimatedModel, AnimatedModelData, Context, Mesh, ModelError};
 
-pub use files::{decode_png, Files, Reader};
-pub use gpu::{load, Gpu, Loading, Maker};
+pub use files::{decode_png, mount, Files, Reader};
+pub use gpu::{load, Gpu, Loading, Maker, Progress};
 pub use handle::Handle;
 use handle::Shelf;
 pub use watch::Changed;
@@ -191,6 +191,18 @@ impl Assets {
         self.0.animated.get(path, self.reader(), |reader| {
             reader.uses(path);
             ctx.create_animated_model(data)
+        })
+    }
+
+    /// The same for somebody who has made the model already, on another thread.
+    pub fn animated_made(
+        &self,
+        path: &str,
+        model: AnimatedModel,
+    ) -> Result<Handle<AnimatedModel>, ModelError> {
+        self.0.animated.get(path, self.reader(), |reader| {
+            reader.uses(path);
+            Ok(model)
         })
     }
 

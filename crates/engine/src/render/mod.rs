@@ -31,6 +31,7 @@
 //! screenshot does not depend on the window being visible, focused or even
 //! drawable.
 
+mod ahead;
 mod batch;
 mod capture;
 mod clouds;
@@ -42,7 +43,6 @@ mod gpu;
 mod gpu_timer;
 mod grass;
 mod lights;
-mod loader;
 mod local_shadow;
 mod mesh;
 mod mesh_pass;
@@ -77,8 +77,7 @@ pub use effect_picture::EffectPicture;
 pub use gpu::GraphicsInterface;
 pub(crate) use grass::GrassList;
 pub use grass::{Grass, GrassPatch};
-pub use loader::Loader;
-pub use mesh::{AnimatedModel, Mesh};
+pub use mesh::{AnimatedModel, Mesh, Uploads};
 pub use stats::{CpuTimes, GpuTimes, GpuTiming, PassStats, PostTimes, RenderStats};
 pub(crate) use texture::decode_ahead;
 
@@ -90,9 +89,9 @@ use crate::plume::PlumeList;
 use crate::post::PostSettings;
 use crate::water::Contacts;
 use crate::{
-    Atmosphere, Camera, CloudQuality, Cloudscape, Color, Effects, EngineError, GrassPlant,
-    GrassStyle, Light, LightLevels, Lighting, LocalLightStats, MeshData, ModelError, Night,
-    RainQuality, ShadowQuality, Sky, Surroundings, SurroundingsStats, Water, WaterQuality, Weather,
+    Atmosphere, Camera, Cloudscape, Color, Effects, EngineError, GrassPlant, GrassStyle, Light,
+    LightLevels, Lighting, LocalLightStats, MeshData, ModelError, Night, ShadowQuality, Sky,
+    Surroundings, SurroundingsStats, Water, WaterQuality, Weather,
 };
 use capture::Capturer;
 use gpu::Gpu;
@@ -278,19 +277,6 @@ impl Renderer {
         self.gpu.device.limits().max_texture_dimension_2d as usize
     }
 
-    pub fn warm_up(&mut self, water: WaterQuality, clouds: CloudQuality, rain: RainQuality) {
-        let Gpu { device, queue, .. } = &self.gpu;
-        self.mesh_pass.warm_up(device, queue, (water, clouds, rain));
-    }
-
-    pub fn is_warm(&self) -> bool {
-        self.mesh_pass.is_warm()
-    }
-
-    pub fn loader(&self) -> Loader {
-        Loader::new(self.uploader.clone(), self.mesh_pass.grass.memory.clone())
-    }
-
     pub fn create_mesh(&self, data: &MeshData) -> Result<Mesh, ModelError> {
         Mesh::upload(&self.uploader, data, None)
     }
@@ -300,6 +286,16 @@ impl Renderer {
         data: &AnimatedModelData,
     ) -> Result<AnimatedModel, ModelError> {
         AnimatedModel::upload(&self.uploader, data)
+    }
+
+    pub fn uploads(&self) -> Uploads {
+        Uploads::new(self.uploader.clone(), self.mesh_pass.grass.memory.clone())
+    }
+
+    /// Makes on threads what skies, water and rain need when they are first drawn.
+    pub fn make_ahead(&mut self, water: WaterQuality) {
+        let Gpu { device, queue, .. } = &self.gpu;
+        self.mesh_pass.make_ahead(device, queue, water);
     }
 
     pub fn create_grass(&self, style: &GrassStyle) -> Result<Grass, ModelError> {

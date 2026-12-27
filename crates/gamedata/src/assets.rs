@@ -28,7 +28,7 @@ pub fn check(data: &Path, assets: &Path) -> Result<(), String> {
         let failed = |path: &Path, e| format!("cannot read {}: {e}", path.display());
         let folder = root.join(folder);
         for path in files(&folder, ending).map_err(|e| failed(&folder, e))? {
-            let text = std::fs::read(&path).map_err(|e| failed(&path, e))?;
+            let text = vfs::read(&path).map_err(|e| failed(&path, e))?;
             if let Ok(head) = serde_json::from_slice::<Head>(&text) {
                 claimed.claim(head.id, &file_in(root, &path))?;
             }

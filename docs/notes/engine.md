@@ -55,6 +55,32 @@ changed file) has another one, also if the skeleton is the same.
 **Fix:** make the animators anew when a model is replaced; the client does
 it in `Actors::forget`.
 
+### The first picture of a landscape takes 0.3 s
+
+**Cause:** water (its wave patterns and pipelines, 200 ms), clouds, the pattern of the
+sky and rain are only made when something first needs them.
+**Fix:** `Context::make_ahead` has threads make them. What is not ready when it is
+needed is waited for, so pictures are the same.
+50 to 80 ms are left (light of the sky and of the surroundings), so the client's intro
+draws the map for the first time while nothing in it moves (`Intro::draws_map`).
+
+### Boats cost 130 ms in one frame
+
+**Cause:** where a boat floats is simulated from 12 s before in steps of 1/120 s
+whenever the time has jumped.
+**Fix:** `ShoreScene::catch_up` does it on the thread that makes the scenery; and
+whoever shows a sea now and then must stop its clock meanwhile, as `Stage::pass` does.
+When the time jumps later, `ShoreScene::draw` lets a thread do it, and the boats lie still
+for a moment; not with a clock that stands still, as in scripts, whose first picture
+therefore takes longer than a player's.
+
+### A thread that loads and the window wait for each other
+
+**Cause:** a thread holds a lock while it asks the window to upload something
+(`assets::Gpu`), and the window wants the same lock before it serves the thread.
+**Fix:** never ask with a lock held: look up, unlock, load, lock again to put it in
+(`things::models::Models::get`).
+
 ## Tips
 
 ### A picture for egui may be at most 2048 wide
@@ -62,22 +88,6 @@ it in `Actors::forget`.
 `egui::Context::load_texture` panics on a larger one ("the maximum texture
 side is 2048", from `input.max_texture_side`). A screenshot of a 2560 wide
 window is too large: halve it first (`view/backdrop.rs` of the client does).
-
-### The first frame of a map takes long, although the map is loaded
-
-**Problem:** the intro stopped for 350 ms as the town came, which had been
-loaded on another thread.
-**Cause:** what is made when it is first used: the pipelines of water,
-clouds and rain (200 ms), twelve seconds of waves for each boat (140 ms),
-the cover from the rain (40 ms).
-**Fix:** `Context::warm_up` makes the pipelines on threads (ask `is_warm`
-before you draw), `ShoreScene::settle` moves the boats on one, and
-`Scenery::new` makes the cover. 50 to 80 ms are left (light of the sky and
-of the surroundings), so the intro draws the map first when nothing moves.
-**Finding such things:** print `ctx.frame_dt()` and `ctx.cpu_times()` for
-every frame; `app` is the game's part and `render` the engine's. A script
-stops the clock of the sea (`client.wind_time`), and then the boats are
-moved at once, so its first frame is longer than a player's.
 
 ### A window that opens in fullscreen gets a key press that nobody made
 
@@ -90,11 +100,12 @@ not marked as synthetic.
 
 ### Uploading from another thread
 
-`Context::loader()` gives a `Loader` that makes meshes and grass on any
-thread, on several at once. Animated models still need the `Context`. Do not
-hand uploads to the window in small portions instead: that was done before,
-6 ms in each frame, and the thread that loads spent most of its time waiting.
-For loading a map see `crates/assets/ASSETS.md`.
+`assets::load` gives a thread a `Gpu`. Meshes, grass and animated models are made on
+that thread with their textures (`Context::uploads`); the window is asked only once. Do
+not let it wait for the window with every mesh: that was done before, with a few
+milliseconds in each frame, and the thread spent most of its time waiting. The first time
+a texture is used its smaller versions are made and it is compressed, up to 0.8 s for one
+model: `Textures` holds no lock meanwhile, and nothing else may either.
 
 ### egui 0.38, as it is used here
 

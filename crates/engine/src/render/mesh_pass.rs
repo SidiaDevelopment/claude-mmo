@@ -25,10 +25,7 @@ use crate::animation::SkinVertex;
 use crate::lights::MOST_LIGHT_SHADOWS;
 use crate::mesh_data::Vertex;
 use crate::shadow_quality::MOST_CASCADES;
-use crate::{
-    AmbientOcclusion, CloudQuality, Color, Light, LocalLightStats, RainQuality, ShadowQuality,
-    SurfaceDetail, WaterQuality,
-};
+use crate::{AmbientOcclusion, Color, Light, LocalLightStats, ShadowQuality, SurfaceDetail};
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -413,32 +410,24 @@ impl MeshPass {
             + self.rain.buffer_bytes()
     }
 
-    /// See [`Context::warm_up`](crate::Context::warm_up).
-    pub fn warm_up(
+    /// See `Renderer::make_ahead`.
+    pub fn make_ahead(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        (water, clouds, rain): (WaterQuality, CloudQuality, RainQuality),
+        water: crate::WaterQuality,
     ) {
         let sky = self.calculated_sky.layout().clone();
-        let layouts = [&self.globals_layout, &self.arriving_layout, &sky];
-        self.water.warm_up(device, queue, layouts, water);
-        if clouds != CloudQuality::Off {
-            self.calculated_sky
-                .warm_up(device, queue, &self.globals_layout);
-        }
-        if rain != RainQuality::Off {
-            let layouts = Layouts {
-                globals: &self.globals_layout,
-                arriving: &self.arriving_layout,
-                sky: &sky,
-            };
-            self.rain.warm_up(device, queue, &layouts);
-        }
-    }
-
-    pub fn is_warm(&self) -> bool {
-        self.water.is_warm() && self.calculated_sky.is_warm() && self.rain.is_warm()
+        let (globals, arriving) = (&self.globals_layout, &self.arriving_layout);
+        let layouts = [globals, arriving, &sky];
+        self.water.make_ahead((device, queue), layouts, water);
+        let layouts = Layouts {
+            globals,
+            arriving,
+            sky: &sky,
+        };
+        self.rain.make_ahead(device, queue, &layouts);
+        self.calculated_sky.make_ahead(device, queue, globals);
     }
 
     pub fn is_sky_unfinished(&self) -> bool {
@@ -2057,7 +2046,7 @@ mod tests {
     fn threads_that_upload_at_once_share_their_pictures() {
         let (device, queue) = crate::render::gpu::noop();
         let uploader = Arc::new(Uploader::new(&device, &queue));
-        let loader = crate::render::Loader::new(uploader.clone(), Arc::default());
+        let loader = crate::render::Uploads::new(uploader.clone(), Arc::default());
         // The same picture read twice, as by two models.
         let model = || {
             let picture = TextureData::new(8, 8, vec![90; 256]).unwrap();

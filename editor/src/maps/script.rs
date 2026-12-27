@@ -2,7 +2,7 @@
 //! what is chosen, what is dragged. Also measures how long pictures of a map take.
 
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use engine::egui::{self, pos2, Pos2};
@@ -85,11 +85,26 @@ enum Act {
     NoWalk,
     /// The keys for walking that are held from now on: letters of "wasd".
     Hold(String),
+    /// How long the pictures take after something has ended.
+    After(&'static str, u32),
+    /// Another map or component, by its file below the maps.
+    Open(String),
+    /// From now on pictures of the window at every step of loading go into this folder.
+    Watch(PathBuf),
+    /// The next step comes after so many pictures, whatever is still going on then.
+    Soon(u32),
+    /// What the map needs is given up, as when its tab is closed. It is still shown, and so
+    /// begins again.
+    Close,
     /// Draw so many pictures while turning, and say how long they took.
     Measure(u32),
     /// The same while the chosen are dragged.
     Drag(u32),
 }
+
+/// So many pictures are looked at after a drag or a stroke: also those of the check a moment
+/// later.
+const AFTER: u32 = 90;
 
 pub struct Script {
     acts: VecDeque<Act>,
@@ -99,6 +114,31 @@ pub struct Script {
     measured: Vec<f32>,
     last: Option<Instant>,
     total: u32,
+    watch: Option<Watch>,
+}
+
+/// Takes pictures while maps are loaded.
+struct Watch {
+    folder: PathBuf,
+    /// What was made then, and whether half of it was done.
+    last: (&'static str, bool),
+    count: u32,
+}
+
+impl Watch {
+    /// The file for a picture of this moment, if it is another than those before.
+    fn picture(&mut self, progress: assets::Progress) -> Option<PathBuf> {
+        let assets::Progress { what, done, of } = progress;
+        let now = (what, of > 0 && done * 2 >= of);
+        if now == self.last {
+            return None;
+        }
+        self.last = now;
+        self.count += 1;
+        let what = what.to_lowercase();
+        let name = format!("{:02}-{what}-{done}-of-{of}.png", self.count);
+        Some(self.folder.join(name))
+    }
 }
 
 fn numbers<const N: usize>(words: &[&str]) -> Option<[f32; N]> {
@@ -221,6 +261,10 @@ impl Act {
                 }
                 Self::Hold(keys)
             }
+            "open" => Self::Open(rest.join(" ")),
+            "soon" => Self::Soon(numbers::<1>(rest)?[0] as u32),
+            "close" => Self::Close,
+            "watch" => Self::Watch(PathBuf::from(rest.join(" "))),
             "wait" => Self::Wait(numbers::<1>(rest)?[0] as u32),
             "measure" => Self::Measure(numbers::<1>(rest)?[0] as u32),
             "drag" => Self::Drag(numbers::<1>(rest)?[0] as u32),
@@ -252,6 +296,7 @@ impl Script {
             measured: Vec::new(),
             last: None,
             total: 0,
+            watch: None,
         })
     }
 
@@ -290,15 +335,38 @@ impl Maps {
                 input.events.push(egui::Event::PointerMoved(mouse));
             });
         }
-        let resting = self.ghost.is_none();
-        let builds = self.assets.is_some()
-            && self
-                .stage()
-                .is_none_or(|stage| stage.will_build(resting) && stage.problem.is_none());
-        let busy = builds
-            || self.store.doing().is_some()
-            || self.store.checked.is_none()
-            || self.thumbs.as_ref().is_some_and(super::Thumbs::is_drawing);
+        // What looks at the loading does not wait for its end.
+        if let Some(watch) = script.acts.pop_front_if(|act| matches!(act, Act::Watch(_))) {
+            self.act(&mut script, watch);
+        }
+        match script.acts.front_mut() {
+            Some(Act::Soon(0)) => {
+                script.acts.pop_front();
+                if let Some(act) = script.acts.pop_front() {
+                    self.act(&mut script, act);
+                }
+            }
+            Some(Act::Soon(pictures)) => {
+                *pictures -= 1;
+                self.script = Some(script);
+                return;
+            }
+            _ => {}
+        }
+        if let Some((watch, now)) = script.watch.as_mut().zip(self.loading()) {
+            self.pictures.extend(watch.picture(now));
+        }
+        // What is measured is not interrupted.
+        let measures = script.last.is_some()
+            || matches!(
+                script.acts.front(),
+                Some(Act::Stroking(..) | Act::After(..))
+            );
+        let busy = !measures
+            && (self.is_busy()
+                || self.store.doing().is_some()
+                || self.store.checked.is_none()
+                || self.thumbs.as_ref().is_some_and(super::Thumbs::is_drawing));
         if busy {
             script.wait = script.wait.max(4);
         } else if script.wait > 0 {
@@ -415,6 +483,8 @@ impl Maps {
                     None => {
                         script.say_measured("with the brush");
                         self.finish_change();
+                        script.last = Some(Instant::now());
+                        script.acts.push_front(Act::After("after the brush", AFTER));
                     }
                 }
             }
@@ -470,6 +540,46 @@ impl Maps {
                 None => println!("nobody walks"),
             },
             Act::Wait(frames) => script.wait = frames,
+            Act::After(what, left) => {
+                script.wait = 0;
+                let now = Instant::now();
+                if let Some(last) = script.last.replace(now) {
+                    script.measured.push((now - last).as_secs_f32() * 1000.0);
+                }
+                if left > 0 {
+                    script.acts.push_front(Act::After(what, left - 1));
+                } else {
+                    let first = script.measured.iter().take(6);
+                    let first: Vec<String> = first.map(|ms| format!("{ms:.1}")).collect();
+                    println!("{what}, the first: {}", first.join(" "));
+                    script.say_measured(what);
+                }
+            }
+            Act::Watch(folder) => {
+                script.watch = Some(Watch {
+                    folder,
+                    last: ("", false),
+                    count: 0,
+                });
+            }
+            // Handled before anything is waited for.
+            Act::Soon(_) => {}
+            Act::Close => {
+                if let Some(path) = self.current_path() {
+                    self.discard(&path);
+                }
+            }
+            Act::Open(name) => {
+                let path = self.store.maps().join(&name);
+                let map = name.strip_suffix(".map").filter(|_| self.is_bench());
+                if let Some(map) = map {
+                    self.leaves = Some((map.to_owned(), None));
+                } else if self.open_path(&path) {
+                    self.opened = Some(path);
+                } else {
+                    println!("there is no {name}");
+                }
+            }
             Act::Measure(count) | Act::Drag(count) => {
                 let drags = matches!(act, Act::Drag(_));
                 let now = Instant::now();
@@ -503,6 +613,10 @@ impl Maps {
                     };
                     script.say_measured(what);
                     self.finish_change();
+                    if drags {
+                        script.last = Some(Instant::now());
+                        script.acts.push_front(Act::After("after dragging", AFTER));
+                    }
                 }
             }
         }

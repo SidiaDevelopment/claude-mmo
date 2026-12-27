@@ -741,6 +741,23 @@ Things stand on the ground by themselves; "Lift" is how far above it. Several
 chosen things move and turn as one. Copy and paste also work from one map to
 another.
 
+### While a map loads
+
+The tab is there at once, and so is everything in the panels. The view fills in
+steps: the sky, the ground and the water, then all instances, then trees, plants
+and grass, then the light. A box at the top of the view and the line at the
+bottom say which step it is and how far ("Models 140 of 276"). One can look
+around and edit meanwhile; what was changed shows when the picture is complete.
+
+* Another map or another workspace can be gone to: the picture goes on being made.
+  Closing the tab gives it up.
+* Changes of the size, the water or the coast, and "Draw the scene again", make a new
+  picture the same way. The old one is shown until it is ready.
+* When a stroke or a drag ends, the ground, the instances and the grass are right
+  at once. Trees, plants beside the painted ground, shade and what blocks follow
+  about half a second later, without the window waiting for them. Saving and
+  walking always go by the map as it is now.
+
 ### The ground
 
 * **Paint** (B) lays cobbles, earth or grass, or says where grass grows; the
@@ -869,6 +886,10 @@ changes something. `@FILE` instead of the steps reads them from a file.
 | `move X,Z`, `delete`, `save` | what is chosen; the map |
 | `brush NAME RADIUS STRENGTH SOFTNESS`, `brush off` | takes a brush by the word on its button |
 | `stroke PACE X,Z X,Z ...` | goes over these places with it, in PACE pictures for each metre, and prints how long they took |
+| `open FILE` | another map, or a component as `components/NAME.component` |
+| `watch FOLDER` | as the first step: pictures of the window at every step of loading |
+| `soon FRAMES` | the step after it is done so many frames later, whatever is still loading |
+| `close` | gives up what is loaded of the map, as closing its tab does; it then begins again |
 | `undo`, `redo`, `again` | `again` makes the whole picture anew |
 | `mouse X,Y` | the mouse over a point of the window |
 | `edit COMPONENT` | opens it in its tab; the steps after it work there |
@@ -879,11 +900,15 @@ changes something. `@FILE` instead of the steps reads them from a file.
 | `wait FRAMES` | while walking, a frame is a 60th of a second |
 | `measure FRAMES`, `drag FRAMES` | turns the view (or the camera while walking), or drags what is chosen, and prints how long the frames took |
 
+`stroke` and `drag` also print how long the frames after their end took, the first six
+one by one. `MMO_FRAMES=25` in the environment lists every frame of more than 25 ms with
+what it was spent on.
+
 ### In the code
 
 `editor/src/maps`: `store` (all maps, the check, saving), `doc` (one map with
 undo), `brush` (strokes on the ground), `days` (the people), `bench` (components in tabs), `acts` (what can be done to what is chosen), `fresh` (a new map),
-`stage` (the scene and where things are in it), `camera`, `gizmo` (handles),
+`stage` (the scene and where things are in it, and the threads that make both), `camera`, `gizmo` (handles),
 `shapes`, `lines` and `overlay` (what is drawn over the scene), `view` (the
 mouse), `walk` (going over a map on foot), `tree`, `shelf` and `thumbs` (the components and their pictures),
 `inspector`, `names` (what everything is called), `script`, and `mod` (the

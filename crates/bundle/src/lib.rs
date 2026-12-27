@@ -2,6 +2,10 @@
 //! with many files in it, and one manifest that names them. A player who
 //! has an older set fetches only the bundles that changed.
 //!
+//! A bundle is encrypted, its list of files too, with a key that is compiled
+//! into the programs ([`key`]): nobody reads the files of the game out of it
+//! without taking that key out of the program first.
+//!
 //! Development needs none of this: the game reads `assets` as it is. See
 //! `crates/bundle/BUNDLES.md`.
 
@@ -12,13 +16,17 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub mod tags;
+
 const MAGIC: &[u8; 4] = b"MMOB";
 /// Changes with the layout of a bundle.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
+/// Bytes before the list of files: the head and what the list is known by.
+const FRONT: usize = 48;
 /// The name of the file that lists the bundles of a set.
 pub const MANIFEST: &str = "bundles.json";
 /// Bytes: a group of files that is larger is split into several bundles.
-pub const MOST: u64 = 32 * 1024 * 1024;
+pub const MOST: u64 = 1024 * 1024 * 1024;
 
 /// 32 bytes that say what a file holds, as text.
 pub fn hash(bytes: &[u8]) -> String {
@@ -27,6 +35,57 @@ pub fn hash(bytes: &[u8]) -> String {
 
 fn bad(reason: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason.into())
+}
+
+/// The key every bundle is encrypted with. It comes from `MMO_BUNDLE_KEY` as
+/// it was when the program was built, any text; without it, from a text that
+/// is in the source and so is no secret. The program that packs and the game
+/// that reads have to be built with the same.
+pub fn key() -> [u8; 32] {
+    let secret = option_env!("MMO_BUNDLE_KEY").unwrap_or("development: not a secret");
+    blake3::derive_key("mmo bundle key, version 2", secret.as_bytes())
+}
+
+/// What a stream of bytes is for: no two kinds ever get the same.
+const FOR_TAG: u8 = 1;
+const FOR_INDEX: u8 = 2;
+const FOR_FILE: u8 = 3;
+
+/// Encrypts or decrypts (it is the same): `bytes` are mixed with a stream that
+/// follows from the key and from `parts`. BLAKE3 with a key gives that stream;
+/// the same parts give the same stream, so they must differ wherever the
+/// contents may.
+fn crypt(key: &[u8; 32], kind: u8, parts: &[&[u8]], bytes: &mut [u8]) {
+    let mut hasher = blake3::Hasher::new_keyed(key);
+    hasher.update(&[kind]);
+    for part in parts {
+        hasher.update(&(part.len() as u64).to_le_bytes());
+        hasher.update(part);
+    }
+    let mut stream = hasher.finalize_xof();
+    let mut block = [0; 4096];
+    for chunk in bytes.chunks_mut(block.len()) {
+        stream.fill(&mut block[..chunk.len()]);
+        for (byte, with) in chunk.iter_mut().zip(block) {
+            *byte ^= with;
+        }
+    }
+}
+
+/// What a list of files is known by: it follows from the key and the list, so
+/// it says whether the list was read with the right key, and it makes the
+/// stream of each list its own.
+fn tag(key: &[u8; 32], index: &[u8]) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new_keyed(key);
+    hasher.update(&[FOR_TAG]);
+    hasher.update(index);
+    *hasher.finalize().as_bytes()
+}
+
+/// A file of a bundle, encrypted or decrypted. Its stream follows from its
+/// path and its contents, so the same file is the same bytes in every build.
+fn crypt_file(key: &[u8; 32], path: &str, hash: &[u8; 32], bytes: &mut [u8]) {
+    crypt(key, FOR_FILE, &[path.as_bytes(), hash], bytes);
 }
 
 /// Where a file is in a bundle.
@@ -41,7 +100,15 @@ pub struct Entry {
 
 /// Writes a bundle: the files in the order of their paths, so that the same
 /// files always make the same bytes. Paths are with `/`.
-pub fn write(mut to: impl Write, files: &BTreeMap<String, Vec<u8>>) -> io::Result<()> {
+pub fn write(to: impl Write, files: &BTreeMap<String, Vec<u8>>) -> io::Result<()> {
+    write_with(&key(), to, files)
+}
+
+fn write_with(
+    key: &[u8; 32],
+    mut to: impl Write,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> io::Result<()> {
     let mut index = Vec::new();
     for path in files.keys() {
         let length = u16::try_from(path.len()).map_err(|_| bad(format!("{path}: too long")))?;
@@ -52,7 +119,7 @@ pub fn write(mut to: impl Write, files: &BTreeMap<String, Vec<u8>>) -> io::Resul
     }
     let count = u32::try_from(files.len()).map_err(|_| bad("too many files"))?;
     let index_len = u32::try_from(index.len()).map_err(|_| bad("the index is too long"))?;
-    let mut offset = 16 + u64::from(index_len);
+    let mut offset = FRONT as u64 + u64::from(index_len);
     let mut at = 0;
     for (path, bytes) in files {
         at += 2 + path.len();
@@ -66,16 +133,25 @@ pub fn write(mut to: impl Write, files: &BTreeMap<String, Vec<u8>>) -> io::Resul
     to.write_all(&VERSION.to_le_bytes())?;
     to.write_all(&count.to_le_bytes())?;
     to.write_all(&index_len.to_le_bytes())?;
+    let tag = tag(key, &index);
+    to.write_all(&tag)?;
+    crypt(key, FOR_INDEX, &[&tag], &mut index);
     to.write_all(&index)?;
-    for bytes in files.values() {
-        to.write_all(bytes)?;
+    for (path, bytes) in files {
+        let mut bytes = bytes.clone();
+        crypt_file(key, path, blake3::hash(&bytes).as_bytes(), &mut bytes);
+        to.write_all(&bytes)?;
     }
     Ok(())
 }
 
 /// Reads the list of files at the front of a bundle.
-pub fn index(mut from: impl Read) -> io::Result<BTreeMap<String, Entry>> {
-    let mut head = [0; 16];
+pub fn index(from: impl Read) -> io::Result<BTreeMap<String, Entry>> {
+    index_with(&key(), from)
+}
+
+fn index_with(key: &[u8; 32], mut from: impl Read) -> io::Result<BTreeMap<String, Entry>> {
+    let mut head = [0; FRONT];
     from.read_exact(&mut head)?;
     let number =
         |at: usize| u32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
@@ -87,6 +163,12 @@ pub fn index(mut from: impl Read) -> io::Result<BTreeMap<String, Entry>> {
     }
     let mut bytes = vec![0; number(12) as usize];
     from.read_exact(&mut bytes)?;
+    let mut said = [0; 32];
+    said.copy_from_slice(&head[16..FRONT]);
+    crypt(key, FOR_INDEX, &[&said], &mut bytes);
+    if tag(key, &bytes) != said {
+        return Err(bad("the bundle was made with another key, or is damaged"));
+    }
     let mut entries = BTreeMap::new();
     let mut at = 0;
     let cut = || bad("the index is cut off");
@@ -175,29 +257,52 @@ pub fn parts(bytes: u64) -> u32 {
     parts
 }
 
+/// The part of a tagged file, as [`group`] gives it for an untagged one.
+fn part_of(tag: &str, path: &str, parts: u32) -> String {
+    if parts <= 1 {
+        return tag.to_owned();
+    }
+    let hash = blake3::hash(path.as_bytes());
+    let first = u32::from_le_bytes(hash.as_bytes()[..4].try_into().unwrap_or([0; 4]));
+    format!("{tag}-{:02}", first % parts)
+}
+
 /// Packs files into bundles in `out` and writes the manifest. `files` are
-/// paths with `/` and where each is read from. Returns the manifest.
-pub fn pack(files: &BTreeMap<String, PathBuf>, out: &Path) -> io::Result<Manifest> {
+/// paths with `/` and where each is read from; `tags` says for some of them
+/// which bundle they go into ([`tags::of`]), the others go by their top
+/// folder. Returns the manifest.
+pub fn pack(
+    files: &BTreeMap<String, PathBuf>,
+    tags: &BTreeMap<String, String>,
+    out: &Path,
+) -> io::Result<Manifest> {
     std::fs::create_dir_all(out)?;
-    // First by top folder; what is too large for one bundle, in parts.
+    // What is too large for one bundle goes in parts.
+    let whole = |path: &str| tags.get(path).cloned().unwrap_or_else(|| group(path, 1, 1));
     let mut sizes: BTreeMap<String, u64> = BTreeMap::new();
     for (path, from) in files {
-        *sizes.entry(group(path, 1, 1)).or_default() += std::fs::metadata(from)?.len();
+        *sizes.entry(whole(path)).or_default() += std::fs::metadata(from)?.len();
     }
-    let mut groups: BTreeMap<String, BTreeMap<String, Vec<u8>>> = BTreeMap::new();
-    for (path, from) in files {
-        let parts = parts(sizes[&group(path, 1, 1)]);
-        let bytes = std::fs::read(from)?;
-        groups
-            .entry(group(path, 1, parts))
-            .or_default()
-            .insert(path.clone(), bytes);
+    // One bundle after the other: only its files are in memory.
+    let mut groups: BTreeMap<String, Vec<&String>> = BTreeMap::new();
+    for path in files.keys() {
+        let parts = parts(sizes[&whole(path)]);
+        let name = match tags.get(path) {
+            Some(tag) => part_of(tag, path, parts),
+            None => group(path, 1, parts),
+        };
+        groups.entry(name).or_default().push(path);
     }
     let mut manifest = Manifest {
         version: VERSION,
         bundles: Vec::new(),
     };
-    for (name, files) in &groups {
+    for (name, paths) in &groups {
+        let mut inside = BTreeMap::new();
+        for path in paths {
+            inside.insert((*path).clone(), std::fs::read(&files[*path])?);
+        }
+        let files = &inside;
         let mut bytes = Vec::new();
         write(&mut bytes, files)?;
         let file = format!("{name}.bundle");
@@ -285,10 +390,22 @@ impl Bundles {
         file.seek(SeekFrom::Start(entry.offset))?;
         let mut bytes = vec![0; usize::try_from(entry.size).map_err(|_| bad("too large"))?];
         file.read_exact(&mut bytes)?;
+        crypt_file(&key(), path, &entry.hash, &mut bytes);
         if *blake3::hash(&bytes).as_bytes() != entry.hash {
             return Err(bad(format!("{path}: the bundle is damaged")));
         }
         Ok(bytes)
+    }
+
+    /// The paths of the files below `name/`, from there on: "maps/town.map"
+    /// for `data/maps/town.map`.
+    pub fn below(&self, name: &str) -> Vec<String> {
+        let begin = format!("{name}/");
+        let files = self.files.range(begin.clone()..);
+        let files = files.take_while(|(path, _)| path.starts_with(&begin));
+        files
+            .map(|(path, _)| path[begin.len()..].to_owned())
+            .collect()
     }
 
     /// Checks every bundle against the manifest. The names of those that are
@@ -338,7 +455,7 @@ mod tests {
         let out = folder("out");
         let files = files_under(&assets).unwrap();
         assert_eq!(files.len(), 6);
-        let manifest = pack(&files, &out).unwrap();
+        let manifest = pack(&files, &BTreeMap::new(), &out).unwrap();
         let names: Vec<&str> = manifest.bundles.iter().map(|b| b.file.as_str()).collect();
         assert_eq!(names, ["root.bundle", "sounds.bundle", "ui.bundle"]);
 
@@ -375,15 +492,20 @@ mod tests {
         put(&assets, "ui/b.png", &[2; 50]);
         put(&assets, "sounds/a.wav", &[3; 50]);
         let (first, second, third) = (folder("first"), folder("second"), folder("third"));
-        let old = pack(&files_under(&assets).unwrap(), &first).unwrap();
-        assert_eq!(pack(&files_under(&assets).unwrap(), &second).unwrap(), old);
+        // One file says where it goes; the others go by their folder.
+        let tags = BTreeMap::from([("ui/b.png".to_owned(), "extra".to_owned())]);
+        let old = pack(&files_under(&assets).unwrap(), &tags, &first).unwrap();
+        assert_eq!(
+            pack(&files_under(&assets).unwrap(), &tags, &second).unwrap(),
+            old
+        );
         put(&assets, "ui/b.png", &[9; 50]);
         put(&assets, "models/new.glb", &[4; 10]);
         std::fs::remove_file(assets.join("sounds/a.wav")).unwrap();
-        let new = pack(&files_under(&assets).unwrap(), &third).unwrap();
+        let new = pack(&files_under(&assets).unwrap(), &tags, &third).unwrap();
         let (fetch, gone) = new.changes_from(&old);
         let fetch: Vec<&str> = fetch.iter().map(|b| b.file.as_str()).collect();
-        assert_eq!(fetch, ["models.bundle", "ui.bundle"]);
+        assert_eq!(fetch, ["extra.bundle", "models.bundle"]);
         assert_eq!(gone, ["sounds.bundle"]);
         for folder in [assets, first, second, third] {
             std::fs::remove_dir_all(folder).unwrap();
@@ -410,7 +532,54 @@ mod tests {
         assert!(index(&b"MMOX\x01\0\0\0\0\0\0\0\0\0\0\0"[..]).is_err());
         assert!(index(&b"MMOB\x09\0\0\0\0\0\0\0\0\0\0\0"[..]).is_err());
         // It says one file and has none.
-        assert!(index(&b"MMOB\x01\0\0\0\x01\0\0\0\0\0\0\0"[..]).is_err());
+        let mut says_one = b"MMOB\x02\0\0\0\x01\0\0\0\0\0\0\0".to_vec();
+        says_one.extend(tag(&key(), &[]));
+        assert!(index(&says_one[..]).is_err());
+        says_one[8] = 0;
+        assert!(index(&says_one[..]).unwrap().is_empty());
         assert!(index(&b"MM"[..]).is_err());
+    }
+
+    #[test]
+    fn the_files_of_one_folder_are_listed() {
+        let assets = folder("below-assets");
+        put(&assets, "ui/hud.json", b"{}");
+        put(&assets, "ui/images/frame.png", &[7; 300]);
+        put(&assets, "uix/other.json", b"no");
+        let out = folder("below-out");
+        pack(&files_under(&assets).unwrap(), &BTreeMap::new(), &out).unwrap();
+        let bundles = Bundles::open(&out).unwrap();
+        assert_eq!(bundles.below("ui"), ["hud.json", "images/frame.png"]);
+        assert!(bundles.below("data").is_empty());
+    }
+
+    #[test]
+    fn a_bundle_shows_nothing_of_its_files_and_needs_its_key() {
+        let mut files = BTreeMap::new();
+        let secret = b"the hero's secret plan, written out at some length".to_vec();
+        files.insert("data/secret_plan.toml".to_owned(), secret.clone());
+        files.insert("data/other.toml".to_owned(), secret.clone());
+        let (ours, theirs) = ([7; 32], [8; 32]);
+        let mut bundle = Vec::new();
+        write_with(&ours, &mut bundle, &files).unwrap();
+        let shows = |what: &[u8]| bundle.windows(what.len()).any(|part| part == what);
+        assert!(!shows(b"secret_plan") && !shows(b"data/") && !shows(&secret[..16]));
+
+        let entries = index_with(&ours, &bundle[..]).unwrap();
+        let entry = &entries["data/secret_plan.toml"];
+        let (from, to) = (entry.offset as usize, (entry.offset + entry.size) as usize);
+        let mut read = bundle[from..to].to_vec();
+        crypt_file(&ours, "data/secret_plan.toml", &entry.hash, &mut read);
+        assert_eq!(read, secret);
+        // The same contents under another path are other bytes.
+        let other = &entries["data/other.toml"];
+        let other = &bundle[other.offset as usize..(other.offset + other.size) as usize];
+        assert_ne!(other, &bundle[from..to]);
+
+        assert!(index_with(&theirs, &bundle[..]).is_err());
+        // The same files and the same key: the same bytes.
+        let mut again = Vec::new();
+        write_with(&ours, &mut again, &files).unwrap();
+        assert_eq!(again, bundle);
     }
 }

@@ -1,0 +1,11 @@
+[package]
+name = "vfs"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Files that are read from a folder or from what stands for one (a set of bundles), without being written anywhere"
+
+[lints]
+workspace = true
+
+[dependencies]

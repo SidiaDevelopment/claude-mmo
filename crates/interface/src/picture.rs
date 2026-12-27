@@ -62,11 +62,10 @@ pub fn path(folder: &Path, name: &str) -> PathBuf {
 
 /// The names of all pictures in a folder, sorted.
 pub fn names(folder: &Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(folder)
+    let mut names: Vec<String> = vfs::read_dir(folder)
         .into_iter()
         .flatten()
-        .flatten()
-        .map(|entry| entry.path())
+        .map(|(path, _)| path)
         .filter(|path| {
             path.extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("png"))
@@ -80,8 +79,8 @@ pub fn names(folder: &Path) -> Vec<String> {
 /// Reads a PNG file: its width, its height and its points as red, green,
 /// blue and opacity.
 pub fn read(path: &Path) -> Result<(usize, usize, Vec<u8>), String> {
-    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
-    let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
+    let file = vfs::read(path).map_err(|error| error.to_string())?;
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(file));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|error| error.to_string())?;
     let mut bytes = vec![0; reader.output_buffer_size().unwrap_or(0)];
@@ -118,7 +117,7 @@ pub fn get(ctx: &egui::Context, name: &str) -> Option<TextureHandle> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let file = path(pictures.folder.as_ref()?, name);
-    let stamp = |file: &Path| std::fs::metadata(file).and_then(|m| m.modified()).ok();
+    let stamp = |file: &Path| vfs::modified(file);
     if let Some(read) = pictures.read.get_mut(name) {
         if read.looked.elapsed() < INTERVAL {
             return read.texture.clone();

@@ -72,7 +72,7 @@ fn failed(path: &Path, source: std::io::Error) -> DataError {
 fn pieces(dir: &Path) -> Result<Vec<(String, ParsedPiece)>, DataError> {
     let paths = files(dir, "json").map_err(|e| failed(dir, e))?;
     let pieces = paths.into_iter().map(|path| {
-        let text = std::fs::read_to_string(&path).map_err(|e| failed(&path, e))?;
+        let text = vfs::read_to_string(&path).map_err(|e| failed(&path, e))?;
         let file = file_in(dir, &path.with_extension(""));
         let parsed = parse_piece(&file, &text);
         Ok((file, parsed))
@@ -84,15 +84,14 @@ fn pieces(dir: &Path) -> Result<Vec<(String, ParsedPiece)>, DataError> {
 /// are none.
 fn texts(dir: &Path) -> Result<Vec<(String, String)>, DataError> {
     let mut paths: Vec<PathBuf> = Vec::new();
-    if dir.is_dir() {
-        for entry in std::fs::read_dir(dir).map_err(|e| failed(dir, e))? {
-            paths.push(entry.map_err(|e| failed(dir, e))?.path());
-        }
+    if vfs::is_dir(dir) {
+        let entries = vfs::read_dir(dir).map_err(|e| failed(dir, e))?;
+        paths.extend(entries.into_iter().map(|(path, _)| path));
     }
     paths.retain(|p| p.extension().is_some_and(|x| x == "json"));
     paths.sort();
     let texts = paths.into_iter().map(|path| {
-        let text = std::fs::read_to_string(&path).map_err(|e| failed(&path, e))?;
+        let text = vfs::read_to_string(&path).map_err(|e| failed(&path, e))?;
         let key = path.file_stem().unwrap_or_default().to_string_lossy();
         Ok((key.into_owned(), text))
     });

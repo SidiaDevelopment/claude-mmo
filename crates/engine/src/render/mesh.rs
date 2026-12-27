@@ -6,10 +6,13 @@ use std::sync::Arc;
 use glam::{Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
+use super::grass::{self, Grass, GrassPatch};
 use super::stats::Memory;
 use super::texture::{GpuTexture, Surface, Textures};
 use crate::animation::{AnimatedModelData, Animator, Rig, SkinVertex};
-use crate::{model_import, Material, MeshData, ModelError, Sway, SwayParts};
+use crate::{
+    model_import, GrassPlant, GrassStyle, Material, MeshData, ModelError, Sway, SwayParts,
+};
 
 /// A mesh on the graphics device, ready to draw. Cloning is cheap and shares
 /// the memory, which is freed when the last clone is dropped.
@@ -85,6 +88,49 @@ pub(super) struct Uploader {
     queue: wgpu::Queue,
     pub meshes: Arc<Memory>,
     pub textures: Textures,
+}
+
+/// Puts meshes and grass on the graphics device from any thread; see [`Context::uploads`].
+///
+/// [`Context::uploads`]: crate::Context::uploads
+#[derive(Clone)]
+pub struct Uploads {
+    uploader: Arc<Uploader>,
+    /// Counts the memory of the grass.
+    grass: Arc<Memory>,
+}
+
+impl Uploads {
+    pub(super) fn new(uploader: Arc<Uploader>, grass: Arc<Memory>) -> Self {
+        Self { uploader, grass }
+    }
+
+    /// As [`Context::create_grass`](crate::Context::create_grass).
+    pub fn create_grass(&self, style: &GrassStyle) -> Result<Grass, ModelError> {
+        grass::create_style(&self.grass, self.uploader.device(), style)
+    }
+
+    /// As [`Context::create_grass_patch`](crate::Context::create_grass_patch).
+    pub fn create_grass_patch(
+        &self,
+        grass: &Grass,
+        plants: &[GrassPlant],
+    ) -> Result<GrassPatch, ModelError> {
+        grass::create_patch(&self.grass, self.uploader.device(), grass, plants)
+    }
+
+    /// As [`Context::create_mesh`](crate::Context::create_mesh).
+    pub fn create_mesh(&self, data: &MeshData) -> Result<Mesh, ModelError> {
+        Mesh::upload(&self.uploader, data, None)
+    }
+
+    /// As [`Context::create_animated_model`](crate::Context::create_animated_model).
+    pub fn create_animated_model(
+        &self,
+        data: &AnimatedModelData,
+    ) -> Result<AnimatedModel, ModelError> {
+        AnimatedModel::upload(&self.uploader, data)
+    }
 }
 
 impl Uploader {

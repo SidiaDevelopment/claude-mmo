@@ -2,6 +2,7 @@
 //! saves shows in the running game at once.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::component::Components;
@@ -72,7 +73,7 @@ impl ScreenFile {
         // A changed component updates what is made of it.
         let mut again = self.components.refresh();
         if let Some(path) = &self.path {
-            let changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+            let changed = vfs::modified(path);
             if changed.is_some() && changed != self.changed {
                 self.read();
                 again = true;
@@ -87,7 +88,7 @@ impl ScreenFile {
         let Some(path) = &self.path else {
             return;
         };
-        self.changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        self.changed = vfs::modified(path);
         self.unread = match load(path) {
             Ok(screen) => {
                 self.stored = screen;
@@ -100,7 +101,7 @@ impl ScreenFile {
 
 /// Reads a screen and refuses one that is not sound.
 pub fn load(path: &Path) -> Result<Screen, String> {
-    let text = std::fs::read_to_string(path)
+    let text = vfs::read_to_string(path)
         .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
     let screen = Screen::parse(&text)
         .map_err(|error| format!("{} is not a screen: {error}", path.display()))?;
@@ -110,14 +111,36 @@ pub fn load(path: &Path) -> Result<Screen, String> {
     }
 }
 
+/// Folders that are somewhere else than [`locate`] would look, by the path they are
+/// asked for with.
+static ELSEWHERE: Mutex<Vec<(String, PathBuf)>> = Mutex::new(Vec::new());
+
+/// From now on `relative` and what is below it is looked for in `folder`: for a game
+/// that was told where its assets are, or whose files are read from bundles.
+pub fn stand_for(relative: &str, folder: PathBuf) {
+    let mut elsewhere = ELSEWHERE.lock().unwrap_or_else(PoisonError::into_inner);
+    elsewhere.retain(|(known, _)| known != relative);
+    elsewhere.push((relative.to_owned(), folder));
+}
+
 /// Finds a file or folder of the game: in the working directory, next to the
 /// program or up to three folders above it.
 pub fn locate(relative: &str) -> Option<PathBuf> {
+    let elsewhere = ELSEWHERE.lock().unwrap_or_else(PoisonError::into_inner);
+    for (known, folder) in elsewhere.iter() {
+        let below = relative.strip_prefix(known.as_str());
+        let below = below.filter(|rest| rest.is_empty() || rest.starts_with('/'));
+        if let Some(rest) = below {
+            let file = folder.join(rest.trim_start_matches('/'));
+            return vfs::exists(&file).then_some(file);
+        }
+    }
+    drop(elsewhere);
     let mut candidates = vec![PathBuf::from(relative)];
     if let Ok(exe) = std::env::current_exe() {
         candidates.extend(exe.ancestors().skip(1).take(4).map(|d| d.join(relative)));
     }
-    candidates.into_iter().find(|c| c.exists())
+    candidates.into_iter().find(|c| vfs::exists(c))
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use assets::Assets;
+use assets::{load, Assets, Files};
 use character::body::{self, standing, PlayerModel, STRIDE};
 use character::camera::{raised, visible_part, Around, Build, CameraOptions, OrbitCamera};
 use character::controls::{Held, ORBIT_SPEED};
@@ -43,6 +43,8 @@ const BUILD: Build = Build {
 };
 /// More than so many steps are not caught up after something took long.
 const MOST_STEPS: u32 = 5;
+/// How long the window works in one frame for the thread that reads the model.
+const READING: Duration = Duration::from_millis(2);
 /// Seconds between two pictures of a script, however long they take.
 const SCRIPTED: f32 = 1.0 / 60.0;
 /// Pixels of a wheel without steps that count as one line, as in the game.
@@ -241,7 +243,7 @@ impl Maps {
         // It is the map as it is now: nothing is half done or only held over it.
         self.finish_change();
         self.ghost = None;
-        self.follow();
+        self.now();
         let at = at.unwrap_or_else(|| self.walk_from());
         let player = &self.store.base.data.game.player;
         let (speed, radius) = (player.move_speed, player.radius);
@@ -298,7 +300,8 @@ impl Maps {
             return;
         };
         let fits = |walk: &Walk| !walk.stale && walk.ground.is_of(doc);
-        if self.walk.as_ref().is_none_or(|walk| fits(walk)) {
+        // Until it is worked out one goes on over what was there before.
+        if self.walk.as_ref().is_none_or(|walk| fits(walk)) || !stage.is_exact(doc) {
             return;
         }
         let ground = Ground::of(doc, stage);
@@ -361,22 +364,43 @@ impl Maps {
         }
     }
 
-    /// Reads the mouse itself, holds the cursor while the camera is turned, and reads the
-    /// model once.
+    /// Reads the mouse itself, and holds the cursor while the camera is turned.
     pub(super) fn prepare_walk(&mut self, ctx: &mut Context) {
         let turning = self.walk.as_ref().is_some_and(|walk| walk.turning);
         ctx.set_cursor_captured(turning);
+        self.read_player(ctx);
         let Some(walk) = &mut self.walk else {
             return;
         };
         walk.mouse = Some(ctx.input().mouse_delta());
-        if let (None, false, Some(assets)) = (&self.player, self.no_player, &self.assets) {
-            match PlayerModel::load(ctx, &Assets::new(assets)) {
-                Ok(model) => self.player = Some(model),
-                Err(error) => {
-                    self.no_player = true;
-                    self.note = format!("The character cannot be drawn: {error}");
-                }
+    }
+
+    /// The model of who walks is read by a thread, as soon as a map is there: then it is
+    /// there when somebody begins to walk.
+    fn read_player(&mut self, ctx: &Context) {
+        let (None, false, Some(assets)) = (&self.player, self.no_player, &self.assets) else {
+            return;
+        };
+        let Some(coming) = &self.player_comes else {
+            let is_there = self
+                .stage()
+                .is_some_and(|stage| !stage.is_busy(true, false));
+            if self.walk.is_some() || is_there && !self.is_bench() {
+                let files = Files::new(assets);
+                self.player_comes = Some(load(move |gpu| Ok(PlayerModel::make(gpu, &files)?)));
+            }
+            return;
+        };
+        let Some(made) = coming.serve(ctx, Some(READING)) else {
+            return;
+        };
+        self.player_comes = None;
+        let model = made.and_then(|made| Ok(PlayerModel::of(made, &Assets::new(assets))?));
+        match model {
+            Ok(model) => self.player = Some(model),
+            Err(error) => {
+                self.no_player = true;
+                self.note = format!("The character cannot be drawn: {error:#}");
             }
         }
     }

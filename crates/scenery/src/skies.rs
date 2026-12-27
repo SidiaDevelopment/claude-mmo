@@ -1,11 +1,10 @@
 //! Puts the weather of [`crate::weather`] into the scene.
 
-use std::cell::OnceCell;
 use std::sync::Arc;
 
 use engine::{
     CloudFront, CloudSide, Context, DistantRain, LightLevels, Lightning, RainCover, RainQuality,
-    Shore, Sky, Vec3, WaterQuality, Weather,
+    Shore, Sky, Vec3, Weather,
 };
 
 use super::grass::GrassOptions;
@@ -69,43 +68,17 @@ pub fn cloud_front(shown: &Shown, own: f32) -> Option<CloudFront> {
 }
 
 /// What rain needs to know of a map.
+#[derive(Default)]
 pub struct Ground {
-    things: Things,
-    cover: OnceCell<Option<Arc<RainCover>>>,
-    has_sea: bool,
+    cover: Option<Arc<RainCover>>,
 }
 
 impl Ground {
-    pub fn new(things: Things, has_sea: bool) -> Self {
+    /// `shore`: of a map with a sea. Takes some hundredths of a second.
+    pub fn new(things: &Things, shore: Option<&Shore>) -> Self {
         Self {
-            things,
-            cover: OnceCell::new(),
-            has_sea,
+            cover: things.cover(shore),
         }
-    }
-
-    /// Makes it before the map is drawn: that takes long. `shore`: of the sea, if there is one.
-    pub fn prepare(&self, shore: Option<&Shore>) {
-        self.cover.get_or_init(|| self.things.cover(shore));
-    }
-
-    /// Made when the map is first drawn if nobody did before, because only the sea knows how
-    /// high the beach is.
-    fn cover(&self, ctx: &Context, water: WaterQuality) -> Option<Arc<RainCover>> {
-        let made = self.cover.get();
-        if made.is_none() {
-            let shore = ctx.water().and_then(|w| w.shore.clone());
-            // Not known before the second picture.
-            if shore.is_none() && self.has_sea && water != WaterQuality::Off {
-                return None;
-            }
-            let start = std::time::Instant::now();
-            let shore = shore.filter(|_| self.has_sea);
-            let cover = self.things.cover(shore.as_deref());
-            tracing::debug!(took = ?start.elapsed(), "made the cover from the rain");
-            return self.cover.get_or_init(|| cover).clone();
-        }
-        made.cloned().flatten()
     }
 
     /// Call before the water is drawn, whose waves follow. `night`: as for
@@ -113,7 +86,7 @@ impl Ground {
     pub fn show(&self, ctx: &mut Context, options: &GrassOptions, night: f32) {
         let shown = &options.weather;
         let numbers = &shown.numbers;
-        let cover = self.cover(ctx, options.scene.water);
+        let cover = self.cover.clone();
         let wind = shown.wind_direction() * (1.0 + 6.0 * numbers.wind * (1.0 + 0.4 * shown.gust));
         ctx.set_weather(Weather {
             rain: numbers.rain,
@@ -142,7 +115,7 @@ impl Ground {
 
     /// Whether there is a roof over somebody with ears here.
     pub fn has_roof(&self, ears: Vec3) -> bool {
-        let cover = self.cover.get().and_then(Option::as_ref);
+        let cover = self.cover.as_ref();
         cover.is_some_and(|cover| has_roof(cover, ears))
     }
 }

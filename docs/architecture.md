@@ -59,6 +59,7 @@ Each box is its own binary. PostgreSQL is the only infrastructure.
 
 ```
 crates/ids          the numeric ids, one type per kind of thing        (lead)
+crates/vfs          reading files that may stand in bundles, not on disk (lead)
 crates/story        stories: format, checks, interpreter. Pure.        (lead)
 crates/protocol     client <-> gateway wire types and codec          (lead)
 crates/rpc          generated gRPC code from proto/                  (lead)

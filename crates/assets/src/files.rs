@@ -20,6 +20,27 @@ use engine::{
 /// The bundles `--bundles` named, for every [`Files`] that is made after.
 static GIVEN: Mutex<Option<Arc<Bundles>>> = Mutex::new(None);
 
+/// Makes the folder `name` of a set of bundles stand at `at`, for what reads and
+/// lists its folder by itself (the interface, the effects, the game data): these
+/// read through `vfs`, and get their files from the bundles from now on. Nothing
+/// is written anywhere. False: the set has no such folder, and nothing was done.
+pub fn mount(bundles: &Path, name: &str, at: &Path) -> anyhow::Result<bool> {
+    let set = Bundles::open(bundles)
+        .with_context(|| format!("cannot open the bundles in {}", bundles.display()))?;
+    let files = set.below(name);
+    if files.is_empty() {
+        return Ok(false);
+    }
+    tracing::info!(name, files = files.len(), at = %at.display(), "read from the bundles");
+    let from = name.to_owned();
+    vfs::mount(
+        at,
+        files,
+        Arc::new(move |path: &str| set.read(&format!("{from}/{path}"))),
+    );
+    Ok(true)
+}
+
 /// The folder in a set of bundles that holds what was imported ahead of
 /// time: `mmo-bundle pack assets OUT --with import=.import`.
 const IMPORTED: &str = "import";
@@ -289,9 +310,9 @@ impl Reader {
         Ok(Arc::new(texture))
     }
 
-    /// For what still opens its files by itself: the library of the effects and
-    /// their pictures. The file counts as used. Such files have to be in the
-    /// folder; they are not looked for in bundles.
+    /// For what opens its files by itself: the library of the effects and their
+    /// pictures. The file counts as used. It is read through `vfs`: from the
+    /// folder, or from the bundles if [`mount`] made them stand there.
     pub fn path(&self, asset: &str) -> PathBuf {
         self.note(asset);
         self.files.file(asset)
@@ -418,7 +439,7 @@ mod tests {
         let files = files.map(|asset| (asset.clone(), assets.join(asset)));
         let out = std::env::temp_dir().join(format!("mmo-files-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&out);
-        bundle::pack(&files.collect(), &out).unwrap();
+        bundle::pack(&files.collect(), &Default::default(), &out).unwrap();
         let empty = out.join("assets");
         std::fs::create_dir_all(empty.join("models")).unwrap();
         let bundles = Arc::new(Bundles::open(&out).unwrap());

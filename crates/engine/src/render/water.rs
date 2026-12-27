@@ -8,12 +8,12 @@
 //! there is no fifth group, and meshes need them too.
 
 use std::sync::Arc;
-use std::thread::JoinHandle;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
+use super::ahead::Ahead;
 use super::gpu_timer::{GpuTimer, Pass};
 use super::sky::SkyPass;
 use super::stats::texture_bytes;
@@ -395,15 +395,12 @@ struct Parts {
     copies: Option<Copies>,
     /// Once there was water of the best quality.
     light: Option<WaterLight>,
-    /// The same, not used yet.
-    warm_light: Option<WaterLight>,
 }
 
 #[derive(Default)]
 pub(super) struct WaterPass {
     parts: Option<Parts>,
-    /// They are being made before they are needed.
-    warming: Option<JoinHandle<Parts>>,
+    ahead: Ahead<Parts>,
     /// What `water_model.wgsl` reads, and the map that was uploaded for it.
     shore: Option<(Arc<Shore>, u64)>,
     model: WaterModel,
@@ -421,32 +418,24 @@ pub(super) struct WaterPass {
 pub(super) type Layouts<'a> = [&'a wgpu::BindGroupLayout; 2];
 
 impl WaterPass {
-    /// Makes what water of this quality needs on another thread: the shaders take long.
-    pub fn warm_up(
+    /// Makes on a thread what is needed when water is first in view. `layouts`: of group 0,
+    /// 2 and 3.
+    pub fn make_ahead(
         &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        [globals, arriving, sky]: [&wgpu::BindGroupLayout; 3],
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        layouts: [&wgpu::BindGroupLayout; 3],
         quality: WaterQuality,
     ) {
-        if quality == WaterQuality::Off || self.parts.is_some() || self.warming.is_some() {
+        if self.parts.is_some() || quality == WaterQuality::Off {
             return;
         }
-        let (device, queue) = (device.clone(), queue.clone());
-        let layouts = [globals.clone(), arriving.clone(), sky.clone()];
-        self.warming = Some(std::thread::spawn(move || {
+        let (device, queue, layouts) = (device.clone(), queue.clone(), layouts.map(Clone::clone));
+        self.ahead.begin(move || {
             let mut parts = Parts::new(&device, &queue, layouts.each_ref());
             parts.ensure_pipeline(&device, quality);
             parts.ensure_inland_pipeline(&device, quality);
-            if quality == WaterQuality::High {
-                parts.warm_light = Some(parts.new_light(&device, &layouts[2]));
-            }
             parts
-        }));
-    }
-
-    pub fn is_warm(&self) -> bool {
-        self.warming.as_ref().is_none_or(JoinHandle::is_finished)
+        });
     }
 
     /// Call before anything of the frame is drawn: what gets wet needs it too.
@@ -507,20 +496,16 @@ impl WaterPass {
             return false;
         }
         self.quality = water.quality;
-        if let Some(warming) = self.warming.take() {
-            // If it failed, it fails again below, where it is seen.
-            self.parts = warming.join().ok();
-        }
-        let parts = self
-            .parts
-            .get_or_insert_with(|| Parts::new(device, queue, [globals, arriving, sky.layout()]));
+        let parts = self.parts.get_or_insert_with(|| {
+            let make = || Parts::new(device, queue, [globals, arriving, sky.layout()]);
+            self.ahead.take_or(make)
+        });
         parts.ensure_pipeline(device, water.quality);
         if let Some(inland) = inland {
             parts.ensure_inland(device, water.quality, inland);
         }
         if self.gathers && parts.light.is_none() {
-            let light = parts.warm_light.take();
-            let light = light.unwrap_or_else(|| parts.new_light(device, sky.layout()));
+            let light = parts.new_light(device, sky.layout());
             sky.set_water_light(device, light.texture().create_view(&Default::default()));
             parts.light = Some(light);
         }
@@ -882,7 +867,6 @@ impl Parts {
             lids: lid_buffer(device, 4096),
             copies: None,
             light: None,
-            warm_light: None,
         }
     }
 

@@ -6,12 +6,11 @@
 //! Nothing of this exists before the game has set a [`Weather`] that needs it, and
 //! there is no pass while there is neither rain nor a bolt.
 
-use std::thread::JoinHandle;
-
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec2, DVec3, Vec2, Vec3};
 use wgpu::util::DeviceExt;
 
+use super::ahead::Ahead;
 use super::gpu_timer::{GpuTimer, Pass};
 use super::sky::SkyPass;
 use super::targets::{Targets, DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
@@ -157,8 +156,7 @@ struct Pipelines {
 #[derive(Default)]
 pub(super) struct RainPass {
     made: Option<Pipelines>,
-    /// They are being made before they are needed.
-    warming: Option<JoinHandle<Pipelines>>,
+    ahead: Ahead<Pipelines>,
     drift: Drift,
     drops: u32,
     splashes: u32,
@@ -178,26 +176,22 @@ pub(super) struct Layouts<'a> {
 }
 
 impl RainPass {
-    /// Makes what rain needs on another thread: the shaders take long.
-    pub fn warm_up(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, layouts: &Layouts) {
-        if self.made.is_some() || self.warming.is_some() {
+    /// Makes on a thread what is needed when it first rains, or could.
+    pub fn make_ahead(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, layouts: &Layouts) {
+        if self.made.is_some() {
             return;
         }
         let (device, queue) = (device.clone(), queue.clone());
-        let globals = layouts.globals.clone();
-        let (arriving, sky) = (layouts.arriving.clone(), layouts.sky.clone());
-        self.warming = Some(std::thread::spawn(move || {
+        let layouts = [layouts.globals, layouts.arriving, layouts.sky].map(Clone::clone);
+        self.ahead.begin(move || {
+            let [globals, arriving, sky] = &layouts;
             let layouts = Layouts {
-                globals: &globals,
-                arriving: &arriving,
-                sky: &sky,
+                globals,
+                arriving,
+                sky,
             };
             Pipelines::new(&device, &queue, &layouts)
-        }));
-    }
-
-    pub fn is_warm(&self) -> bool {
-        self.warming.as_ref().is_none_or(JoinHandle::is_finished)
+        });
     }
 
     pub fn buffer_bytes(&self) -> u64 {
@@ -249,9 +243,8 @@ impl RainPass {
         let needed = self.drops > 0 || self.has_bolt || self.has_distant;
         // With a cover rain will come some day: better now than when it does.
         if self.made.is_none() && (needed || weather.cover.is_some()) {
-            // If it failed, it fails again here, where it is seen.
-            let warm = self.warming.take().and_then(|warming| warming.join().ok());
-            self.made = Some(warm.unwrap_or_else(|| Pipelines::new(device, queue, layouts)));
+            let make = || Pipelines::new(device, queue, layouts);
+            self.made = Some(self.ahead.take_or(make));
         }
         if !needed {
             self.drift.clock = None;

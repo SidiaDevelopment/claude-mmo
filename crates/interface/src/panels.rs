@@ -436,7 +436,7 @@ impl Library {
             let path = folder
                 .as_ref()
                 .map(|f| f.join(format!("{}.json", panel.name)));
-            let file = ScreenFile::open(path.filter(|p| p.exists()), panel.built_in());
+            let file = ScreenFile::open(path.filter(|p| vfs::exists(p)), panel.built_in());
             (file, frame)
         });
         *shown = frame;

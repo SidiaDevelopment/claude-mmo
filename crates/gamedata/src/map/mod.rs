@@ -57,12 +57,12 @@ pub fn is_key(key: &str) -> bool {
 }
 
 fn read(path: &Path) -> Result<String, String> {
-    std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+    vfs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 
 /// A picture that a map may have.
 fn picture(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    match std::fs::read(path) {
+    match vfs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("cannot read {}: {e}", path.display())),
@@ -77,12 +77,12 @@ fn files_below(folder: &Path, ending: &str) -> Result<Vec<PathBuf>, String> {
 
 /// The files with this ending in a folder, by name. None if there is no such folder.
 fn files(folder: &Path, ending: &str) -> Result<Vec<PathBuf>, String> {
-    let entries = match std::fs::read_dir(folder) {
+    let entries = match vfs::read_dir(folder) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(format!("cannot read {}: {e}", folder.display())),
     };
-    let paths = entries.filter_map(|e| e.ok().map(|e| e.path()));
+    let paths = entries.into_iter().map(|(path, _)| path);
     let mut paths: Vec<PathBuf> = paths
         .filter(|p| p.extension().is_some_and(|x| x == ending))
         .collect();

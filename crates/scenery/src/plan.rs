@@ -1,17 +1,19 @@
 //! The ground of a map and what grows and lies on it without being a thing of the map: all
 //! that follows from rules. Needs no window. The same on every client.
 
-use engine::{Mat4, MeshData, Vec2};
+use engine::{Mat4, Vec2};
 use gamedata::map::look::{Beyond, Border};
 use gamedata::MapDef;
 
 use super::dressing::{self, Placed};
-use super::ground::Floor;
+use super::forest;
+#[cfg(test)]
+use super::ground::{self, Floor};
 use super::land::Land;
 use super::layout::Layout;
-use super::parallel::joined;
-use super::props::{Prop, Textures};
-use super::{forest, ground};
+use super::props::Prop;
+#[cfg(test)]
+use super::props::Textures;
 
 /// Ground and forest continue this far outside the playable area.
 pub const SURROUNDINGS: f32 = 70.0;
@@ -40,55 +42,52 @@ pub struct Object {
     pub light: f32,
 }
 
+/// All of it at once.
+#[cfg(test)]
 pub struct Plan {
     pub objects: Vec<Object>,
-    /// The near ground and the one around it.
-    pub grounds: Vec<MeshData>,
-    /// Where they are.
+    /// Of the near ground and the one around it.
     pub floors: Vec<Floor>,
     /// Drawn while the player has switched off the grass.
     pub tufts: Vec<Object>,
 }
 
+#[cfg(test)]
 impl Plan {
     pub fn new(map: &MapDef, layout: &Layout, textures: &Textures) -> Self {
-        let (grounds, (objects, tufts)) = std::thread::scope(|scope| {
-            let objects = scope.spawn(|| Self::objects(map, layout));
-            let grounds = ground::create(textures, map, layout, SURROUNDINGS);
-            (grounds, joined(objects))
-        });
-        let (grounds, floors) = grounds.into_iter().map(|g| (g.mesh, g.floor)).unzip();
+        let grounds = ground::create(textures, map, layout, SURROUNDINGS);
+        let floors = grounds.into_iter().map(|g| g.floor).collect();
+        let (objects, tufts) = objects(map, layout);
         Self {
             objects,
-            grounds,
             floors,
             tufts,
         }
     }
+}
 
-    /// What stands and grows there, and the tufts.
-    pub fn objects(map: &MapDef, layout: &Layout) -> (Vec<Object>, Vec<Object>) {
-        let mut objects = Vec::new();
-        let mut add = |role: Role, placed: &[Placed]| {
-            let there = placed.iter().map(|p| object(&layout.land, role, p));
-            objects.extend(there.filter(|o| layout.keeps(o)));
-        };
-        let look = &map.scene.look;
-        if look.border == Border::Fence {
-            add(Role::Fence, &dressing::fence(map, layout));
-        }
-        if look.beyond == Beyond::Forest {
-            let rocks = dressing::rocks_beyond(map, layout, SURROUNDINGS * 0.6);
-            add(Role::Beyond, &rocks);
-            add(Role::Forest, &forest::plant(map, layout, SURROUNDINGS));
-        }
-        let plants = dressing::plants(map, layout, PLANTS_BEYOND);
-        add(Role::Plant, &plants.green);
-        let tufts = plants.tufts.iter();
-        let tufts = tufts.map(|p| object(&layout.land, Role::Plant, p));
-        let tufts = tufts.filter(|o| layout.keeps(o)).collect();
-        (objects, tufts)
+/// What stands and grows there, and the tufts.
+pub fn objects(map: &MapDef, layout: &Layout) -> (Vec<Object>, Vec<Object>) {
+    let mut objects = Vec::new();
+    let mut add = |role: Role, placed: &[Placed]| {
+        let there = placed.iter().map(|p| object(&layout.land, role, p));
+        objects.extend(there.filter(|o| layout.keeps(o)));
+    };
+    let look = &map.scene.look;
+    if look.border == Border::Fence {
+        add(Role::Fence, &dressing::fence(map, layout));
     }
+    if look.beyond == Beyond::Forest {
+        let rocks = dressing::rocks_beyond(map, layout, SURROUNDINGS * 0.6);
+        add(Role::Beyond, &rocks);
+        add(Role::Forest, &forest::plant(map, layout, SURROUNDINGS));
+    }
+    let plants = dressing::plants(map, layout, PLANTS_BEYOND);
+    add(Role::Plant, &plants.green);
+    let tufts = plants.tufts.iter();
+    let tufts = tufts.map(|p| object(&layout.land, Role::Plant, p));
+    let tufts = tufts.filter(|o| layout.keeps(o)).collect();
+    (objects, tufts)
 }
 
 pub fn object(land: &Land, role: Role, placed: &Placed) -> Object {

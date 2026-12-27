@@ -9,6 +9,7 @@ description = "Small reusable 3D client engine (window, input, renderer, egui). 
 workspace = true
 
 [dependencies]
+vfs.workspace = true
 # egui-wgpu 0.38 requires wgpu 30 and egui-winit 0.38 requires winit 0.30:
 # these five versions move together.
 egui = { version = "0.38.1", features = ["default_fonts", "monochrome_emoji_fonts"] }

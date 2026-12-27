@@ -13,7 +13,7 @@ use crate::audio::{Audio, Sound};
 use crate::lights::LightSystem;
 use crate::particles::ParticleSystem;
 use crate::post::PostSettings;
-use crate::render::{DrawList, GrassList, Loader, Renderer, Scene, ScreenshotDone};
+use crate::render::{DrawList, GrassList, Renderer, Scene, ScreenshotDone};
 use crate::time::FixedTimestep;
 use crate::ui_focus::UiFocus;
 use crate::{
@@ -254,28 +254,6 @@ impl Context {
         self.create_mesh(&load_gltf(path)?)
     }
 
-    /// Makes on other threads what water, clouds and rain of this quality need. Otherwise the
-    /// first frame that shows them does, and takes a few hundred milliseconds. Such a frame
-    /// also waits if it comes before [`is_warm`](Self::is_warm).
-    pub fn warm_up(
-        &mut self,
-        water: crate::WaterQuality,
-        clouds: crate::CloudQuality,
-        rain: crate::RainQuality,
-    ) {
-        self.renderer.warm_up(water, clouds, rain);
-    }
-
-    /// Whether everything is made that [`warm_up`](Self::warm_up) began.
-    pub fn is_warm(&self) -> bool {
-        self.renderer.is_warm()
-    }
-
-    /// For uploading from other threads while the game goes on drawing.
-    pub fn loader(&self) -> Loader {
-        self.renderer.loader()
-    }
-
     /// Uploads a mesh. Do this once and keep the [`Mesh`], not every frame.
     pub fn create_mesh(&self, data: &MeshData) -> Result<Mesh, ModelError> {
         self.renderer.create_mesh(data)
@@ -286,6 +264,20 @@ impl Context {
     /// model, not per character.
     pub fn load_animated_model(&self, path: impl AsRef<Path>) -> Result<AnimatedModel, ModelError> {
         self.create_animated_model(&load_animated_gltf(path)?)
+    }
+
+    /// For a thread that loads: a mesh is prepared for longer than it is uploaded, the more
+    /// so the first time, when its textures are compressed. Grass can be made with it too.
+    pub fn uploads(&self) -> crate::Uploads {
+        self.renderer.uploads()
+    }
+
+    /// Water, clouds and rain need something that is only made when they are first drawn,
+    /// which takes some tenths of a second altogether. This has it made on threads now, for
+    /// whoever will show a landscape in a moment and must not stop for it. `water`: how it
+    /// is going to be drawn.
+    pub fn make_ahead(&mut self, water: crate::WaterQuality) {
+        self.renderer.make_ahead(water);
     }
 
     /// Uploads an animated model that was loaded before, for example on

@@ -296,6 +296,7 @@ dependencies = [
  "engine",
  "png",
  "tracing",
+ "vfs",
 ]
 
 [[package]]
@@ -805,6 +806,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "vfs",
  "vfx",
 ]
 
@@ -1418,6 +1420,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
+ "vfs",
  "wgpu",
  "winit",
 ]
@@ -1762,6 +1765,7 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "tracing",
+ "vfs",
 ]
 
 [[package]]
@@ -2340,6 +2344,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "uuid",
+ "vfs",
 ]
 
 [[package]]
@@ -2393,6 +2398,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "vfs",
 ]
 
 [[package]]
@@ -5831,6 +5837,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
+name = "vfs"
+version = "0.1.0"
+
+[[package]]
 name = "vfx"
 version = "0.1.0"
 dependencies = [
@@ -5840,6 +5850,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
+ "vfs",
 ]
 
 [[package]]

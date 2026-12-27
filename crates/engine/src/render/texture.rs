@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError, Weak};
 
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::{DeviceExt, TextureDataOrder};
@@ -134,18 +134,11 @@ pub(super) struct Textures {
     blocks: bool,
     /// How many of the largest versions of a picture are left out.
     skip: AtomicU32,
-    /// Both by a hash of the contents.
+    /// Both by a hash of the contents. Threads put things here too, so neither is locked
+    /// while a picture is made, which can take most of a second.
     known: Mutex<HashMap<u64, Weak<GpuTexture>>>,
     pictures: Mutex<HashMap<u64, Weak<Picture>>>,
 }
-
-/// What is known by its key, without what is gone.
-fn living<T>(all: &Mutex<HashMap<u64, Weak<T>>>) -> MutexGuard<'_, HashMap<u64, Weak<T>>> {
-    let mut all = all.lock().unwrap_or_else(PoisonError::into_inner);
-    all.retain(|_, one| one.strong_count() > 0);
-    all
-}
-
 impl Textures {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         // Displacement reads heights for each vertex.
@@ -429,7 +422,8 @@ impl Textures {
             pictures.iter().for_each(|p| p.id.hash(h));
             settings.as_ref().map(bytemuck::bytes_of).hash(h);
         });
-        let mut known = living(&self.known);
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        known.retain(|_, texture| texture.strong_count() > 0);
         let entry = known.entry(key).or_default();
         if let Some(texture) = entry.upgrade() {
             return Some(texture);
@@ -457,11 +451,10 @@ impl Textures {
         // What is kept has all of its versions.
         let (kept, compress) = kept_key(key, &how, self.blocks);
         let key = hash(|h| (kept, skip).hash(h));
-        let known = living(&self.pictures).get(&key).and_then(Weak::upgrade);
-        if let Some(picture) = known {
+        let pictures = || self.pictures.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(picture) = pictures().get(&key).and_then(Weak::upgrade) {
             return picture;
         }
-        // Nobody else has to wait meanwhile: a frame may need another picture.
         let make = || {
             let mut mips = make();
             if !how.mipmaps {
@@ -475,12 +468,18 @@ impl Textures {
             None => make(),
         };
         mips.skip(skip);
-        let new = Picture::new(device, queue, &mips, format, self.memory.clone());
-        let mut pictures = living(&self.pictures);
+        let new = Arc::new(Picture::new(
+            device,
+            queue,
+            &mips,
+            format,
+            self.memory.clone(),
+        ));
+        let mut pictures = pictures();
+        pictures.retain(|_, picture| picture.strong_count() > 0);
         let entry = pictures.entry(key).or_default();
-        // Another thread may have been faster. Then there is still only one.
+        // Another thread may have made the same meanwhile: one of them is enough.
         entry.upgrade().unwrap_or_else(|| {
-            let new = Arc::new(new);
             *entry = Arc::downgrade(&new);
             new
         })

@@ -29,11 +29,12 @@ mod tree;
 mod view;
 mod walk;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
-use assets::Files;
+use assets::laps::timed;
+use assets::{Files, Loading, Progress};
 use engine::egui::{self, vec2, Align, Color32, Id, Key, Layout, Modifiers, RichText, Ui};
 use engine::{Context, Vec3};
 use gamedata::map::edit::{self, tidy, Entry, MapEdit};
@@ -42,7 +43,6 @@ use gamedata::map::problem::At;
 use ids::AssetId;
 use scenery::clock::TimeOfDay;
 use scenery::grass::GrassOptions;
-use scenery::props::Props;
 use scenery::scene::{Eyes, Workshop};
 
 use crate::effects::Room;
@@ -58,7 +58,7 @@ use names::Lists;
 use overlay::Overlays;
 pub use script::MapOptions;
 use script::Script;
-use stage::Stage;
+use stage::{Coming, Stage};
 use store::{Found, Store};
 use thumbs::Thumbs;
 
@@ -158,9 +158,11 @@ pub struct Maps {
     /// The key of the map that is shown.
     open: String,
     stages: HashMap<String, Stage>,
+    /// That of the map that is shown, by its key, while it is not there yet.
+    coming: Option<(String, Coming)>,
     workshop: Option<Workshop>,
-    /// The scene was announced to take a moment, so that it can be made now.
-    announced: bool,
+    /// The renderer was told that there will be a landscape.
+    is_expected: bool,
     thumbs: Option<Thumbs>,
 
     tool: Tool,
@@ -195,7 +197,8 @@ pub struct Maps {
     go_to: Option<(String, [f32; 2])>,
     /// A map that was made or gone to, for the tabs.
     opened: Option<PathBuf>,
-    started: Instant,
+    /// Pictures that a script wants of the window as it is.
+    pictures: Vec<PathBuf>,
     /// Where components are worked on, once one was opened. It is shown instead of the maps
     /// while [`Self::is_at_bench`].
     bench: Option<Box<Maps>>,
@@ -209,16 +212,31 @@ pub struct Maps {
     /// Who walks, once it was read. The second: it cannot be.
     player: Option<character::body::PlayerModel>,
     no_player: bool,
+    player_comes: Option<Loading<character::body::Made>>,
+}
+
+/// All maps as they were read from their files, which any thread can do.
+pub struct Read {
+    store: Store,
+    lists: Lists,
+}
+
+impl Read {
+    /// `data`: the folder of the game data.
+    pub fn new(data: &Path, assets: Option<&Path>) -> Result<Self, String> {
+        let store = Store::load(data)?;
+        let lists = Lists::of(&store, assets);
+        Ok(Self { store, lists })
+    }
 }
 
 impl Maps {
     /// `data`: the folder of the game data.
     pub fn new(data: &Path, assets: Option<PathBuf>) -> Result<Self, String> {
-        Ok(Self::with(Store::load(data)?, assets))
+        Ok(Self::of(Read::new(data, assets.as_deref())?, assets))
     }
 
-    fn with(store: Store, assets: Option<PathBuf>) -> Self {
-        let lists = Lists::of(&store, assets.as_deref());
+    pub fn of(Read { store, lists }: Read, assets: Option<PathBuf>) -> Self {
         let room = Room::whole(1920.0, 1080.0);
         let thumbs = assets.clone().map(|assets| {
             let file = crate::session::file(&assets);
@@ -231,8 +249,9 @@ impl Maps {
             lists,
             store,
             stages: HashMap::new(),
+            coming: None,
             workshop: None,
-            announced: false,
+            is_expected: false,
             thumbs,
             assets,
             tool: Tool::Move,
@@ -260,7 +279,7 @@ impl Maps {
             script: None,
             go_to: None,
             opened: None,
-            started: Instant::now(),
+            pictures: Vec::new(),
             bench: None,
             is_at_bench: false,
             edit: None,
@@ -268,6 +287,7 @@ impl Maps {
             walk: None,
             player: None,
             no_player: false,
+            player_comes: None,
         }
     }
 
@@ -287,7 +307,9 @@ impl Maps {
 
     /// Pictures wait until the scene is there and the script has ended.
     pub fn is_ready(&self) -> bool {
+        let shows = self.at_work().is_none() && self.doc().is_some();
         self.script.as_ref().is_none_or(Script::is_done)
+            && !(shows && self.is_busy())
             && self.bench.as_ref().is_none_or(|bench| bench.is_ready())
     }
 
@@ -315,6 +337,45 @@ impl Maps {
 
     fn stage(&self) -> Option<&Stage> {
         self.stages.get(&self.open)
+    }
+
+    /// Nothing is being dragged or held over the map.
+    fn is_resting(&self) -> bool {
+        !self.doc().is_some_and(Doc::in_gesture) && self.ghost.is_none()
+    }
+
+    /// Whether something of the map that is shown is still being worked out.
+    fn is_busy(&self) -> bool {
+        let drawn = self.assets.is_some();
+        let waits = match self.stage() {
+            Some(stage) => stage.is_busy(drawn, self.is_resting()),
+            None => drawn && self.coming.is_some(),
+        };
+        let walker = self.walk.is_some() && self.player.is_none() && !self.no_player;
+        waits || drawn && walker
+    }
+
+    /// What is being made of the picture of the map, while it is.
+    fn loading(&self) -> Option<Progress> {
+        self.assets.as_ref()?;
+        let begins = Progress {
+            what: "Map",
+            ..Progress::default()
+        };
+        let Some(stage) = self.stage() else {
+            return self.coming.is_some().then_some(begins);
+        };
+        let progress = stage.progress()?;
+        let is_said = !progress.what.is_empty();
+        Some(if is_said { progress } else { begins })
+    }
+
+    /// A picture of the window that a script wants now.
+    pub fn take_picture(&mut self) -> Option<PathBuf> {
+        if let Some(bench) = self.at_work_mut() {
+            return bench.take_picture();
+        }
+        self.pictures.pop()
     }
 
     pub fn current_path(&self) -> Option<PathBuf> {
@@ -373,6 +434,12 @@ impl Maps {
             fresh.revision = doc.revision + 1;
             fresh.view = doc.view;
             *doc = fresh;
+            let key = doc.key().to_owned();
+            // Nobody waits for a picture that is only half there.
+            if self.stages.get(&key).is_some_and(Stage::is_building) {
+                self.stages.remove(&key);
+            }
+            self.coming.take_if(|(of, _)| *of == key);
         }
     }
 
@@ -549,11 +616,24 @@ impl Maps {
     }
 
     /// What is said at the bottom.
-    pub fn told(&self) -> &str {
+    pub fn told(&self) -> Cow<'_, str> {
         if let Some(bench) = self.at_work() {
             return bench.told();
         }
-        self.store.doing().unwrap_or(&self.note)
+        if let Some(doing) = self.store.doing() {
+            return doing.into();
+        }
+        match (self.loading(), self.doc()) {
+            (Some(Progress { what, done, of }), Some(doc)) => {
+                let name = &doc.map.name;
+                if of > 0 {
+                    format!("Loading {name}: {what} {done} of {of}").into()
+                } else {
+                    format!("Loading {name}: {what}").into()
+                }
+            }
+            _ => self.note.as_str().into(),
+        }
     }
 
     /// Shows an entry of a map: chooses it and looks at it.
@@ -568,7 +648,7 @@ impl Maps {
             self.open_path(&path);
             self.opened = Some(path);
             // It may never have been looked at.
-            self.follow();
+            self.now();
         }
         if let Some(item) = item {
             self.store.docs[index].choose(vec![item]);
@@ -581,7 +661,7 @@ impl Maps {
     fn finish_change(&mut self) {
         self.drag = None;
         if let Some(doc) = self.doc_mut() {
-            doc.rest();
+            timed("rest", || doc.rest());
         }
         self.follow_grass();
     }
@@ -603,7 +683,9 @@ impl Maps {
             return;
         }
         let components = &self.store.base.components;
-        let ground = acts::grass_after(&painted, &was, &doc.map, components);
+        let ground = timed("bare", || {
+            acts::grass_after(&painted, &was, &doc.map, components)
+        });
         if let Some(ground) = ground {
             let ground = gamedata::map::pictures::Pictures {
                 painted: Some(ground.into()),
@@ -972,8 +1054,11 @@ impl Maps {
         if let Some(bench) = self.at_work_mut() {
             bench.begin(ctx);
             let (leaves, edit) = (bench.leaves.take(), bench.edit.take());
+            let script = bench.script.take_if(|_| leaves.is_some());
             self.saved |= std::mem::take(&mut bench.saved);
             if let Some((map, item)) = leaves {
+                // A script goes on where it leads.
+                self.script = script;
                 self.go_to_bench(false);
                 // Also when it is the one that was shown last.
                 self.opened = self
@@ -1001,15 +1086,15 @@ impl Maps {
             }
             if outside.components {
                 self.workshop = None;
-                self.stages.clear();
+                self.stages.values_mut().for_each(Stage::outdated);
                 if let Some(thumbs) = &mut self.thumbs {
                     thumbs.forget();
                 }
             } else if outside.pictures {
-                self.stages.clear();
+                self.stages.values_mut().for_each(Stage::outdated);
             }
         }
-        let busy = self.store.keep_checked() || self.store.doing().is_some();
+        let busy = timed("check", || self.store.keep_checked()) || self.store.doing().is_some();
         let plays = self.play(ctx.input(|input| input.stable_dt));
         let drawing = self.thumbs.as_mut().is_some_and(|t| t.collect(ctx));
         if busy || drawing || plays {
@@ -1045,28 +1130,61 @@ impl Maps {
         let Some(index) = self.index() else {
             return;
         };
+        let resting = self.is_resting();
         let doc = &self.store.docs[index];
         match self.stages.get_mut(&self.open) {
-            Some(stage) => {
-                let resting = !doc.in_gesture() && self.ghost.is_none();
-                stage.follow(&self.store, doc, self.ghost.as_ref(), resting);
-            }
-            None => {
-                if let Some(stage) = Stage::new(&self.store, doc) {
-                    self.stages.insert(self.open.clone(), stage);
-                }
-            }
+            Some(stage) => stage.follow(&self.store, doc, self.ghost.as_ref(), resting),
+            None => self.await_stage(index, false),
         }
         if self.store.docs[index].view.is_none() {
-            let map = &self.store.docs[index].map;
-            let height = self.stages.get(&self.open).map_or(0.0, |stage| {
-                stage.height(
-                    (map.min[0] + map.max[0]) / 2.0,
-                    (map.min[1] + map.max[1]) / 2.0,
-                )
-            });
+            let doc = &self.store.docs[index];
+            let map = &doc.map;
+            let middle = [0, 1].map(|i| (map.min[i] + map.max[i]) / 2.0);
+            let terrain = doc.ground.terrain.as_deref();
+            let height = gamedata::map::place::ground(terrain, middle);
             let view = View::of_map(map.min, map.max, height, &self.room);
             self.store.docs[index].view = Some(view);
+        }
+    }
+
+    /// The stage of a map that was not shown yet is worked out by a thread.
+    fn await_stage(&mut self, index: usize, wait: bool) {
+        let doc = &self.store.docs[index];
+        let is_this = |(key, coming): &(String, Coming)| *key == self.open && coming.is_of(doc);
+        if !self.coming.as_ref().is_some_and(is_this) {
+            self.coming = Some((self.open.clone(), Coming::new(&self.store, doc)));
+        }
+        let done = self.coming.as_ref().map(|(_, coming)| coming.done(wait));
+        if let Some(Ok(Some(stage))) = done {
+            self.stages.insert(self.open.clone(), stage);
+            self.coming = None;
+        }
+    }
+
+    /// The same as [`Self::follow`], and waits until all that is known of the map is that
+    /// of now, down to what blocks. Takes some hundredths of a second if it is not.
+    fn now(&mut self) {
+        self.follow();
+        let Some(index) = self.index() else {
+            return;
+        };
+        if self.stage().is_none() {
+            self.await_stage(index, true);
+        }
+        if let Some(stage) = self.stages.get_mut(&self.open) {
+            stage.follow_now(&self.store, &self.store.docs[index]);
+        }
+    }
+
+    /// For tests that are not about what happens in between: waits until nothing is worked
+    /// out any more, where the window would only go on.
+    #[cfg(test)]
+    fn catch_up(&mut self) {
+        if let Some(bench) = self.at_work_mut() {
+            return bench.catch_up();
+        }
+        if self.is_resting() {
+            self.now();
         }
     }
 
@@ -1181,6 +1299,7 @@ impl Maps {
     /// Pictures of the ground for a map whose paths follow from its portals: at first it
     /// looks the same.
     fn paint_by_hand(&mut self) {
+        self.now();
         let Some(stage) = self.stage() else {
             return;
         };
@@ -1663,7 +1782,11 @@ impl Maps {
     /// Brings the picture up to date. Call it before the panels.
     pub fn prepare(&mut self, ctx: &mut Context) {
         if let Some(bench) = self.at_work_mut() {
-            return bench.prepare(ctx);
+            bench.prepare(ctx);
+            if !bench.stage().is_some_and(Stage::is_building) {
+                self.load_on(ctx);
+            }
+            return;
         }
         self.pace.add(ctx.frame_dt());
         if self.script.is_some() {
@@ -1672,34 +1795,38 @@ impl Maps {
         }
         self.follow();
         self.prepare_walk(ctx);
-        let resting = !self.doc().is_some_and(Doc::in_gesture) && self.ghost.is_none();
+        let resting = self.is_resting();
         let Some(assets) = &self.assets else {
             return;
         };
-        let Some(stage) = self.stages.get_mut(&self.open) else {
-            return;
-        };
-        let builds = stage.will_build(resting);
-        // The window says first that it takes a moment.
-        if builds && !std::mem::replace(&mut self.announced, true) {
-            return;
+        if !std::mem::replace(&mut self.is_expected, true) {
+            ctx.make_ahead(GrassOptions::default().scene.water);
         }
-        self.announced = false;
-        if self.workshop.is_none() {
-            match Props::load(ctx, &Files::new(assets)) {
-                Ok(mut props) => {
-                    // To find under the mouse what is there.
-                    props.models.shapes = true;
-                    self.workshop = Some(Workshop::new(props));
-                }
-                Err(error) => {
-                    stage.problem = Some(format!("{error:#}"));
-                    return;
-                }
+        let workshop = self
+            .workshop
+            .get_or_insert_with(|| Workshop::new(Files::new(assets)));
+        if let Some(stage) = self.stages.get_mut(&self.open) {
+            stage.pass(self.script.is_none().then(|| ctx.frame_dt()));
+            stage.show(ctx, workshop, resting);
+            if stage.is_building() {
+                return;
             }
         }
-        if let Some(workshop) = &self.workshop {
-            stage.show(ctx, workshop, resting);
+        self.load_on(ctx);
+    }
+
+    /// Goes on with pictures of maps that are not shown now.
+    pub fn load_on(&mut self, ctx: &Context) {
+        let workshop = match &mut self.bench {
+            Some(bench) if self.is_at_bench => &mut bench.workshop,
+            _ => &mut self.workshop,
+        };
+        let Some(workshop) = workshop else {
+            return;
+        };
+        let mut begun = self.stages.values_mut().filter(|stage| stage.is_building());
+        if let Some(stage) = begun.next() {
+            stage.go_on(ctx, workshop);
         }
     }
 
@@ -1729,9 +1856,6 @@ impl Maps {
         let Some(stage) = self.stages.get(&self.open) else {
             return;
         };
-        let Some(scenery) = stage.scenery() else {
-            return;
-        };
         let eye = self.lens.camera.position;
         let above = eye.y - stage.height(eye.x, eye.z);
         let eyes = match &self.walk {
@@ -1758,8 +1882,14 @@ impl Maps {
         if !self.grass {
             grass.level = scenery::grass::GrassLevel::Off;
         }
-        let time = self.started.elapsed().as_secs_f64();
-        scenery.draw_for(ctx, eyes, grass, time);
+        let Some(scenery) = stage.scenery() else {
+            if let Some(workshop) = self.workshop.as_ref().filter(|_| stage.is_building()) {
+                workshop.draw_sky(ctx, &stage.def, eyes.reach, &grass);
+            }
+            return;
+        };
+        let time = stage.sea();
+        timed("scene", || scenery.draw_for(ctx, eyes, grass, time));
         if let (Some(walk), Some(player)) = (&mut self.walk, &self.player) {
             walk.draw(ctx, scenery.land(), player);
         }

@@ -186,7 +186,7 @@ fn covering(picture: egui::Vec2, window: egui::Vec2) -> egui::Rect {
 
 /// A picture that cannot be read is as good as none.
 fn last_picture(egui: &egui::Context, file: &std::path::Path) -> Option<egui::TextureHandle> {
-    let bytes = std::fs::read(file).ok()?;
+    let bytes = vfs::read(file).ok()?;
     let (width, height, pixels) = assets::decode_png(&bytes)
         .inspect_err(|error| tracing::warn!("{}: {error:#}", file.display()))
         .ok()?;

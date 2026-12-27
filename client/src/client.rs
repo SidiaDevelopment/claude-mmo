@@ -186,7 +186,7 @@ impl Client {
         }
         let mut reached = Vec::new();
         if waits {
-            if let Some(built) = sceneries.serve(ctx, true) {
+            if let Some(built) = sceneries.serve(ctx, None) {
                 let (_, scenery) = built.context("loading the world")?;
                 // As if the flight had begun with the engine's clock.
                 backdrop.arrive(scenery, 0.0);
@@ -197,7 +197,7 @@ impl Client {
         let models = Models::new(ctx, &assets, &data).context("loading the models")?;
         let vfx = Vfx::load(ctx, assets.reader());
         let scene = &chosen.graphics.scene;
-        ctx.warm_up(scene.water, scene.clouds, scene.rain);
+        ctx.make_ahead(scene.water);
         laps.done("vfx");
         Ok(Self {
             assets,
@@ -515,8 +515,7 @@ impl Client {
         };
         let egui = ctx.egui();
         // Drawn before that the map would hold up the frame, and the intro with it.
-        let warm = ctx.is_warm();
-        let ready = warm && self.backdrop.wanted().is_none();
+        let ready = self.backdrop.wanted().is_none();
         let goes_on = intro.advance(ctx.frame_dt(), ready);
         if goes_on && !self.quitting {
             // Before it is seen: its first frames take longest.
@@ -879,7 +878,9 @@ impl Client {
             let (last, longest) = self.pace.unwrap_or((Instant::now(), Duration::ZERO));
             self.pace = Some((Instant::now(), longest.max(last.elapsed())));
         }
-        let Some(built) = self.sceneries.serve(ctx, self.waits) else {
+        // The thread asks for next to nothing.
+        let budget = (!self.waits).then_some(Duration::ZERO);
+        let Some(built) = self.sceneries.serve(ctx, budget) else {
             return;
         };
         if let Some((_, longest)) = self.pace.take() {

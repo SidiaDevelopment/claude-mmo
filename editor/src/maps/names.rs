@@ -176,7 +176,7 @@ pub fn kind(entry: &Entry) -> &'static str {
 }
 
 /// What can be chosen from lists: with name and key.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Lists {
     pub monsters: Vec<Thing>,
     pub npcs: Vec<Thing>,

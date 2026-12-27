@@ -272,14 +272,13 @@ impl ShoreScene {
     /// Whether a thing is drawn here, and not with the others. One that was moved since is
     /// not.
     pub fn draws(&self, thing: &Placed) -> bool {
-        if !self.made_of.iter().any(|known| is_same(known, thing)) {
-            return false;
-        }
-        match thing.behaviour {
+        let could = match thing.behaviour {
             Some(Behaviour::Pier) => true,
             Some(Behaviour::Boat) => is_afloat(thing, self.water.level),
             _ => false,
-        }
+        };
+        // Compared last: this is asked about every thing of a map in every picture of a drag.
+        could && self.made_of.iter().any(|known| is_same(known, thing))
     }
 
     pub fn roof(&self) -> Option<(Arc<MeshData>, Mat4)> {
@@ -336,6 +335,21 @@ impl ShoreScene {
             }));
         }
         false
+    }
+
+    /// Moves the boats as the waves have until now, on a calm day. That takes a tenth of a
+    /// second, which the first picture of them would take longer otherwise.
+    pub fn catch_up(&self, time: f64) {
+        let sea_state = crate::weather::Shown::default().numbers.sea;
+        let water = Water {
+            sea_state,
+            ..self.water.clone()
+        };
+        let waves = water.waves(TOWARDS);
+        for boat in self.boats.borrow_mut().iter_mut() {
+            boat.floating.follow(&waves, time);
+        }
+        self.time.set(Some(time));
     }
 
     /// `time`: the server's, so that everybody sees the same sea. `frozen`:
