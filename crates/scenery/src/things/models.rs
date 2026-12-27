@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use assets::{Maker, Reader};
+use assets::{Maker, Progress, Reader};
 use engine::{Color, Mark, Mesh, MeshData, ModelError, Sway, Vec3};
 
 use super::super::lamps;
@@ -104,7 +104,12 @@ impl Models {
             .zip(&found)
             .filter(|(_, model)| model.is_none());
         let missing: Vec<Wanted> = missing.map(|(wanted, _)| *wanted).collect();
-        let mut loaded = load(gpu, files, &missing)?.into_iter().zip(&missing);
+        // Another thread may load for seconds, and waits for the window while it does. The
+        // window must never wait for that thread here.
+        drop(known);
+        let loaded = load(gpu, files, &missing)?;
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut loaded = loaded.into_iter().zip(&missing);
         let all = found.into_iter().filter_map(|model| {
             model.or_else(|| {
                 let (model, wanted) = loaded.next()?;
@@ -134,9 +139,21 @@ impl Models {
 
 /// Loads models in this order, on all processor cores.
 fn load(gpu: &dyn Maker, files: &Reader, models: &[Wanted]) -> Result<Vec<ThingModel>, ModelError> {
+    let of = models.len();
+    let tell = |done| {
+        if of > 0 {
+            gpu.tell(Progress {
+                what: "Models",
+                done,
+                of,
+            });
+        }
+    };
+    tell(0);
     let parsed = parse_all(files, models)?;
-    let models = parsed.into_iter().zip(models);
-    let upload = |(Parsed { mut shape, marks }, wanted): (Parsed, &Wanted)| {
+    let models = parsed.into_iter().zip(models).enumerate();
+    let upload = |(i, (Parsed { mut shape, marks }, wanted)): (usize, (Parsed, &Wanted))| {
+        tell(i);
         let sway = &wanted.sway;
         let bounds = shape.bounds().unwrap_or_default();
         let size = bounds.1 - bounds.0;

@@ -13,7 +13,7 @@ use super::props::Textures;
 use super::scene_options::SceneOptions;
 use super::turf::{Sward, Turf, PLANT_RADIUS};
 use crate::weather::Shown;
-use assets::Maker;
+use assets::{Maker, Progress};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum GrassLevel {
@@ -58,7 +58,8 @@ pub struct GrassOptions {
     pub world_time: Option<WorldTime>,
 }
 
-/// The grass of one map.
+/// The grass of one map. The default has none, and none grows on it.
+#[derive(Default)]
 pub struct Field {
     /// By the corner of their square.
     patches: Vec<(Vec2, GrassPatch)>,
@@ -83,6 +84,65 @@ pub fn style(textures: &Textures) -> GrassStyle {
     }
 }
 
+/// Where grass grows on a map, and what stands in it.
+pub struct Roots {
+    near: Option<Floor>,
+    rooted: Vec<(Vec2, f32)>,
+}
+
+/// Some squares of a [`Field`] that have grown again.
+pub struct Grown {
+    squares: Vec<Vec2>,
+    patches: Vec<(Vec2, GrassPatch)>,
+    rooted: Vec<(Vec2, f32)>,
+}
+
+impl Roots {
+    /// The objects of the scenery are these now. Where that makes a difference.
+    pub fn root(&mut self, objects: &[Object]) -> Vec<(Vec2, Vec2)> {
+        let rooted = super::turf::rooted(objects);
+        let old = std::mem::replace(&mut self.rooted, rooted);
+        let key = |(at, radius): &(Vec2, f32)| [at.x, at.y, *radius].map(f32::to_bits);
+        let was: std::collections::HashSet<_> = old.iter().map(key).collect();
+        let is: std::collections::HashSet<_> = self.rooted.iter().map(key).collect();
+        let gone = old.iter().filter(|root| !is.contains(&key(root)));
+        let new = self.rooted.iter().filter(|root| !was.contains(&key(root)));
+        let differ = gone.chain(new);
+        differ
+            .map(|(at, radius)| (*at - *radius - 1.0, *at + *radius + 1.0))
+            .collect()
+    }
+
+    /// What grows between these corners.
+    pub fn grow(
+        self,
+        gpu: &dyn Maker,
+        grass: &Grass,
+        map: &MapDef,
+        layout: &Layout,
+        areas: &[(Vec2, Vec2)],
+    ) -> Result<Grown, ModelError> {
+        let mut grown = Grown {
+            squares: Vec::new(),
+            patches: Vec::new(),
+            rooted: self.rooted,
+        };
+        let Some(near) = self.near.as_ref().filter(|_| !areas.is_empty()) else {
+            return Ok(grown);
+        };
+        let turf = Turf::among(map, layout, near, grown.rooted.clone());
+        grown.squares = turf.squares();
+        grown.squares.retain(|corner| {
+            areas.iter().any(|(low, high)| {
+                corner.cmplt(*high).all() && (*corner + super::turf::SQUARE).cmpgt(*low).all()
+            })
+        });
+        let swards = grow_all(&turf, &grown.squares);
+        grown.patches = planted(gpu, grass, &swards)?;
+        Ok(grown)
+    }
+}
+
 impl Field {
     pub fn new(
         gpu: &dyn Maker,
@@ -94,11 +154,7 @@ impl Field {
     ) -> Result<Self, ModelError> {
         let start = std::time::Instant::now();
         let Some(near) = floors.first() else {
-            return Ok(Self {
-                patches: Vec::new(),
-                near: None,
-                rooted: Vec::new(),
-            });
+            return Ok(Self::default());
         };
         let rooted = super::turf::rooted(objects);
         let turf = Turf::among(map, layout, near, rooted.clone());
@@ -123,35 +179,29 @@ impl Field {
         layout: &Layout,
         areas: &[(Vec2, Vec2)],
     ) -> Result<(), ModelError> {
-        let Some(near) = &self.near else {
-            return Ok(());
-        };
-        let turf = Turf::among(map, layout, near, self.rooted.clone());
-        let mut squares = turf.squares();
-        squares.retain(|corner| {
-            areas.iter().any(|(low, high)| {
-                corner.cmplt(*high).all() && (*corner + super::turf::SQUARE).cmpgt(*low).all()
-            })
-        });
-        let swards = grow_all(&turf, &squares);
-        self.patches.retain(|(corner, _)| !squares.contains(corner));
-        self.patches.extend(planted(gpu, grass, &swards)?);
+        let grown = self.roots().grow(gpu, grass, map, layout, areas)?;
+        self.replace(grown);
         Ok(())
     }
 
-    /// The objects of the scenery are these now. Where that makes a difference.
-    pub fn root(&mut self, objects: &[Object]) -> Vec<(Vec2, Vec2)> {
-        let rooted = super::turf::rooted(objects);
-        let old = std::mem::replace(&mut self.rooted, rooted);
-        let key = |(at, radius): &(Vec2, f32)| [at.x, at.y, *radius].map(f32::to_bits);
-        let was: std::collections::HashSet<_> = old.iter().map(key).collect();
-        let is: std::collections::HashSet<_> = self.rooted.iter().map(key).collect();
-        let gone = old.iter().filter(|root| !is.contains(&key(root)));
-        let new = self.rooted.iter().filter(|root| !was.contains(&key(root)));
-        let differ = gone.chain(new);
-        differ
-            .map(|(at, radius)| (*at - *radius - 1.0, *at + *radius + 1.0))
-            .collect()
+    /// What it takes to let some of it grow again elsewhere.
+    pub fn roots(&self) -> Roots {
+        Roots {
+            near: self.near.clone(),
+            rooted: self.rooted.clone(),
+        }
+    }
+
+    /// Puts what [`Roots::grow`] made in its place.
+    pub fn replace(&mut self, grown: Grown) {
+        let Grown {
+            squares,
+            patches,
+            rooted,
+        } = grown;
+        self.patches.retain(|(corner, _)| !squares.contains(corner));
+        self.patches.extend(patches);
+        self.rooted = rooted;
     }
 
     /// Whether there is grass at this level; otherwise something else has to
@@ -174,9 +224,16 @@ fn planted(
     grass: &Grass,
     swards: &[(Vec2, Sward)],
 ) -> Result<Vec<(Vec2, GrassPatch)>, ModelError> {
-    let patches = swards.iter();
+    let patches = swards.iter().enumerate();
     patches
-        .map(|(corner, sward)| Ok((*corner, gpu.create_grass_patch(grass, &sward.plants)?)))
+        .map(|(done, (corner, sward))| {
+            gpu.tell(Progress {
+                what: "Grass",
+                done,
+                of: swards.len(),
+            });
+            Ok((*corner, gpu.create_grass_patch(grass, &sward.plants)?))
+        })
         .collect()
 }
 

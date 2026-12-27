@@ -68,6 +68,8 @@ struct Kind {
     places: Vec<Stands>,
 }
 
+/// The default has none.
+#[derive(Default)]
 pub struct ThingScene {
     kinds: Vec<Kind>,
     /// Of the places where somebody sits.
@@ -157,7 +159,7 @@ impl ThingScene {
         }
         let near: Vec<&Placed> = seats::near(things, sitting).collect();
         let shapes: HashSet<&str> = near.iter().filter_map(|t| t.model.as_deref()).collect();
-        let wanted: Vec<Wanted> = placed
+        let mut wanted: Vec<Wanted> = placed
             .keys()
             .map(|(model, moves, _)| Wanted {
                 model,
@@ -165,7 +167,18 @@ impl ThingScene {
                 shape: shapes.contains(&**model),
             })
             .collect();
-        let models = props.models.get(gpu, files, &wanted)?;
+        let kinds_of = wanted.len();
+        // What others draw is only to be found under the mouse.
+        let elsewhere = elsewhere.iter().filter(|_| props.models.shapes);
+        let elsewhere = elsewhere.filter_map(|thing| Some((*thing, thing.model.as_ref()?)));
+        let elsewhere: Vec<(&Placed, &Arc<str>)> = elsewhere.collect();
+        wanted.extend(elsewhere.iter().map(|(_, model)| Wanted {
+            model,
+            sway: None,
+            shape: true,
+        }));
+        let mut models = props.models.get(gpu, files, &wanted)?;
+        let others = models.split_off(kinds_of);
         let shape = |name: &str| {
             let mut known = models.iter().zip(&wanted);
             known.find_map(|(model, w)| model.shape.as_ref().filter(|_| **w.model == *name))
@@ -188,24 +201,14 @@ impl ThingScene {
             }
         });
         let kinds: Vec<Kind> = kinds.collect();
-        let mut others = Vec::new();
-        for thing in elsewhere.iter().filter(|_| props.models.shapes) {
-            let Some(model) = &thing.model else {
-                continue;
-            };
-            let wanted = Wanted {
-                model,
-                sway: None,
-                shape: true,
-            };
-            let models = props.models.get(gpu, files, &[wanted])?;
-            others.extend(models.into_iter().map(|model| Kind {
-                is_tree: false,
-                is_sails: false,
-                places: vec![Stands::new(thing, &model)],
-                model,
-            }));
-        }
+        let others = others.into_iter().zip(&elsewhere);
+        let others = others.map(|(model, (thing, _))| Kind {
+            is_tree: false,
+            is_sails: false,
+            places: vec![Stands::new(thing, &model)],
+            model,
+        });
+        let others: Vec<Kind> = others.collect();
         let mut numbers: HashMap<u32, Vec<(usize, usize)>> = HashMap::new();
         for (k, kind) in kinds.iter().chain(&others).enumerate() {
             for (i, placed) in kind.places.iter().enumerate() {
@@ -221,6 +224,11 @@ impl ThingScene {
             elsewhere: others,
             numbers,
         })
+    }
+
+    /// Whether nothing stands there.
+    pub fn is_empty(&self) -> bool {
+        self.numbers.is_empty()
     }
 
     /// Goes on turning where the scene before it was.

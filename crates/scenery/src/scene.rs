@@ -1,6 +1,8 @@
 //! Everything of a map that does not move: its things, and what follows from rules around
 //! them.
 
+mod making;
+
 use ids::MapId;
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
@@ -8,7 +10,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use assets::laps::Laps;
+use assets::laps::{timed, Laps};
 use assets::{load, Changed, Files, Loading, Maker, Reader};
 use engine::{
     Color, Context, InlandWater, Mat4, Mesh, MeshData, ModelError, Quat, Ray, SurfaceDetail,
@@ -18,7 +20,7 @@ use gamedata::map::place::Placed;
 use gamedata::{GameData, MapDef};
 
 use super::atmosphere::{Look, HORIZON};
-use super::clock::Clock;
+use super::clock::{Clock, Moment};
 use super::coast::Coast;
 use super::cobbles::Cobbles;
 use super::fresh_water::fresh_water;
@@ -27,9 +29,8 @@ use super::ground::{Block, Floor};
 use super::lamps::{Lamps, Lantern};
 use super::land::Land;
 use super::layout::Layout;
-use super::plan::{Object, Plan, Role};
+use super::plan::{Object, Role};
 use super::props::{Prop, Props};
-use super::rain_cover::Things;
 use super::scene_options::ViewDistance;
 use super::shore::{Seaside, ShoreScene};
 use super::skies::Ground;
@@ -37,6 +38,7 @@ use super::smoke::{Chimneys, Rising};
 use super::things::{Moment as ThingsMoment, Seat, ThingScene};
 use super::{beyond, forest, ground};
 use crate::weather::lamps_at;
+pub use making::{Making, SeaClock, Settled, Settling, Workshop};
 
 /// Plants are drawn up to this distance and shrink away from the first on.
 /// The ground texture has grass of its own farther out.
@@ -78,7 +80,8 @@ pub struct Scenery {
     ground_color: Color,
     props: Arc<Props>,
     /// What takes light away from other things and throws it onto them.
-    surroundings: Surroundings,
+    /// None while that is not known yet.
+    surroundings: Option<Surroundings>,
     /// The part of that which belongs to the ground, and the corners of the space.
     casting: (Vec<Cast>, Vec3, Vec3),
     layout: Arc<Layout>,
@@ -197,29 +200,6 @@ fn finish(props: &Props, mesh: &mut MeshData) {
     props.surfaces.apply(&props.textures, mesh);
     let level = mesh.vertices.iter_mut().filter(|v| v.tangent == [0.0; 4]);
     level.for_each(|v| v.tangent = ground::TANGENT);
-}
-
-/// What it takes to make a scenery, for whoever makes them singly and changes them.
-pub struct Workshop {
-    props: Arc<Props>,
-    shared: Arc<Shared>,
-}
-
-impl Workshop {
-    pub fn new(props: Props) -> Self {
-        Self {
-            props: Arc::new(props),
-            shared: Arc::default(),
-        }
-    }
-
-    pub fn props(&self) -> &Props {
-        &self.props
-    }
-
-    pub fn build(&self, gpu: &dyn Maker, map: &MapDef) -> Result<Scenery, ModelError> {
-        Scenery::new(gpu, &self.props, &self.shared, map, &[])
-    }
 }
 
 /// What a thread that loads comes back with: the props, if it had to load them too, and
@@ -440,6 +420,27 @@ impl Sceneries {
     }
 }
 
+/// Seconds since the picture before. Scripts stand still in time.
+fn passed(ctx: &Context, grass: &GrassOptions) -> f32 {
+    grass.wind_time.map_or(ctx.frame_dt(), |_| 0.0)
+}
+
+impl Shared {
+    /// The time of the day that is shown now.
+    fn moment(&self, ctx: &Context, grass: &GrassOptions) -> Option<Moment> {
+        let scene = grass.scene;
+        let moment = self.clock.show(
+            scene.time,
+            scene.day_minutes,
+            passed(ctx, grass),
+            grass.world_time,
+        );
+        moment
+            .filter(|_| scene.calculated_sky(ctx))
+            .map(|m| m.with_night_brightness(scene.night_brightness))
+    }
+}
+
 impl Scenery {
     fn new(
         gpu: &dyn Maker,
@@ -448,90 +449,10 @@ impl Scenery {
         map: &MapDef,
         sitting: &[Vec2],
     ) -> Result<Self, ModelError> {
-        let mut laps = Laps::of("scenery");
-        let whole = map;
-        let map = &*Coast::land(map);
-        let (files, shore_files) = (props.reader(), props.reader());
-        let mut shore = new_shore(gpu, &shore_files, whole)?;
-        laps.done("shore");
-        let mut inland = None;
-        if let Some((water, flat)) = fresh_water(&whole.scene.waters)? {
-            let flat = gpu.create_mesh(&flat)?;
-            match &mut shore {
-                Some(shore) => shore.add_fresh_water(water, flat),
-                None => inland = Some((without_sea(water), flat)),
-            }
-        }
-        let layout = Arc::new(Layout::of(map));
-        let from = (&**props, &files);
-        let things = stand(gpu, from, whole, shore.as_ref(), &layout.land, sitting)?;
-        laps.done("things");
-        let plan = Plan::new(map, &layout, &props.textures);
-        laps.done("plan");
-        let floor = plan.floors.first();
-        let corners = floor.map(|floor| lit_space(floor, &layout, &layout.land));
-        let grass = Field::new(gpu, &props.grass, map, &layout, &plan.floors, &plan.objects)?;
-        laps.done("grass");
-        let dress = Dress::new(map, &layout, plan.objects, &plan.tufts);
-        let ground_beyond = beyond_ground(gpu, props, map, &layout, plan.floors.last())?;
-        let floors = plan.floors.clone();
-        let (mut flat, mut grounds) = (BTreeMap::new(), Vec::new());
-        for (i, (mut mesh, floor)) in plan.grounds.into_iter().zip(plan.floors).enumerate() {
-            finish(props, &mut mesh);
-            for (at, piece) in ground::pieces(&mesh) {
-                flat.insert((i, at), gpu.create_mesh(&piece)?);
-            }
-            grounds.push((mesh, floor));
-        }
-        let (low, high) = corners.unwrap_or((Vec3::ZERO, Vec3::ONE));
-        let cobbles = Cobbles::new(gpu, layout.clone(), grounds)?;
-        laps.done("ground");
-        // Between houses there is more pavement than grass.
-        let ground_texture = if map.safe {
-            &props.textures.cobble
-        } else {
-            &props.textures.grass
-        };
-        let roofs = Things::new(whole, layout.clone(), std::iter::empty());
-        let mut scenery = Self {
-            map: map.id,
-            look: Look::of(&map.scene.look),
-            land: layout.land.clone(),
-            ground_color: ground::mean_color(ground_texture),
-            props: props.clone(),
-            ground: flat,
-            things,
-            ground_beyond,
-            cobbles,
-            surroundings: Surroundings::new(low, high, []),
-            casting: (Vec::new(), low, high),
-            layout,
-            objects: Vec::new(),
-            around: dress.around,
-            forest: dress.forest,
-            patches: dress.patches,
-            tufts: dress.tufts,
-            grass,
-            floors,
-            undressed: false,
-            rising: Vec::new(),
-            rained_on: Ground::new(roofs, shore.is_some()),
-            shore,
-            inland,
-            lanterns: Vec::new(),
-            shared: shared.clone(),
-            files,
-            shore_files,
-            sitting: sitting.to_vec(),
-            particles: Cell::new(false),
-            dark: Cell::new(0.0),
-            hour: Cell::new(NOON),
-        };
-        scenery.casting.0 = scenery.cast();
-        scenery.set_objects(gpu, whole)?;
-        scenery.follow_things(whole);
-        laps.done("light");
-        Ok(scenery)
+        let mut scenery = None;
+        let mut add = |part| making::add(&mut scenery, part);
+        making::make(gpu, props, shared, map, sitting, None, &mut add)?;
+        scenery.ok_or_else(|| ModelError::InvalidMesh("nothing was made of the map".to_owned()))
     }
 
     /// Whether one of the files that changed is one that only this map was made of.
@@ -577,26 +498,14 @@ impl Scenery {
 
     /// What takes light away and belongs to the ground.
     fn cast(&self) -> Vec<Cast> {
-        let mut casting: Vec<Cast> = Vec::new();
         let ground = self.ground.values().chain(&self.ground_beyond);
-        casting.extend(ground.map(|mesh| (mesh.clone(), Mat4::IDENTITY, Color::WHITE)));
-        for (prop, places) in &self.around {
-            let mesh = self.props.mesh(*prop);
-            casting.extend(places.iter().map(|(at, look)| (mesh.clone(), *at, *look)));
-        }
-        let trees = self.forest.iter();
-        casting.extend(trees.map(|o| {
-            let mesh = self.props.mesh(o.prop);
-            (mesh, o.transform, light_of(o))
-        }));
-        // Flowers are as thin as grass.
-        let plants = self.patches.iter().flat_map(|patch| &patch.plants);
-        let bushes = plants.filter(|(prop, ..)| *prop == Prop::Bush);
-        casting.extend(bushes.map(|(prop, _, at, look)| {
-            let mesh = self.props.mesh(*prop);
-            (mesh, *at, *look)
-        }));
-        casting
+        making::cast(
+            &self.props,
+            ground,
+            &self.around,
+            &self.forest,
+            &self.patches,
+        )
     }
 
     /// The ground of the map was changed there. Only these parts of it are made again, so
@@ -609,7 +518,7 @@ impl Scenery {
         touched: &Touched,
     ) -> Result<(), ModelError> {
         let map = &*Coast::land(map);
-        self.layout = Arc::new(Layout::of(map));
+        self.layout = timed("layout", || Arc::new(Layout::of(map)));
         self.land = self.layout.land.clone();
         let areas: Vec<_> = touched.heights.into_iter().chain(touched.cover).collect();
         let mut squares: Vec<Block> = Vec::new();
@@ -618,7 +527,7 @@ impl Scenery {
         }
         squares.sort_unstable();
         squares.dedup();
-        let pieces = self.lay(map, &squares);
+        let pieces = timed("lay", || self.lay(map, &squares));
         for (at, grounds) in &pieces {
             for (i, ground) in grounds.iter().enumerate() {
                 if ground.mesh.indices.is_empty() {
@@ -637,8 +546,10 @@ impl Scenery {
         }
         self.undressed |= !areas.is_empty() || self.layout.painted.is_none();
         let kind = &self.props.grass;
-        self.grass
-            .regrow(gpu, kind, map, &self.layout, &touched.grass)
+        timed("regrow", || {
+            self.grass
+                .regrow(gpu, kind, map, &self.layout, &touched.grass)
+        })
     }
 
     /// Some pieces of the ground, on several processor cores.
@@ -667,82 +578,28 @@ impl Scenery {
         finished.collect()
     }
 
-    /// Everything that follows from the ground by rules.
-    fn dress(&mut self, gpu: &dyn Maker, map: &MapDef) -> Result<(), ModelError> {
-        let map = &*Coast::land(map);
-        let (objects, tufts) = Plan::objects(map, &self.layout);
-        let roots = self.grass.root(&objects);
-        if !roots.is_empty() {
-            let kind = &self.props.grass;
-            self.grass.regrow(gpu, kind, map, &self.layout, &roots)?;
-        }
-        let dress = Dress::new(map, &self.layout, objects, &tufts);
-        self.around = dress.around;
-        self.forest = dress.forest;
-        self.patches = dress.patches;
-        self.tufts = dress.tufts;
-        let floor = self.floors.last();
-        self.ground_beyond = beyond_ground(gpu, &self.props, map, &self.layout, floor)?;
-        if let Some(near) = self.floors.first() {
-            (self.casting.1, self.casting.2) = lit_space(near, &self.layout, &self.land);
-        }
-        self.casting.0 = self.cast();
-        self.undressed = false;
-        Ok(())
-    }
-
     /// The things of the map were changed. Cheap enough for every picture of a drag: light,
     /// shade, smoke and the shore stay as they were until [`Self::settle`].
     pub fn set_things(&mut self, gpu: &dyn Maker, map: &MapDef) -> Result<(), ModelError> {
-        let shore = self.shore.as_ref();
+        let sorted = sort(map, self.shore.as_ref());
         let from = (&*self.props, &self.files);
-        let things = stand(gpu, from, map, shore, &self.layout.land, &self.sitting)?;
+        let things = stand(gpu, from, &sorted, &self.layout.land, &self.sitting)?;
         things.go_on_from(&self.things);
         self.things = things;
         Ok(())
     }
 
-    /// What follows from the things that [`Self::set_things`] was given last.
-    pub fn settle(&mut self, gpu: &dyn Maker, map: &MapDef) -> Result<(), ModelError> {
-        let old = self.shore.as_ref();
-        if old.is_some_and(|shore| !shore.is_made_of(&map.scene.things)) {
-            let files = self.props.reader();
-            let mut shore = new_shore(gpu, &files, map)?;
-            if let (Some(shore), Some(old)) = (&mut shore, old) {
-                shore.take_fresh_water(old);
-            }
-            (self.shore, self.shore_files) = (shore, files);
-            self.set_things(gpu, map)?;
-        }
-        if self.undressed {
-            self.dress(gpu, map)?;
-        }
-        let (lanterns, rising) = (self.lanterns.clone(), self.rising.clone());
-        self.follow_things(map);
-        if lanterns != self.lanterns {
-            self.shared.lamps.forget();
-        }
-        if rising != self.rising {
-            self.shared.chimneys.forget();
-        }
+    /// What follows from the things that [`Self::set_things`] was given last, at once. See
+    /// [`Self::settling`] for doing it elsewhere.
+    fn settle(&mut self, gpu: &dyn Maker, map: &MapDef) -> Result<(), ModelError> {
+        let settled = self.settling(map, None).run(gpu)?;
+        self.settled(settled);
         Ok(())
     }
 
     /// The objects that stories use are others now, or elsewhere.
     pub fn set_objects(&mut self, gpu: &dyn Maker, map: &MapDef) -> Result<(), ModelError> {
-        let mut objects = Vec::new();
-        for object in &map.object {
-            let Some(model) = &object.model else {
-                continue;
-            };
-            let mesh = self.files.shape(model)?;
-            let [x, z] = object.position;
-            let at = Vec3::new(x, self.land.height(Vec2::new(x, z)), z);
-            let turned = Quat::from_rotation_y(object.yaw_degrees.to_radians());
-            let place = Mat4::from_rotation_translation(turned, at);
-            objects.push((gpu.create_mesh(&mesh)?, place));
-        }
-        self.objects = objects;
+        self.objects = objects_of(gpu, &self.files, &self.land, map)?;
         Ok(())
     }
 
@@ -750,25 +607,6 @@ impl Scenery {
     /// a scenery has to be built again.
     pub fn set_look(&mut self, look: &gamedata::map::look::Look) {
         self.look = Look::of(look);
-    }
-
-    fn follow_things(&mut self, map: &MapDef) {
-        let shore = self.shore.as_ref();
-        self.rising = self.things.rising();
-        let pier = shore.iter().copied().filter_map(ShoreScene::roof);
-        let roofs = self.things.shelters().chain(pier);
-        let roofs = Things::new(map, self.layout.clone(), roofs);
-        self.rained_on = Ground::new(roofs, shore.is_some());
-        self.lanterns = self.things.lanterns();
-        self.lanterns
-            .extend(shore.iter().flat_map(|shore| shore.lanterns()));
-        let (ground, low, high) = &self.casting;
-        let mut casting = ground.clone();
-        let standing = self.objects.iter().cloned();
-        casting.extend(standing.map(|(mesh, at)| (mesh, at, Color::WHITE)));
-        casting.extend(shore.into_iter().flat_map(ShoreScene::things));
-        casting.extend(self.things.things());
-        self.surroundings = Surroundings::new(*low, *high, casting);
     }
 
     /// The things that stand there.
@@ -841,14 +679,7 @@ impl Scenery {
         // Every frame: this way the login screen gets its own back as well.
         let scene = grass.scene;
         let shared = &self.shared;
-        // Scripts stand still in time.
-        let passed = grass.wind_time.map_or(ctx.frame_dt(), |_| 0.0);
-        let moment = shared
-            .clock
-            .show(scene.time, scene.day_minutes, passed, grass.world_time);
-        let moment = moment
-            .filter(|_| scene.calculated_sky(ctx))
-            .map(|m| m.with_night_brightness(scene.night_brightness));
+        let moment = shared.moment(ctx, &grass);
         self.hour.set(moment.map_or(NOON, |_| shared.clock.hour()));
         self.look
             .apply(ctx, self.ground_color, &grass, moment.as_ref(), eyes.reach);
@@ -875,7 +706,7 @@ impl Scenery {
             .chimneys
             .show(ctx, self.map, &self.rising, scene.particles);
         ctx.set_grass_pushers([]);
-        ctx.set_surroundings(Some(&self.surroundings));
+        ctx.set_surroundings(self.surroundings.as_ref());
         let raised = ctx.effects().surface_detail == SurfaceDetail::Displacement;
         match &self.cobbles {
             Some(cobbles) if raised => cobbles.draw(ctx),
@@ -923,6 +754,7 @@ impl Scenery {
             origin: eye,
             direction: to_subject.normalize_or(Vec3::Y),
         };
+        let passed = passed(ctx, &grass);
         let now = ThingsMoment {
             sight,
             distance,
@@ -1015,19 +847,50 @@ fn new_shore(
     shore.transpose().map_err(wrong)
 }
 
+/// The objects that stories use, where they stand.
+fn objects_of(
+    gpu: &dyn Maker,
+    files: &Reader,
+    land: &Land,
+    map: &MapDef,
+) -> Result<Vec<(Mesh, Mat4)>, ModelError> {
+    let mut objects = Vec::new();
+    for object in &map.object {
+        let Some(model) = &object.model else {
+            continue;
+        };
+        let mesh = files.shape(model)?;
+        let [x, z] = object.position;
+        let at = Vec3::new(x, land.height(Vec2::new(x, z)), z);
+        let turned = Quat::from_rotation_y(object.yaw_degrees.to_radians());
+        let place = Mat4::from_rotation_translation(turned, at);
+        objects.push((gpu.create_mesh(&mesh)?, place));
+    }
+    Ok(objects)
+}
+
+/// The things of a map: what the shore draws, and the rest.
+struct Sorted<'a> {
+    at_shore: Vec<&'a Placed>,
+    drawn: Vec<&'a Placed>,
+}
+
+fn sort<'a>(map: &'a MapDef, shore: Option<&ShoreScene>) -> Sorted<'a> {
+    let things = map.scene.things.iter();
+    let is_drawn = |thing: &&Placed| shore.is_some_and(|shore| shore.draws(thing));
+    let (at_shore, drawn) = things.partition(is_drawn);
+    Sorted { at_shore, drawn }
+}
+
 /// The things of a map, without what the shore draws.
 fn stand(
     gpu: &dyn Maker,
     from: (&Props, &Reader),
-    map: &MapDef,
-    shore: Option<&ShoreScene>,
+    things: &Sorted,
     land: &Land,
     sitting: &[Vec2],
 ) -> Result<ThingScene, ModelError> {
-    let things = map.scene.things.iter();
-    let at_shore = |thing: &&Placed| shore.is_some_and(|shore| shore.draws(thing));
-    let (elsewhere, drawn): (Vec<_>, Vec<_>) = things.partition(at_shore);
-    ThingScene::new(gpu, from, &drawn, land, sitting, &elsewhere)
+    ThingScene::new(gpu, from, &things.drawn, land, sitting, &things.at_shore)
 }
 
 /// Water of streams and ponds on a map that does not lie at the sea.
@@ -1091,6 +954,7 @@ fn patches(plants: &[Object]) -> Vec<Patch> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::plan::Plan;
     use super::super::props::Textures;
     use super::*;
     use crate::testing;
