@@ -14,15 +14,50 @@ A folder with several `.bundle` files and one `bundles.json`.
 * The **manifest** `bundles.json` names every bundle with its size, its
   hash and how many files it holds.
 
-A file goes into the bundle of its top folder (`ui`, `sounds`, `models`,
-`vfx`). A folder with more than 32 MB is split into 2, 4, 8... parts, and a
-file's part follows from its path alone. So:
+## Which bundle a file goes into: content tags
+
+A bundle is named after a **content tag**: what its files are for
+(`world`, `characters`, `interface`...). The tags there are is a list at
+the top of `assets/import.json`, kept by whoever adds content:
+
+```json
+"bundles": [
+  { "name": "world", "about": "What maps are built of: buildings, props..." },
+  { "name": "characters", "about": "Who moves: the player, monsters...",
+    "files": ["models/player.glb", "models/folk_*", "models/textures/char_*"] }
+]
+```
+
+A file gets its tag from the first of these that says one:
+
+1. its own `.meta`: `{ "bundle": "characters" }`;
+2. `files` of a tag in the list: paths from `assets` with `/`, `*` is any
+   text. For a folder that holds files of several kinds;
+3. the line of its folder in `import.json`:
+   `{ "folder": "models", "bundle": "world" }` (the narrowest folder wins).
+
+A `.meta` goes where the file it is about goes. A tag that is not in the
+list is refused when packing, with the list. A file without a tag goes
+into the bundle of its top folder; so does what `--with` adds (`data`,
+`import`).
+
+Add a tag when content should come and go as one thing (a map, a family
+of monsters, a season): write it into the list with a sentence about what
+belongs in it, and tag the files. Do not make one for a handful of files.
+
+A tag with more than 1 GB is split into 2, 4, 8... parts
+(`characters-00.bundle`...), and a file's part follows from its path
+alone. So:
 
 * The same files always make the same bytes. A bundle whose files did not
   change is the same in every build.
-* A changed or a new file changes one bundle.
-* Only when a folder grows past 32, 64, 128... MB do all of its parts
-  change once.
+* A changed or a new file changes one bundle. That bundle is fetched
+  whole: there are no differences inside one, so up to 1 GB for one
+  changed picture. A shop that sends only the changed pieces of a file
+  (Steam does, in pieces of 1 MB) makes that small again; a patcher of
+  our own would have to.
+* Only when a tag grows past 1, 2, 4... GB do all of its parts change
+  once.
 
 ## Encrypted
 
@@ -125,6 +160,9 @@ it trusts (`certs/ca.pem`), which is to be compiled into the program.
 * The certificate the client trusts (`certs/ca.pem`) is a file beside the
   game.
 * The editor reads files only.
+* What was imported ahead of time (`import/`) is one bundle of its own and
+  does not follow the tags: its files are named by numbers that only the
+  engine can trace back to a picture. It is most of a set.
 * The pictures are packed as PNG, and what was imported of them besides.
   A picture is known by the bytes of its file, so the client still reads
   each PNG once to hash it, and the first bytes for its size. The hash is

@@ -98,6 +98,10 @@ settings of its own.
 
 ## Where a setting is written
 
+`import.json` and `.meta` also say which bundle a file is packed into
+(`"bundles"` at the top, `"bundle"` in a line or a `.meta`). The engine
+only carries that along; see `crates/bundle/BUNDLES.md`.
+
 What a **folder** says is in `assets/import.json`:
 
 ```json

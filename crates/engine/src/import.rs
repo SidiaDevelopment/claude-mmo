@@ -124,6 +124,10 @@ impl SoundRule {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Meta {
+    /// The bundle the file is packed into: read by `crates/bundle`, kept here
+    /// so that writing how the file is imported does not lose it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bundle: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     texture: Option<TextureRule>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -136,6 +140,9 @@ struct Meta {
 struct Folder {
     /// From the folder of the `import.json`, with `/`. Empty: all of it.
     folder: String,
+    /// The bundle its files are packed into: for `crates/bundle`, not for here.
+    #[serde(default, rename = "bundle")]
+    _bundle: Option<String>,
     #[serde(default)]
     texture: Option<TextureRule>,
     #[serde(default)]
@@ -145,6 +152,9 @@ struct Folder {
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Folders {
+    /// The bundles there are: for `crates/bundle`, not for here.
+    #[serde(default, rename = "bundles")]
+    _bundles: Vec<serde_json::Value>,
     #[serde(default)]
     folders: Vec<Folder>,
 }

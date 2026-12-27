@@ -272,3 +272,13 @@ rereads a file when its time changes reads it once and never again.
 different values (or one with none), or the set is of an older build.
 **Fix:** build both with the same `MMO_BUNDLE_KEY` and pack again. For
 tests leave it unset everywhere.
+
+### Rule: new content gets a content tag
+
+A new file under `assets` is packed into the bundle of its tag
+(`crates/bundle/BUNDLES.md`, "content tags"). In a folder with one tag
+(`ui`, `vfx`, `sounds`) nothing is to do. In `assets/models`, which holds
+several kinds, a new character, monster or thing they hold has to be
+named in `files` of `characters` in `assets/import.json` (or get a
+`.meta` with `"bundle"`); else it lands in `world`. `mmo-bundle pack`
+prints how many files each bundle got: look at it after adding content.

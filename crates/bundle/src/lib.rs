@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub mod tags;
+
 const MAGIC: &[u8; 4] = b"MMOB";
 /// Changes with the layout of a bundle.
 pub const VERSION: u32 = 2;
@@ -24,7 +26,7 @@ const FRONT: usize = 48;
 /// The name of the file that lists the bundles of a set.
 pub const MANIFEST: &str = "bundles.json";
 /// Bytes: a group of files that is larger is split into several bundles.
-pub const MOST: u64 = 32 * 1024 * 1024;
+pub const MOST: u64 = 1024 * 1024 * 1024;
 
 /// 32 bytes that say what a file holds, as text.
 pub fn hash(bytes: &[u8]) -> String {
@@ -255,29 +257,52 @@ pub fn parts(bytes: u64) -> u32 {
     parts
 }
 
+/// The part of a tagged file, as [`group`] gives it for an untagged one.
+fn part_of(tag: &str, path: &str, parts: u32) -> String {
+    if parts <= 1 {
+        return tag.to_owned();
+    }
+    let hash = blake3::hash(path.as_bytes());
+    let first = u32::from_le_bytes(hash.as_bytes()[..4].try_into().unwrap_or([0; 4]));
+    format!("{tag}-{:02}", first % parts)
+}
+
 /// Packs files into bundles in `out` and writes the manifest. `files` are
-/// paths with `/` and where each is read from. Returns the manifest.
-pub fn pack(files: &BTreeMap<String, PathBuf>, out: &Path) -> io::Result<Manifest> {
+/// paths with `/` and where each is read from; `tags` says for some of them
+/// which bundle they go into ([`tags::of`]), the others go by their top
+/// folder. Returns the manifest.
+pub fn pack(
+    files: &BTreeMap<String, PathBuf>,
+    tags: &BTreeMap<String, String>,
+    out: &Path,
+) -> io::Result<Manifest> {
     std::fs::create_dir_all(out)?;
-    // First by top folder; what is too large for one bundle, in parts.
+    // What is too large for one bundle goes in parts.
+    let whole = |path: &str| tags.get(path).cloned().unwrap_or_else(|| group(path, 1, 1));
     let mut sizes: BTreeMap<String, u64> = BTreeMap::new();
     for (path, from) in files {
-        *sizes.entry(group(path, 1, 1)).or_default() += std::fs::metadata(from)?.len();
+        *sizes.entry(whole(path)).or_default() += std::fs::metadata(from)?.len();
     }
-    let mut groups: BTreeMap<String, BTreeMap<String, Vec<u8>>> = BTreeMap::new();
-    for (path, from) in files {
-        let parts = parts(sizes[&group(path, 1, 1)]);
-        let bytes = std::fs::read(from)?;
-        groups
-            .entry(group(path, 1, parts))
-            .or_default()
-            .insert(path.clone(), bytes);
+    // One bundle after the other: only its files are in memory.
+    let mut groups: BTreeMap<String, Vec<&String>> = BTreeMap::new();
+    for path in files.keys() {
+        let parts = parts(sizes[&whole(path)]);
+        let name = match tags.get(path) {
+            Some(tag) => part_of(tag, path, parts),
+            None => group(path, 1, parts),
+        };
+        groups.entry(name).or_default().push(path);
     }
     let mut manifest = Manifest {
         version: VERSION,
         bundles: Vec::new(),
     };
-    for (name, files) in &groups {
+    for (name, paths) in &groups {
+        let mut inside = BTreeMap::new();
+        for path in paths {
+            inside.insert((*path).clone(), std::fs::read(&files[*path])?);
+        }
+        let files = &inside;
         let mut bytes = Vec::new();
         write(&mut bytes, files)?;
         let file = format!("{name}.bundle");
@@ -430,7 +455,7 @@ mod tests {
         let out = folder("out");
         let files = files_under(&assets).unwrap();
         assert_eq!(files.len(), 6);
-        let manifest = pack(&files, &out).unwrap();
+        let manifest = pack(&files, &BTreeMap::new(), &out).unwrap();
         let names: Vec<&str> = manifest.bundles.iter().map(|b| b.file.as_str()).collect();
         assert_eq!(names, ["root.bundle", "sounds.bundle", "ui.bundle"]);
 
@@ -467,15 +492,20 @@ mod tests {
         put(&assets, "ui/b.png", &[2; 50]);
         put(&assets, "sounds/a.wav", &[3; 50]);
         let (first, second, third) = (folder("first"), folder("second"), folder("third"));
-        let old = pack(&files_under(&assets).unwrap(), &first).unwrap();
-        assert_eq!(pack(&files_under(&assets).unwrap(), &second).unwrap(), old);
+        // One file says where it goes; the others go by their folder.
+        let tags = BTreeMap::from([("ui/b.png".to_owned(), "extra".to_owned())]);
+        let old = pack(&files_under(&assets).unwrap(), &tags, &first).unwrap();
+        assert_eq!(
+            pack(&files_under(&assets).unwrap(), &tags, &second).unwrap(),
+            old
+        );
         put(&assets, "ui/b.png", &[9; 50]);
         put(&assets, "models/new.glb", &[4; 10]);
         std::fs::remove_file(assets.join("sounds/a.wav")).unwrap();
-        let new = pack(&files_under(&assets).unwrap(), &third).unwrap();
+        let new = pack(&files_under(&assets).unwrap(), &tags, &third).unwrap();
         let (fetch, gone) = new.changes_from(&old);
         let fetch: Vec<&str> = fetch.iter().map(|b| b.file.as_str()).collect();
-        assert_eq!(fetch, ["models.bundle", "ui.bundle"]);
+        assert_eq!(fetch, ["extra.bundle", "models.bundle"]);
         assert_eq!(gone, ["sounds.bundle"]);
         for folder in [assets, first, second, third] {
             std::fs::remove_dir_all(folder).unwrap();
@@ -517,7 +547,7 @@ mod tests {
         put(&assets, "ui/images/frame.png", &[7; 300]);
         put(&assets, "uix/other.json", b"no");
         let out = folder("below-out");
-        pack(&files_under(&assets).unwrap(), &out).unwrap();
+        pack(&files_under(&assets).unwrap(), &BTreeMap::new(), &out).unwrap();
         let bundles = Bundles::open(&out).unwrap();
         assert_eq!(bundles.below("ui"), ["hud.json", "images/frame.png"]);
         assert!(bundles.below("data").is_empty());

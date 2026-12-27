@@ -27,6 +27,8 @@ fn run(arguments: &[String]) -> anyhow::Result<()> {
             let (assets, out) = (folder(1)?, folder(2)?);
             let mut files = bundle::files_under(assets)
                 .with_context(|| format!("cannot read {}", assets.display()))?;
+            // Which bundle each goes into, where it or its folder says so.
+            let tags = bundle::tags::of(assets, &files)?;
             // More folders, each under a name of its own.
             let mut rest = arguments[3..].iter();
             while let Some(flag) = rest.next() {
@@ -39,7 +41,7 @@ fn run(arguments: &[String]) -> anyhow::Result<()> {
                     files.insert(format!("{name}/{path}"), file);
                 }
             }
-            let manifest = bundle::pack(&files, out)?;
+            let manifest = bundle::pack(&files, &tags, out)?;
             for listed in &manifest.bundles {
                 println!(
                     "{:>10}  {:>5} files  {}",

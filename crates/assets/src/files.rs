@@ -439,7 +439,7 @@ mod tests {
         let files = files.map(|asset| (asset.clone(), assets.join(asset)));
         let out = std::env::temp_dir().join(format!("mmo-files-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&out);
-        bundle::pack(&files.collect(), &out).unwrap();
+        bundle::pack(&files.collect(), &Default::default(), &out).unwrap();
         let empty = out.join("assets");
         std::fs::create_dir_all(empty.join("models")).unwrap();
         let bundles = Arc::new(Bundles::open(&out).unwrap());
