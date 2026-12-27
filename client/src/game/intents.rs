@@ -1,6 +1,7 @@
 //! What the player wants to do. Everything becomes a request to the server;
 //! what it would certainly refuse is explained at once instead.
 
+use character::steps::heading;
 use protocol::{EntityId, GameRequest, ItemId, ItemRequest, MoveInput, ShopRequest, TradeRequest};
 use uuid::Uuid;
 
@@ -41,8 +42,8 @@ impl World {
 
     /// Faces the way it moves, or the enemy while standing and fighting.
     fn wanted_yaw(&self, dir: [f32; 2]) -> f32 {
-        if dir[0].hypot(dir[1]) > 1e-3 {
-            return dir[0].atan2(dir[1]);
+        if let Some(yaw) = heading(dir) {
+            return yaw;
         }
         let enemy = self.target_entity().filter(|e| {
             self.attacking && self.distance_to(e) < self.data.game.player.attack_range * 2.0

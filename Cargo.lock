@@ -677,6 +677,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "character"
+version = "0.1.0"
+dependencies = [
+ "collision",
+ "engine",
+ "gamedata",
+ "protocol",
+ "scenery",
+]
+
+[[package]]
 name = "chat-service"
 version = "0.1.0"
 dependencies = [
@@ -739,6 +750,7 @@ name = "client"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "character",
  "clap",
  "collision",
  "cpu-time",

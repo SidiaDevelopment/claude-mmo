@@ -4,10 +4,8 @@
 
 use std::collections::HashSet;
 
+use character::controls::{Held, ORBIT_SPEED};
 use engine::{egui, Context, KeyCode, MouseButton, Vec2};
-
-/// Radians of camera turn per mouse count.
-const ORBIT_SPEED: f32 = 0.005;
 
 /// Input added by a script. Presses, clicks and drags last one frame.
 #[derive(Debug, Default)]
@@ -154,12 +152,14 @@ impl Controls {
 
     /// Wanted movement: (to the right, forward), length up to 1.
     pub fn movement(&self) -> Vec2 {
-        let held = |a, b| f32::from(self.held.contains(&a) || self.held.contains(&b));
-        Vec2::new(
-            held(KeyCode::KeyD, KeyCode::ArrowRight) - held(KeyCode::KeyA, KeyCode::ArrowLeft),
-            held(KeyCode::KeyW, KeyCode::ArrowUp) - held(KeyCode::KeyS, KeyCode::ArrowDown),
-        )
-        .clamp_length_max(1.0)
+        let held = |a, b| self.held.contains(&a) || self.held.contains(&b);
+        let held = Held {
+            forward: held(KeyCode::KeyW, KeyCode::ArrowUp),
+            back: held(KeyCode::KeyS, KeyCode::ArrowDown),
+            left: held(KeyCode::KeyA, KeyCode::ArrowLeft),
+            right: held(KeyCode::KeyD, KeyCode::ArrowRight),
+        };
+        held.movement()
     }
 }
 

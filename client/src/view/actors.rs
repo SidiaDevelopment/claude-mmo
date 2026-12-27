@@ -7,18 +7,19 @@ use protocol::NpcId;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use character::body::{self, standing, PlayerModel, STRIDE};
+use character::camera::{visible_part, Build};
+use character::fading::{self, Shown};
+use character::motion::{turned, Clip, Motion};
 use engine::{
-    load_animated_gltf, load_gltf, AnimatedModel, Animator, Color, Context, Mat4, Mesh, MeshData,
-    ModelError, PlayMode, Quat, Ray, Vec2, Vec3,
+    load_gltf, AnimatedModel, Color, Context, Mat4, Mesh, MeshData, ModelError, Quat, Ray, Vec2,
+    Vec3,
 };
 use gamedata::{GameData, MapDef};
 use protocol::EntityId;
 use scenery::land::{self, Land};
 use scenery::scene::Scenery;
 
-use super::animation::{Clip, Moment, Playing};
-use super::camera::{visible_part, Build};
-use super::fading::{self, Shown};
 use super::raycast;
 use super::sparks::{Sparks, CHEST};
 use super::spell_light::SpellLights;
@@ -26,33 +27,24 @@ use super::townsfolk::{self, Townsfolk, Villagers};
 use super::vfx::{Blade, Carrier, Swing, Vfx};
 use crate::game::effects::{Flare, CORPSE_SECONDS};
 use crate::game::entities::Kind;
-use crate::game::interpolation::lerp_angle;
 use crate::game::{ground_distance, World};
 
-/// How fast a character's body follows its facing.
-const TURN_RATE: f32 = 14.0;
 /// Radius of the ring around players and merchants.
 const PLAYER_RING: f32 = 0.75;
 /// Joint that holds the weapon.
 const HAND: &str = "hand_r";
 /// Within which grass gives way.
-const PERSON_IN_GRASS: f32 = 0.75;
 const LOOT_IN_GRASS: f32 = 0.95;
 /// The same for the ring around the target, as a factor on its radius.
 const RING_IN_GRASS: f32 = 1.6;
 /// How much higher rings are that may lie on grass which has given way.
 const ABOVE_GRASS: f32 = 0.05;
-/// The server reports a blow when it lands; the picture catches up a little.
-const ATTACK_SPEED: f32 = 1.3;
 /// How bright the light in a portal is while others glow at full strength.
 const PORTAL_IN_GLOW: f32 = 0.4;
 /// How fast a body lies down along the slope it walks onto, per second.
 const TILT_RATE: f32 = 9.0;
 /// Of a slope to the side: legs give way to it.
 const TILT_ASIDE: f32 = 0.6;
-/// Half the distance between two feet: on a slope a person stands so much
-/// deeper that neither is in the air.
-const STANCE: f32 = 0.13;
 /// What bandits hold: the thing they drop. By the keys of the data files.
 const BANDITS_WEAPON: (&str, &str) = ("bandit", "bandit_saber");
 
@@ -126,7 +118,7 @@ impl Models {
         for monster in &data.monsters {
             // The animals' steps are made for about this pace.
             let two_legged = Some(monster.id) == bandit;
-            let stride = if two_legged { 4.8 } else { 4.2 };
+            let stride = if two_legged { STRIDE } else { 4.2 };
             let mut one = figure(&monster.model, stride * monster.scale)?;
             one.scale = monster.scale;
             one.four_legged = !two_legged;
@@ -137,7 +129,7 @@ impl Models {
         }
         let mut npcs = HashMap::new();
         for npc in &data.npcs {
-            npcs.insert(npc.id, figure(&npc.model, 4.8)?);
+            npcs.insert(npc.id, figure(&npc.model, STRIDE)?);
         }
         let mut weapons = HashMap::new();
         for item in &data.items {
@@ -153,36 +145,22 @@ impl Models {
             }
         }
         let portal = load_gltf(assets.join("models/portal.gltf"))?;
-        let player = load_animated_gltf(assets.join("models/player.gltf"))?;
-        let faded = fading::steps(&player.mesh).map(|mesh| {
-            let mut faded = player.clone();
-            faded.mesh = mesh;
-            ctx.create_animated_model(&faded)
-        });
-        let rest = Animator::new(&player.rig);
-        let top = player.mesh.bounds().map_or(1.8, |(_, high)| high.y);
-        let joint = |name: &str| rest.joint(name).map(|at| at.w_axis.y);
-        let build = Build::new(
-            top,
-            joint("chest").unwrap_or(top * 0.7),
-            joint("head").unwrap_or(top * 0.84),
-        );
-        let model = ctx.create_animated_model(&player)?;
-        let mut known = HashMap::from([("models/player.gltf".to_owned(), model.clone())]);
+        let player = PlayerModel::load(ctx, assets)?;
+        let mut known = HashMap::from([(body::MODEL.to_owned(), player.whole.clone())]);
         for npc in &data.npcs {
             if let Some(figure) = npcs.get(&npc.id) {
                 known.insert(npc.model.clone(), figure.model.clone());
             }
         }
         Ok(Self {
-            build,
+            build: player.build,
             townsfolk: Townsfolk::load(ctx, assets, data, known)?,
-            faded_player: faded.collect::<Result<_, _>>()?,
+            faded_player: player.faded,
             player: Figure {
-                model,
+                model: player.whole,
                 scale: 1.0,
                 tint: Color::WHITE,
-                stride: 4.8,
+                stride: STRIDE,
                 four_legged: false,
             },
             monsters,
@@ -222,8 +200,8 @@ impl Models {
     /// move, so it is larger than the body.
     fn radius_in_grass(&self, kind: &Kind) -> f32 {
         match kind {
-            Kind::Monster { id, .. } => (self.length(*id) * 1.3).max(PERSON_IN_GRASS),
-            _ => PERSON_IN_GRASS,
+            Kind::Monster { id, .. } => (self.length(*id) * 1.3).max(body::IN_GRASS),
+            _ => body::IN_GRASS,
         }
     }
 
@@ -269,11 +247,7 @@ struct Body {
     arrived: Option<f64>,
     /// How much of it is drawn, less than 1 with the camera at its head.
     seen: f32,
-    animator: Animator,
-    playing: Playing,
-    last: Vec3,
-    /// Smoothed, metres per second.
-    speed: f32,
+    motion: Motion,
     /// The slope it lies along, smoothed. `None` until it is known.
     tilt: Option<Vec2>,
 }
@@ -281,74 +255,26 @@ struct Body {
 impl Body {
     /// `lying`: it was dead already when it came into view.
     fn new(figure: &Figure, kind: &Kind, at: Vec3, swings: u32, lying: bool) -> Self {
-        let mut animator = figure.model.animator();
-        let mut playing = Playing::new(swings);
-        animator.play(Clip::Idle.name(), PlayMode::Loop, 0.0);
-        if lying {
-            let dead = Moment {
-                dead: true,
-                speed: 0.0,
-                swings,
-            };
-            playing.next(dead, false);
-            animator.play(Clip::Death.name(), PlayMode::Once, 0.0);
-            animator.seek(f32::MAX);
-        } else {
-            // Not everybody breathes in step.
-            let phase = (at.x * 1.7 + at.z * 2.9).rem_euclid(2.5);
-            animator.seek(phase);
-        }
         Self {
             kind: kind.clone(),
             yaw: 0.0,
             dead: lying,
             arrived: None,
             seen: 1.0,
-            animator,
-            playing,
-            last: at,
-            speed: 0.0,
+            motion: Motion::new(&figure.model, at, swings, lying),
             tilt: None,
         }
     }
 
     /// Returns whether a blow began.
-    fn advance(&mut self, figure: &Figure, at: Vec3, dead: bool, swings: u32, dt: f32) -> bool {
-        if dt > 0.0 {
-            // A jump is not running.
-            let speed = (ground_distance(self.last, at) / dt).min(12.0);
-            self.speed += (speed - self.speed) * (1.0 - (-15.0 * dt).exp());
-        }
-        self.last = at;
-        self.dead = dead;
-        let moment = Moment {
-            dead,
-            speed: self.speed,
-            swings,
-        };
-        let next = self.playing.next(moment, self.animator.finished());
-        if let Some(clip) = next {
-            let (mode, fade) = match clip {
-                Clip::Idle | Clip::Walk => (PlayMode::Loop, 0.18),
-                Clip::Attack => (PlayMode::Once, 0.06),
-                Clip::Death => (PlayMode::Once, 0.1),
-            };
-            self.animator.play(clip.name(), mode, fade);
-        }
-        match self.playing.clip() {
-            Clip::Walk => {
-                let pace = (self.speed / figure.stride).clamp(0.5, 1.8);
-                self.animator.set_speed(pace);
-            }
-            Clip::Attack => self.animator.set_speed(ATTACK_SPEED),
-            Clip::Idle | Clip::Death => {}
-        }
-        self.animator.update(dt);
-        next == Some(Clip::Attack)
+    fn advance(&mut self, figure: &Figure, pose: &Pose, swings: u32, dt: f32) -> bool {
+        self.dead = pose.dead;
+        self.motion
+            .advance(figure.stride, pose.position, pose.dead, swings, dt)
     }
 
     fn lie_along(&mut self, figure: &Figure, land: &Land, dt: f32) {
-        let slope = land.gradient(Vec2::new(self.last.x, self.last.z));
+        let slope = land.gradient(Vec2::new(self.motion.last().x, self.motion.last().z));
         let wanted = if self.dead {
             slope
         } else if figure.four_legged {
@@ -409,22 +335,28 @@ impl Actors {
         present.insert(world.you);
         present.extend(world.effects.corpses.iter().map(|c| c.id));
         let gone = self.bodies.extract_if(|id, _| !present.contains(id));
-        let leaving = gone
-            .filter(|(_, body)| !body.dead && ground_distance(body.last, own_position) > FAR_AWAY);
+        let leaving = gone.filter(|(_, body)| {
+            !body.dead && ground_distance(body.motion.last(), own_position) > FAR_AWAY
+        });
         self.leaving
             .extend(leaving.map(|(id, body)| (id, (body, now))));
         self.leaving
             .retain(|id, (_, start)| !present.contains(id) && now - *start < ARRIVING);
         for (body, start) in self.leaving.values() {
             let size = 1.0 - grown(*start, now);
-            draw_body(ctx, models, scenery, body, size, body.last, Color::WHITE);
+            draw_body(
+                ctx,
+                models,
+                scenery,
+                body,
+                size,
+                body.motion.last(),
+                Color::WHITE,
+            );
         }
 
-        let turned = lerp_angle(
-            self.own_yaw.unwrap_or(world.me.yaw()),
-            world.me.yaw(),
-            1.0 - (-TURN_RATE * dt).exp(),
-        );
+        let facing = world.me.yaw();
+        let turned = turned(self.own_yaw.unwrap_or(facing), facing, dt);
         self.own_yaw = Some(turned);
         let own = Pose {
             position: own_position,
@@ -446,7 +378,7 @@ impl Actors {
             (vfx, now),
         );
         // Whoever stands in the grass, and what lies in it, has to be seen.
-        let mut in_grass = vec![(own_position, PERSON_IN_GRASS)];
+        let mut in_grass = vec![(own_position, body::IN_GRASS)];
 
         for (id, entity) in &world.entities {
             let (position, yaw) = world.drawn(entity, now);
@@ -541,7 +473,7 @@ impl Actors {
             body.kind = kind.clone();
         }
         body.yaw = pose.yaw;
-        let struck = body.advance(figure, pose.position, pose.dead, swings, ctx.frame_dt());
+        let struck = body.advance(figure, pose, swings, ctx.frame_dt());
         body.lie_along(figure, scenery.land(), ctx.frame_dt());
         if id == world.you {
             let eye = ctx.camera().position;
@@ -554,13 +486,13 @@ impl Actors {
         let blade = models.weapon(&body.kind).and_then(|weapon| weapon.blade);
         let blade = blade.zip(weapon).map(|(blade, held)| blade.ends(held));
         if let (Some((place, _)), true) = (drawn, vfx.carries(id)) {
-            let joint = |name: &str| body.animator.joint(name);
+            let joint = |name: &str| body.motion.animator().joint(name);
             let carrier = Carrier::of((pose.position, pose.yaw), place, joint, blade);
             vfx.carry(id, &carrier);
         }
         let swing = Swing {
             struck,
-            swinging: body.playing.clip() == Clip::Attack,
+            swinging: body.motion.clip() == Clip::Attack,
             blade,
             feet: pose.position,
             yaw: pose.yaw,
@@ -596,19 +528,17 @@ fn draw_body(
     let model = faded.and_then(|step| models.faded_player.get(step));
     let model = model.unwrap_or(&figure.model);
     let tilt = body.tilt.unwrap_or_default();
-    // Whoever lies along the slope has all feet on it.
-    let slope = scenery.land().gradient(Vec2::new(at.x, at.z));
-    let deeper = (slope - tilt).length() * STANCE;
-    let transform = Mat4::from_translation(at - Vec3::Y * deeper)
-        * Mat4::from_quat(Quat::from_rotation_arc(Vec3::Y, land::normal(tilt)))
-        * Mat4::from_rotation_y(body.yaw)
+    let transform = standing(scenery.land(), at, body.yaw, tilt)
         * Mat4::from_scale(Vec3::splat(figure.scale * size));
     // Never a colour for each player: the characters have one texture for
     // skin and clothes, so it would change their faces.
     let tint = figure.tint;
     let tint = Color::linear(tint.r * flash.r, tint.g * flash.g, tint.b * flash.b);
-    ctx.draw_animated(model, &body.animator, transform, tint);
-    if let (Some(weapon), Some(hand)) = (models.weapon(&body.kind), body.animator.joint(HAND)) {
+    ctx.draw_animated(model, body.motion.animator(), transform, tint);
+    if let (Some(weapon), Some(hand)) = (
+        models.weapon(&body.kind),
+        body.motion.animator().joint(HAND),
+    ) {
         let mesh = faded.and_then(|step| weapon.faded.get(step));
         let mesh = mesh.unwrap_or(&weapon.mesh);
         ctx.draw(mesh, transform * hand, Color::WHITE);

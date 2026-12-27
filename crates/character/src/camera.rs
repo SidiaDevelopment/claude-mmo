@@ -5,10 +5,10 @@
 
 use std::ops::RangeInclusive;
 
+use collision::CollisionWorld;
 use engine::{Camera, Ray, Vec2, Vec3};
 use gamedata::Obstacle;
-
-use super::raycast;
+use scenery::raycast;
 
 /// In the world; the portraits are closer.
 const MIN_DISTANCE: f32 = 3.0;
@@ -117,6 +117,22 @@ pub struct Around<'a> {
     /// The height of the ground at x and z.
     pub ground: &'a dyn Fn(f32, f32) -> f32,
     pub build: Build,
+}
+
+/// The obstacles of a map as high as their tops are above height 0, wherever the
+/// ground is that they stand on: what rays are compared with.
+pub fn raised(obstacles: &[Obstacle], collision: &CollisionWorld) -> Vec<Obstacle> {
+    let ground = |[x, z]: [f32; 2]| collision.height_at(x, z);
+    let raise = |obstacle: &Obstacle| {
+        let mut obstacle = obstacle.clone();
+        match &mut obstacle {
+            Obstacle::Box { center, height, .. } | Obstacle::Cylinder { center, height, .. } => {
+                *height += ground(*center);
+            }
+        }
+        obstacle
+    };
+    obstacles.iter().map(raise).collect()
 }
 
 pub struct OrbitCamera {
@@ -671,7 +687,8 @@ mod tests {
     /// The points that count, measured in the model itself: the top, the jaw
     /// and the hips.
     fn model() -> (Build, f32, f32) {
-        let path = crate::game::testing::assets().join("models/player.gltf");
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let path = assets.join(crate::body::MODEL);
         let model = engine::load_animated_gltf(path).unwrap();
         let top = model.mesh.bounds().unwrap().1.y;
         let animator = engine::Animator::new(&model.rig);

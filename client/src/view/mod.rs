@@ -3,10 +3,7 @@
 //! [`crate::game::World`], never changes it.
 
 pub mod actors;
-mod animation;
 pub mod backdrop;
-pub mod camera;
-mod fading;
 pub mod nameplates;
 pub mod picking;
 pub mod raycast;

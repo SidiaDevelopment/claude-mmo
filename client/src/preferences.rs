@@ -20,7 +20,7 @@ use serde_json::{Map, Value};
 
 use crate::fps::FrameLimit;
 use crate::ui::menu::{Display, Graphics};
-use crate::view::camera::{CameraOptions, Stage};
+use character::camera::{CameraOptions, Stage};
 
 /// Saved this long after the last change, not in every frame of a drag.
 const PAUSE: f64 = 0.5;

@@ -6,6 +6,7 @@
 
 use std::collections::VecDeque;
 
+pub use character::motion::lerp_angle;
 use engine::Vec3;
 use protocol::TICK_DT;
 
@@ -153,12 +154,6 @@ impl Track {
             }
         }
     }
-}
-
-/// Interpolates between two angles the short way round.
-pub fn lerp_angle(a: f32, b: f32, t: f32) -> f32 {
-    use std::f32::consts::{PI, TAU};
-    a + ((b - a + PI).rem_euclid(TAU) - PI) * t
 }
 
 #[cfg(test)]

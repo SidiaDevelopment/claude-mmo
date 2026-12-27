@@ -8,11 +8,12 @@
 
 use std::collections::VecDeque;
 
+use character::steps::{to_glam, Steps};
 use collision::CollisionWorld;
 use engine::Vec3;
-use protocol::{MoveAck, MoveInput, TICK_DT};
+use protocol::{MoveAck, MoveInput};
 
-use super::{is_newer, to_glam, to_wire};
+use super::is_newer;
 
 /// Unacknowledged steps after which the character stops: the server has been
 /// silent for this many ticks (2.5 s) and everything predicted is a guess.
@@ -23,14 +24,9 @@ const SNAP_DISTANCE: f32 = 4.0;
 const SMOOTHING_RATE: f32 = 12.0;
 
 pub struct Predictor {
-    speed: f32,
-    radius: f32,
-    position: Vec3,
-    /// Before the newest step; drawing interpolates between the two.
-    previous: Vec3,
+    steps: Steps,
     /// What is still to be faded out: drawn minus predicted position.
     offset: Vec3,
-    yaw: f32,
     next_seq: u32,
     pending: VecDeque<MoveInput>,
     last_ack_tick: Option<u32>,
@@ -52,12 +48,8 @@ pub struct Corrections {
 impl Predictor {
     pub fn new(position: Vec3, yaw: f32, next_seq: u32, speed: f32, radius: f32) -> Self {
         Self {
-            speed,
-            radius,
-            position,
-            previous: position,
+            steps: Steps::new(position, yaw, speed, radius),
             offset: Vec3::ZERO,
-            yaw,
             next_seq,
             pending: VecDeque::new(),
             last_ack_tick: None,
@@ -67,7 +59,7 @@ impl Predictor {
 
     /// Predicted position after the newest step.
     pub fn position(&self) -> Vec3 {
-        self.position
+        self.steps.position()
     }
 
     pub fn corrections(&self) -> Corrections {
@@ -76,13 +68,13 @@ impl Predictor {
 
     /// Wanted facing, as sent to the server.
     pub fn yaw(&self) -> f32 {
-        self.yaw
+        self.steps.yaw()
     }
 
     /// Where to draw the character, `alpha` of the way from the previous
     /// fixed step to the newest one.
     pub fn drawn_position(&self, alpha: f32) -> Vec3 {
-        self.previous.lerp(self.position, alpha) + self.offset
+        self.steps.between(alpha) + self.offset
     }
 
     /// One fixed step. `dir` is the wanted direction (x, z), length 0..=1.
@@ -98,9 +90,7 @@ impl Predictor {
             yaw,
         };
         self.next_seq = self.next_seq.wrapping_add(1);
-        self.yaw = yaw;
-        self.previous = self.position;
-        self.position = self.apply(world, self.position, &input);
+        self.steps.step(world, input.dir, yaw);
         self.pending.push_back(input);
     }
 
@@ -134,11 +124,9 @@ impl Predictor {
 
         let mut position = to_glam(ack.position);
         for input in &self.pending {
-            position = self.apply(world, position, input);
+            position = self.steps.after(world, position, input.dir);
         }
-        let correction = position - self.position;
-        self.position = position;
-        self.previous += correction;
+        let correction = self.steps.correct(position);
         self.offset -= correction;
         let size = correction.length();
         self.corrections.acks += 1;
@@ -149,14 +137,13 @@ impl Predictor {
         self.corrections.largest = self.corrections.largest.max(size);
         if self.offset.length() > SNAP_DISTANCE {
             self.offset = Vec3::ZERO;
-            self.previous = position;
+            self.steps.put(position);
         }
     }
 
     /// The server put the character somewhere else (respawn).
     pub fn teleport(&mut self, position: Vec3) {
-        self.position = position;
-        self.previous = position;
+        self.steps.put(position);
         self.offset = Vec3::ZERO;
         self.pending.clear();
     }
@@ -168,22 +155,15 @@ impl Predictor {
             self.offset = Vec3::ZERO;
         }
     }
-
-    fn apply(&self, world: &CollisionWorld, position: Vec3, input: &MoveInput) -> Vec3 {
-        to_glam(world.step(
-            to_wire(position),
-            input.dir,
-            self.speed,
-            self.radius,
-            TICK_DT,
-        ))
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use character::steps::to_wire;
     use gamedata::{MapDef, Obstacle};
+    use protocol::TICK_DT;
+
+    use super::*;
 
     const SPEED: f32 = 6.0;
     const RADIUS: f32 = 0.4;

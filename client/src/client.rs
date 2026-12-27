@@ -47,11 +47,11 @@ use crate::ui::performance::{PerformanceWindow, Sources};
 use crate::ui::{self, theme, Action, Dock, Panels};
 use crate::view::actors::{Actors, Models};
 use crate::view::backdrop::Backdrop;
-use crate::view::camera::{Around as CameraAround, CameraOptions, OrbitCamera, Stage};
 use crate::view::nameplates::Nameplates;
 use crate::view::picking;
 use crate::view::townsfolk;
 use crate::view::vfx::Vfx;
+use character::camera::{Around as CameraAround, CameraOptions, OrbitCamera, Stage};
 
 /// Seconds after a conversation in which its keys do nothing else.
 const KEYS_AFTER_TALK: f64 = 0.4;

@@ -27,7 +27,7 @@ use crate::preferences::{
 use crate::ui::menu::{Graphics, Section};
 use crate::ui::social::Tab;
 use crate::ui::Dock;
-use crate::view::camera::{CameraOptions, Stage};
+use character::camera::{CameraOptions, Stage};
 use protocol::{ChatChannel, SocialRequest};
 
 const DEFAULT_STEP_TIMEOUT: Duration = Duration::from_secs(20);

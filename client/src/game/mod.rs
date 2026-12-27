@@ -32,6 +32,8 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
 use anyhow::Context as _;
+use character::camera::raised;
+pub use character::steps::{to_glam, to_wire};
 use collision::CollisionWorld;
 use engine::Vec3;
 use gamedata::{GameData, MapDef, Obstacle};
@@ -54,14 +56,6 @@ use skills::SkillBar;
 use talk::Conversation;
 use targeting::TabCycle;
 use trade::Trade;
-
-pub fn to_glam(v: protocol::Vec3) -> Vec3 {
-    Vec3::new(v.x, v.y, v.z)
-}
-
-pub fn to_wire(v: Vec3) -> protocol::Vec3 {
-    protocol::Vec3::new(v.x, v.y, v.z)
-}
 
 /// Whether tick or sequence number `a` comes after `b`, also across the wrap.
 pub fn is_newer(a: u32, b: u32) -> bool {
@@ -187,20 +181,6 @@ pub struct Banner {
 }
 
 pub const BANNER_SECONDS: f64 = 4.0;
-
-fn raised(obstacles: &[Obstacle], collision: &CollisionWorld) -> Vec<Obstacle> {
-    let ground = |[x, z]: [f32; 2]| collision.height_at(x, z);
-    let raise = |obstacle: &Obstacle| {
-        let mut obstacle = obstacle.clone();
-        match &mut obstacle {
-            Obstacle::Box { center, height, .. } | Obstacle::Cylinder { center, height, .. } => {
-                *height += ground(*center);
-            }
-        }
-        obstacle
-    };
-    obstacles.iter().map(raise).collect()
-}
 
 impl World {
     pub fn new(data: Arc<GameData>, name: String, entered: EnteredWorld) -> anyhow::Result<Self> {

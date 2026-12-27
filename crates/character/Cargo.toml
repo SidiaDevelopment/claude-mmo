@@ -1,0 +1,16 @@
+[package]
+name = "character"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "The player's own character: its steps, its keys, its camera and its body. For the client and the editor."
+
+[lints]
+workspace = true
+
+[dependencies]
+collision.workspace = true
+engine.workspace = true
+gamedata.workspace = true
+protocol.workspace = true
+scenery.workspace = true

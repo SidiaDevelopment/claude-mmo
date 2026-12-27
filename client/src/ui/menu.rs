@@ -11,7 +11,7 @@ use super::{theme, window, Action};
 use crate::fps::FrameLimit;
 use crate::game::Destination;
 use crate::sound::Sounds;
-use crate::view::camera::{CameraOptions, Stage};
+use character::camera::{CameraOptions, Stage};
 
 /// What of the menu is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

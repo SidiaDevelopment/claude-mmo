@@ -15,6 +15,8 @@ workspace = true
 [dependencies]
 engine.workspace = true
 scenery.workspace = true
+# What walking in the game and in the editor have in common.
+character.workspace = true
 interface = { path = "../crates/interface" }
 netclient.workspace = true
 protocol.workspace = true
