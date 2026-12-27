@@ -68,6 +68,7 @@ crates/rules        item rules (and trade rules, phase 2). Pure: no I/O, no asyn
                     no networking, no database.
 crates/collision    movement + collision on parry, shared by core, client, bots
 crates/scenery      draws a map: ground, things, grass, water, sky, weather; shared by client and editor
+crates/character    the player's own character: steps, keys, camera, body; shared by client and editor
 crates/assets       the one way from a path under assets to what is shown and played: handles, readers, loading on a thread, files that change
 crates/bundle       packs the assets into bundles with a manifest, and reads them
 crates/engine       client engine. Knows nothing about this game.
