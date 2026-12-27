@@ -264,3 +264,11 @@ alone, never in development, so try that after adding a reader (the tip
 above). Writing stays `std::fs`: only the editor writes, and it works on
 folders. A mounted file has the time zero (`vfs::modified`), so code that
 rereads a file when its time changes reads it once and never again.
+
+### Problem: "the bundle was made with another key, or is damaged"
+
+**Cause:** bundles are encrypted with a key that is compiled in from
+`MMO_BUNDLE_KEY` at build time. `mmo-bundle` and the game were built with
+different values (or one with none), or the set is of an older build.
+**Fix:** build both with the same `MMO_BUNDLE_KEY` and pack again. For
+tests leave it unset everywhere.

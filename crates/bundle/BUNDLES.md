@@ -24,6 +24,31 @@ file's part follows from its path alone. So:
 * Only when a folder grows past 32, 64, 128... MB do all of its parts
   change once.
 
+## Encrypted
+
+A bundle is encrypted: the list at its front and every file in it. Only
+the first 16 bytes (that it is a bundle, its version, how many files, how
+long the list is) can be read without the key.
+
+* **The key** is compiled into the programs (`bundle::key`). It comes from
+  the environment variable `MMO_BUNDLE_KEY` as it is when the program is
+  built: any text, the longer the better. Without it the key follows from a
+  text in the source, which is no secret: fine for development, not for a
+  game that is given out. `mmo-bundle` and `mmo-client` have to be built
+  with the same, or the game says "the bundle was made with another key".
+* **How.** BLAKE3 with the key gives a stream of bytes that the contents
+  are mixed with. The stream of a file follows from its path and the hash
+  of its contents, the stream of a list from the list. So the same files
+  still make the same bytes, a changed file still changes one bundle, and
+  a file is read by going to its place and decrypting it alone: the bundle
+  is never read as a whole, however large it is.
+* **Checked.** A list read with the wrong key is refused; a file whose
+  bytes were changed is refused by its hash, as before.
+* **What it is worth.** Nobody opens a bundle with a hex editor or a small
+  program any more. The key is in `mmo-client.exe`: somebody who takes
+  the program apart finds it, and what the game shows can always be
+  captured from the running game. It stops the easy copy, nothing more.
+
 ## Patching
 
 `Manifest::changes_from(&old)` gives the bundles somebody with the old set
@@ -97,11 +122,6 @@ it trusts (`certs/ca.pem`), which is to be compiled into the program.
 
 ## Not there yet
 
-* A bundle is not encrypted: its list of files is at its front and the
-  files follow as they are, so a small program can take them out. Nothing
-  the game does puts them on the disk, but whoever wants the files gets
-  them. Encrypting the bundles with a key in the program would stop the
-  casual copy, not somebody who reads the key out of the program.
 * The certificate the client trusts (`certs/ca.pem`) is a file beside the
   game.
 * The editor reads files only.
