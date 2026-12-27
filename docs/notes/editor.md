@@ -42,20 +42,45 @@ value they are given, also if nobody touches them.
 the frame before, for example when a folder was only just opened.
 **Fix:** scroll one frame after the list has grown (`maps/tree.rs`).
 
-### Dragging on a map is slow
+### Something of a map takes longer than a frame
 
-**Cause:** `check_maps` on the town takes about 28 ms.
-**Fix:** while something is held, `Stage::follow` only moves the drawn things
-and their solids; all else is worked out when the mouse is let go. What is new
-in the scene has to be right on both paths: the test
-`a_drag_shows_the_same_as_what_is_worked_out_after_it` compares them.
+**Cause:** a check of one map (`Alone::define`) takes about 28 ms on the town, the
+trees and plants with their shade 400 ms, a whole scenery 1.5 s.
+**Fix:** none of it is done by the window. `Stage::follow` places only what has moved,
+at once, and lets a thread do the rest when something rests; `Stage::show` hands the
+window's work for a scenery out in portions of 6 ms (`BUILDING`). What a thread was
+asked for an older state is dropped, never applied. What is new in the scene has to be
+right on both paths: `a_drag_shows_the_same_as_what_is_worked_out_after_it` compares
+them, and `maps/tests/beside.rs` looks at what happens in between.
+
+### Something needs the map as it is now, not a moment ago
+
+**Cause:** after a change `stage.def` has the things, walls, ground and look of now,
+but `obstacle`, people and portals may be those from before (`Stage::is_exact`).
+**Fix:** call `Maps::now()`, which waits for the thread. Walking does. Saving needs
+nothing: it goes by the documents.
+
+### A test of the maps finds no stage, or an old one
+
+**Cause:** threads work it out while the test goes on.
+**Fix:** `Window::waits` (on by default) lets every frame of a test wait for them.
+Set it to false only for a test about what happens in between.
+
+### Where the time of a long frame goes
+
+`MMO_FRAMES=25` prints every frame above 25 ms with its parts (`assets::laps::timed`
+names them). `[panels`, `render` and `present]` are of the engine. What is missing in
+the sum is mostly waiting for the graphics card. When other agents compile, the numbers
+are worthless (frames of 0.6 s that no part explains): look for `rustc` processes first.
+An empty folder in `MMO_IMPORT_CACHE` shows what somebody sees who opens a map for the
+very first time.
 
 ### Painting on a map is slow
 
-**Cause:** a new piece of ground takes 3 ms, a square of grass 6 ms, all things
-of the town 10 ms.
-**Fix:** `Stage::show` does the ground in one picture and what stands and grows
-on it in the next. Painting takes about 19 ms a picture and shaping 28 ms.
+**Cause:** a new piece of ground takes 3 to 5 ms, a square of grass 1.5 ms, all things of
+the town 5 ms.
+**Fix:** `Stage::change` does the ground in one picture and what stands and grows on it
+in the next. Painting takes about 14 ms a picture and shaping 17 ms.
 
 ### Does the scene follow a change completely?
 

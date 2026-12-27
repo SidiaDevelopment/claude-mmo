@@ -55,6 +55,27 @@ changed file) has another one, also if the skeleton is the same.
 **Fix:** make the animators anew when a model is replaced; the client does
 it in `Actors::forget`.
 
+### The first picture of a landscape takes 0.3 s
+
+**Cause:** water (its wave patterns and pipelines, 200 ms), clouds, the pattern of the
+sky and rain are only made when something first needs them.
+**Fix:** `Context::make_ahead` has threads make them. What is not ready when it is
+needed is waited for, so pictures are the same.
+
+### Boats cost 130 ms in one frame
+
+**Cause:** where a boat floats is simulated from 12 s before in steps of 1/120 s
+whenever the time has jumped.
+**Fix:** `ShoreScene::catch_up` does it on the thread that makes the scenery; and
+whoever shows a sea now and then must stop its clock meanwhile, as `Stage::pass` does.
+
+### A thread that loads and the window wait for each other
+
+**Cause:** a thread holds a lock while it asks the window to upload something
+(`assets::Gpu`), and the window wants the same lock before it serves the thread.
+**Fix:** never ask with a lock held: look up, unlock, load, lock again to put it in
+(`things::models::Models::get`).
+
 ## Tips
 
 ### A picture for egui may be at most 2048 wide
@@ -65,10 +86,11 @@ window is too large: halve it first (`view/backdrop.rs` of the client does).
 
 ### Uploading from another thread
 
-Meshes, grass and animated models can only be made with the `Context`, on
-the thread of the window, but `Mesh`, `Grass`, `GrassPatch` and `MeshData`
-are `Send`. `client/src/assets/gpu.rs` lets a thread ask the window for
-them; see `crates/assets/ASSETS.md`.
+`assets::load` gives a thread a `Gpu`. Meshes and animated models are made on that
+thread with their textures (`Context::uploads`), after the window has given it its turn;
+grass is made by the window. The first time a texture is used its smaller versions are
+made and it is compressed, up to 0.8 s for one model: `Textures` holds no lock
+meanwhile, and nothing else may either.
 
 ### egui 0.38, as it is used here
 
