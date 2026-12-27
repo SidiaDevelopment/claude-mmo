@@ -3,6 +3,8 @@
 //! light. Nothing of this happens while the game has not set a [`Sky`], and
 //! nearly nothing while neither the sky nor the sun changes.
 
+use std::thread::JoinHandle;
+
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Vec2, Vec3};
 use wgpu::util::DeviceExt;
@@ -65,6 +67,8 @@ pub(super) struct SkyPass {
     bind_group: wgpu::BindGroup,
     /// Once the game has set a [`Cloudscape`].
     clouds: Option<Clouds>,
+    /// They are being made before they are needed.
+    warming: Option<JoinHandle<Clouds>>,
     /// The same without the cube, the shadows of clouds and the light of water, for drawing
     /// into them.
     bare_bind_group: wgpu::BindGroup,
@@ -316,6 +320,7 @@ impl SkyPass {
             fill_cube: cube_pipeline(device, &bindings.layout),
             bindings,
             clouds: None,
+            warming: None,
             model,
             picture,
             cube,
@@ -437,6 +442,32 @@ impl SkyPass {
         }
     }
 
+    /// Makes what clouds need on another thread: the shaders take long.
+    pub fn warm_up(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        globals: &wgpu::BindGroupLayout,
+    ) {
+        if self.clouds.is_some() || self.warming.is_some() {
+            return;
+        }
+        let (device, queue) = (device.clone(), queue.clone());
+        let (globals, sky) = (globals.clone(), self.bindings.layout.clone());
+        self.warming = Some(std::thread::spawn(move || {
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("cloud noise"),
+            });
+            let clouds = Clouds::new(&device, &mut encoder, &globals, &sky);
+            queue.submit([encoder.finish()]);
+            clouds
+        }));
+    }
+
+    pub fn is_warm(&self) -> bool {
+        self.warming.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
     /// Whether the light of the sky is still that of an earlier sun.
     pub fn is_unfinished(&self) -> bool {
         self.next.is_some()
@@ -465,7 +496,10 @@ impl SkyPass {
             return;
         };
         let clouds = self.clouds.get_or_insert_with(|| {
-            let clouds = Clouds::new(device, encoder, globals.0, &self.bindings.layout);
+            // If it failed, it fails again here, where it is seen.
+            let warm = self.warming.take().and_then(|warming| warming.join().ok());
+            let clouds = warm
+                .unwrap_or_else(|| Clouds::new(device, encoder, globals.0, &self.bindings.layout));
             self.bindings.cloud_shadow = Some(clouds.shadow().clone());
             self.bind_group = self.bindings.group(device, &self.cube, true);
             clouds

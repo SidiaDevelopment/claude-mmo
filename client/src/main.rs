@@ -73,10 +73,11 @@ struct Options {
     /// next to the data directory; with --script none]
     #[arg(long, value_name = "FILE")]
     settings: Option<PathBuf>,
-    /// Window size in pixels.
-    #[arg(long, value_name = "WIDTHxHEIGHT", default_value = "1280x720", value_parser = parse_size)]
-    size: (u32, u32),
-    /// Window position on the desktop in pixels.
+    /// Start in a window of this size in pixels, also if fullscreen is chosen in the options
+    /// [default: 1280x720]
+    #[arg(long, value_name = "WIDTHxHEIGHT", value_parser = parse_size)]
+    size: Option<(u32, u32)>,
+    /// Start in a window at this position on the desktop in pixels, as for --size.
     #[arg(long, value_name = "X,Y", value_parser = parse_position, allow_hyphen_values = true)]
     position: Option<(i32, i32)>,
     #[arg(long, default_value = "MMO")]
@@ -109,6 +110,13 @@ impl Options {
     /// A script works in the background unless somebody wants to watch.
     fn window_visible(&self) -> bool {
         self.script.is_none() || self.show
+    }
+
+    /// Whether to do as the player has chosen and not start in a window anyway: for scripts,
+    /// the editor's Play, and whoever says where the window is to be.
+    fn may_be_fullscreen(&self) -> bool {
+        let placed = self.size.is_some() || self.position.is_some();
+        !placed && self.script.is_none() && self.play.is_none()
     }
 
     /// Where the options page is stored. A script must work the same for
@@ -252,6 +260,8 @@ fn run(options: Options) -> anyhow::Result<()> {
     let account = options.account.as_ref().filter(|_| !script_logs_in);
     let mut account = account.map(|path| SavedAccount::load(path));
     let mut options = options;
+    let at_once = options.play.is_some();
+    let may_be_fullscreen = options.may_be_fullscreen();
     if let Some(start) = options.play.take() {
         options.showcase = true;
         if !start.is_empty() {
@@ -304,7 +314,8 @@ fn run(options: Options) -> anyhow::Result<()> {
     let config = AppConfig {
         title,
         position: options.position,
-        size: options.size,
+        size: options.size.unwrap_or((1280, 720)),
+        fullscreen: may_be_fullscreen && preferences.preferences().display.fullscreen,
         take_focus: script.is_none(),
         visible,
         // Not even muted: a script must never be heard, also with --show.
@@ -335,6 +346,9 @@ fn run(options: Options) -> anyhow::Result<()> {
             preferences,
             scripted,
         )?;
+        if at_once {
+            client.without_intro();
+        }
         laps.done("client");
         if let Some(account) = account {
             client.use_account(account);
@@ -380,6 +394,23 @@ mod tests {
         assert_eq!(variable, ("name".into(), "a=b".into()));
         use clap::CommandFactory;
         Options::command().debug_assert();
+    }
+
+    #[test]
+    fn who_places_the_window_gets_one() {
+        let may_be_fullscreen = |arguments: &[&str]| {
+            let all = ["mmo-client"].iter().chain(arguments);
+            Options::try_parse_from(all).unwrap().may_be_fullscreen()
+        };
+        assert!(may_be_fullscreen(&[]) && may_be_fullscreen(&["--showcase"]));
+        for window in [
+            &["--size", "800x600"][..],
+            &["--position", "0,0"],
+            &["--play"],
+            &["--script", "a.mmo", "--show"],
+        ] {
+            assert!(!may_be_fullscreen(window), "{window:?}");
+        }
     }
 
     #[test]

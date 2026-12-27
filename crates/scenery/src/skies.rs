@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use engine::{
     CloudFront, CloudSide, Context, DistantRain, LightLevels, Lightning, RainCover, RainQuality,
-    Sky, Vec3, WaterQuality, Weather,
+    Shore, Sky, Vec3, WaterQuality, Weather,
 };
 
 use super::grass::GrassOptions;
@@ -84,8 +84,13 @@ impl Ground {
         }
     }
 
-    /// Made when the map is first drawn, because only the sea knows how high the
-    /// beach is.
+    /// Makes it before the map is drawn: that takes long. `shore`: of the sea, if there is one.
+    pub fn prepare(&self, shore: Option<&Shore>) {
+        self.cover.get_or_init(|| self.things.cover(shore));
+    }
+
+    /// Made when the map is first drawn if nobody did before, because only the sea knows how
+    /// high the beach is.
     fn cover(&self, ctx: &Context, water: WaterQuality) -> Option<Arc<RainCover>> {
         let made = self.cover.get();
         if made.is_none() {

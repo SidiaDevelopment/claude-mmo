@@ -49,10 +49,14 @@ small, correct it and say so in the report; otherwise report it.
 
 With `--script` the client waits for the town before its first frame, so
 pictures are the same every time. `MMO_LOADING=background` turns that off:
-the form comes at once, a `screenshot` as first step shows it over the
-picture of the last run, and after `enter` the picture for the next start is
+the intro comes first (a `screenshot` followed by `wait 0.27`, several times,
+shows its stages), a map that is entered meanwhile waits for its end, and
+after `enter` the picture for the next start is
 written to the folder of the import (`backdrop.png`). `MMO_LAPS=1` prints
-`at start first frame` and `at start town shown`.
+`at start first frame`, `at start town shown` and `at start intro over`.
+`--play` has no intro.
+With `--account` the character is selected until the intro is nearly over, and
+`expect map` fails at once on that screen: `wait 4` first.
 
 ### What `check` runs last is not run after a failure
 

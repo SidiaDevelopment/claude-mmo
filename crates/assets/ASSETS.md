@@ -50,7 +50,7 @@ client's thread that loads) are one.
 
 | When | What |
 |---|---|
-| start | sounds of the interface and of fights, the effects (`assets/vfx`), nothing else. The window shows the login form over a picture of the town from the last run (`backdrop.png` in the folder of the import), or over a dark background |
+| start | sounds of the interface and of fights, the effects (`assets/vfx`), nothing else. The window shows the intro (`client/src/view/intro.rs`: the name of the game, at least 2.6 s, until the map behind the forms is there but for 5.6 s at most; nothing skips it), then the login form. If the map is still missing then, the form is over a picture of the town from the last run (`backdrop.png` in the folder of the import), or over a dark background |
 | behind the forms | the scenery of the start map and the props all maps share, on a thread that shares its work with all processor cores. When it is there it takes the place of the picture in 0.8 s |
 | a map is entered | its scenery (on a thread, behind the loading screen with the name of the map), then the models of who lives there: the player, the monsters of its spawners, its NPCs, its townsfolk, the weapons these and the player hold; on the first map also the sounds of place, sea and weather |
 | somebody comes into view | a weapon that another player holds, a monster or NPC that the map did not announce (`Models::need`, every frame) |
@@ -61,12 +61,12 @@ frame of the backdrop without any form.
 
 With `--script` the start waits for the start map, and a map that is entered
 is waited for, so pictures do not depend on how fast a thread
-is. `MMO_LOADING=background` gives a script what a player gets: the form at
-once, the map behind it, and the picture for the next start.
+is. `MMO_LOADING=background` gives a script what a player gets: the intro,
+the map loaded behind it, and the picture for the next start.
 
 `MMO_LAPS=1` prints how long the parts took, and `at start ...` lines with
-the time since the start of the program: `first frame` (the form is on the
-screen), `town shown`, `in the world`.
+the time since the start of the program: `first frame` (the intro
+begins), `town shown`, `intro over`, `in the world`.
 
 ## A file changes
 

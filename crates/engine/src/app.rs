@@ -7,7 +7,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::window::{Window, WindowId};
+use winit::window::{Fullscreen, Window, WindowId};
 
 use crate::render::{CpuTimes, Renderer, UiFrame};
 use crate::time::FixedTimestep;
@@ -76,6 +76,9 @@ pub struct AppConfig {
     /// Top left corner of the window on the desktop in physical pixels; on
     /// several monitors it may be negative. `None` lets the system choose.
     pub position: Option<(i32, i32)>,
+    /// Without a border over the whole monitor; `size` and `position` are then what the
+    /// window goes back to. Can be changed later with [`Context::set_fullscreen`].
+    pub fullscreen: bool,
     /// `false` gives a window the user cannot resize.
     pub resizable: bool,
     /// `false` opens the window without taking keyboard focus from the
@@ -108,6 +111,7 @@ impl Default for AppConfig {
             title: "Game".to_owned(),
             size: (1280, 720),
             position: None,
+            fullscreen: false,
             resizable: true,
             take_focus: true,
             visible: true,
@@ -182,6 +186,7 @@ where
                 config.size.1.max(1),
             ))
             .with_resizable(config.resizable)
+            .with_fullscreen(config.fullscreen.then_some(Fullscreen::Borderless(None)))
             .with_active(config.take_focus)
             // Shown after the first frame is drawn, to avoid a white flash.
             .with_visible(false);

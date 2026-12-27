@@ -90,9 +90,9 @@ use crate::plume::PlumeList;
 use crate::post::PostSettings;
 use crate::water::Contacts;
 use crate::{
-    Atmosphere, Camera, Cloudscape, Color, Effects, EngineError, GrassPlant, GrassStyle, Light,
-    LightLevels, Lighting, LocalLightStats, MeshData, ModelError, Night, ShadowQuality, Sky,
-    Surroundings, SurroundingsStats, Water, Weather,
+    Atmosphere, Camera, CloudQuality, Cloudscape, Color, Effects, EngineError, GrassPlant,
+    GrassStyle, Light, LightLevels, Lighting, LocalLightStats, MeshData, ModelError, Night,
+    RainQuality, ShadowQuality, Sky, Surroundings, SurroundingsStats, Water, WaterQuality, Weather,
 };
 use capture::Capturer;
 use gpu::Gpu;
@@ -276,6 +276,15 @@ impl Renderer {
 
     pub fn max_texture_side(&self) -> usize {
         self.gpu.device.limits().max_texture_dimension_2d as usize
+    }
+
+    pub fn warm_up(&mut self, water: WaterQuality, clouds: CloudQuality, rain: RainQuality) {
+        let Gpu { device, queue, .. } = &self.gpu;
+        self.mesh_pass.warm_up(device, queue, (water, clouds, rain));
+    }
+
+    pub fn is_warm(&self) -> bool {
+        self.mesh_pass.is_warm()
     }
 
     pub fn loader(&self) -> Loader {

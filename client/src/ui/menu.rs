@@ -56,6 +56,8 @@ pub struct Display {
     /// What the quests ask for now, at the right edge.
     pub quest_tracker: bool,
     pub performance: bool,
+    /// Without a border over the whole monitor.
+    pub fullscreen: bool,
     pub vsync: bool,
     pub frame_limit: FrameLimit,
 }
@@ -124,6 +126,7 @@ impl Default for Display {
             show_fps: true,
             quest_tracker: true,
             performance: false,
+            fullscreen: true,
             vsync: true,
             frame_limit: FrameLimit::default(),
         }
@@ -237,6 +240,7 @@ fn display(ui: &mut Ui, options: &mut Display) {
         &mut options.quest_tracker,
         "Show at the right what your quests ask for",
     );
+    ui.checkbox(&mut options.fullscreen, "Borderless fullscreen");
     ui.checkbox(&mut options.vsync, "Vertical sync");
     theme::caption(ui, "Frame rate limit");
     ui.horizontal_wrapped(|ui| {

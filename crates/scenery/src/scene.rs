@@ -577,6 +577,8 @@ impl Scenery {
         scenery.casting.0 = scenery.cast();
         scenery.set_objects(gpu, whole)?;
         scenery.follow_things(whole);
+        let shore = scenery.shore.as_ref().map(|shore| &shore.seaside().shore);
+        scenery.rained_on.prepare(shore.map(|shore| &**shore));
         laps.done("light");
         Ok(scenery)
     }

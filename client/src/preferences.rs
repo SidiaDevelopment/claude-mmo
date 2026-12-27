@@ -360,6 +360,7 @@ impl Preferences {
             show_fps: reader.flag("display", "show_fps", default.display.show_fps),
             quest_tracker: reader.flag("display", "quest_tracker", default.display.quest_tracker),
             performance: reader.flag("display", "performance_window", default.display.performance),
+            fullscreen: reader.flag("display", "fullscreen", default.display.fullscreen),
             vsync: reader.flag("display", "vsync", default.display.vsync),
             frame_limit: reader.frame_limit(),
         };
@@ -446,6 +447,7 @@ impl Preferences {
                 "performance_window",
                 self.display.performance.into(),
             ),
+            ("display", "fullscreen", self.display.fullscreen.into()),
             ("display", "vsync", self.display.vsync.into()),
             (
                 "display",
@@ -931,6 +933,7 @@ mod tests {
                 show_fps: false,
                 quest_tracker: false,
                 performance: true,
+                fullscreen: false,
                 vsync: false,
                 frame_limit: FrameLimit::Fps(144),
             },

@@ -47,6 +47,7 @@ use crate::ui::performance::{PerformanceWindow, Sources};
 use crate::ui::{self, theme, Action, Dock, Panels};
 use crate::view::actors::{Actors, Models};
 use crate::view::backdrop::{self, Backdrop};
+use crate::view::intro::Intro;
 use crate::view::nameplates::Nameplates;
 use crate::view::picking;
 use crate::view::townsfolk;
@@ -130,6 +131,10 @@ pub struct Client {
     pub camera_options: CameraOptions,
     preferences: PreferencesFile,
     backdrop: Backdrop,
+    /// Until it is over nothing else is shown.
+    intro: Option<Intro>,
+    /// The choice that the window follows. It may start otherwise, as the command line says.
+    fullscreen: bool,
     sceneries: Sceneries,
     assets: Assets,
     /// See [`Arriving`]. Until the map is there, nothing from the server is read.
@@ -154,7 +159,7 @@ impl Client {
     /// Loads what the login screen needs and begins to load the map behind
     /// it. `scripted`: a script plays, and the start waits for that map.
     pub fn new(
-        ctx: &Context,
+        ctx: &mut Context,
         (data, data_dir): (Arc<GameData>, PathBuf),
         assets: Assets,
         network: Network,
@@ -191,6 +196,8 @@ impl Client {
         }
         let models = Models::new(ctx, &assets, &data).context("loading the models")?;
         let vfx = Vfx::load(ctx, assets.reader());
+        let scene = &chosen.graphics.scene;
+        ctx.warm_up(scene.water, scene.clouds, scene.rain);
         laps.done("vfx");
         Ok(Self {
             assets,
@@ -201,6 +208,8 @@ impl Client {
             models,
             sounds,
             backdrop,
+            intro: (!waits).then(Intro::default),
+            fullscreen: chosen.display.fullscreen,
             hearing: HashMap::new(),
             data,
             data_dir,
@@ -256,6 +265,11 @@ impl Client {
         self.enter_as = account.character;
         self.network
             .start(&account.user, &account.password, Mode::LogIn);
+    }
+
+    /// For whoever starts the client again and again to try something out.
+    pub fn without_intro(&mut self) {
+        self.intro = None;
     }
 
     pub fn in_game(&self) -> Option<&InGame> {
@@ -317,7 +331,7 @@ impl Client {
         let ui_began;
         let egui = ctx.egui();
         theme::fit(&egui);
-        if self.arrive(ctx, grass) {
+        if self.introduce(ctx, grass) || self.arrive(ctx, grass) {
             return;
         }
         let mut actions = Vec::new();
@@ -325,13 +339,13 @@ impl Client {
         let mut ears = None;
         match &mut self.screen {
             Screen::Login => {
-                self.backdrop.show(ctx, grass);
+                self.backdrop.show(ctx, grass, true);
                 self.vfx.outside_the_world(ctx, now);
                 ui_began = Instant::now();
                 actions.extend(self.login.show(&egui, self.network.progress()));
             }
             Screen::Characters => {
-                self.backdrop.show(ctx, grass);
+                self.backdrop.show(ctx, grass, true);
                 self.vfx.outside_the_world(ctx, now);
                 ui_began = Instant::now();
                 actions.extend(self.characters.show(&egui, &self.data));
@@ -478,11 +492,60 @@ impl Client {
             camera: self.camera_options,
         };
         self.preferences.update(chosen, now);
+        self.show_as_chosen(ctx);
+        if self.quitting {
+            ctx.exit();
+        }
+    }
+
+    fn show_as_chosen(&mut self, ctx: &mut Context) {
+        let fullscreen = self.display.fullscreen;
+        if std::mem::replace(&mut self.fullscreen, fullscreen) != fullscreen {
+            ctx.set_fullscreen(fullscreen);
+        }
         ctx.set_effects(self.graphics.effects);
         ctx.set_vsync(self.display.vsync);
         ctx.set_frame_interval(self.display.frame_limit.interval());
-        if self.quitting {
-            ctx.exit();
+    }
+
+    /// After the start. Returns whether this frame is the intro and nothing else.
+    fn introduce(&mut self, ctx: &mut Context, grass: GrassOptions) -> bool {
+        let Some(intro) = &mut self.intro else {
+            return false;
+        };
+        let egui = ctx.egui();
+        // Drawn before that the map would hold up the frame, and the intro with it.
+        let warm = ctx.is_warm();
+        let ready = warm && self.backdrop.wanted().is_none();
+        let goes_on = intro.advance(ctx.frame_dt(), ready);
+        if goes_on && !self.quitting {
+            // Before it is seen: its first frames take longest.
+            if intro.draws_map() {
+                self.backdrop.show(ctx, grass, false);
+            }
+            intro.show(&egui);
+            let now = ctx.elapsed();
+            self.vfx.outside_the_world(ctx, now);
+            self.show_as_chosen(ctx);
+        } else {
+            self.backdrop.show(ctx, grass, true);
+            self.intro = None;
+            self.reached.push("intro over");
+        }
+        self.enter_by_itself(ctx.elapsed());
+        true
+    }
+
+    /// Enters with the character of the saved login, if there is one. Not while the intro
+    /// covers the window: somebody could attack the character meanwhile.
+    fn enter_by_itself(&mut self, now: f64) {
+        let covered = self.intro.as_ref().is_some_and(|i| !i.is_leaving());
+        if covered || self.characters.list.is_empty() {
+            return;
+        }
+        let name = self.enter_as.take();
+        if let Some(id) = name.and_then(|name| self.characters.select(&name)) {
+            self.perform(Action::EnterWorld(id), now);
         }
     }
 
@@ -692,10 +755,10 @@ impl Client {
         match msg {
             ServerMsg::Characters { list } => {
                 self.characters.set_list(list);
-                let name = self.enter_as.take();
-                if let Some(id) = name.and_then(|name| self.characters.select(&name)) {
-                    self.perform(Action::EnterWorld(id), now);
+                if self.characters.list.is_empty() {
+                    self.enter_as = None;
                 }
+                self.enter_by_itself(now);
             }
             ServerMsg::CharacterCreated { character } => self.characters.created(character),
             ServerMsg::WorldRequestFailed { error } => {

@@ -254,6 +254,23 @@ impl Context {
         self.create_mesh(&load_gltf(path)?)
     }
 
+    /// Makes on other threads what water, clouds and rain of this quality need. Otherwise the
+    /// first frame that shows them does, and takes a few hundred milliseconds. Such a frame
+    /// also waits if it comes before [`is_warm`](Self::is_warm).
+    pub fn warm_up(
+        &mut self,
+        water: crate::WaterQuality,
+        clouds: crate::CloudQuality,
+        rain: crate::RainQuality,
+    ) {
+        self.renderer.warm_up(water, clouds, rain);
+    }
+
+    /// Whether everything is made that [`warm_up`](Self::warm_up) began.
+    pub fn is_warm(&self) -> bool {
+        self.renderer.is_warm()
+    }
+
     /// For uploading from other threads while the game goes on drawing.
     pub fn loader(&self) -> Loader {
         self.renderer.loader()
@@ -982,6 +999,13 @@ impl Context {
         let _ = self
             .window
             .request_inner_size(PhysicalSize::new(width.max(1), height.max(1)));
+    }
+
+    /// Without a border over the whole monitor that the window is on, or back to a window.
+    /// Starts as [`AppConfig::fullscreen`](crate::AppConfig::fullscreen).
+    pub fn set_fullscreen(&self, fullscreen: bool) {
+        let wanted = fullscreen.then_some(winit::window::Fullscreen::Borderless(None));
+        self.window.set_fullscreen(wanted);
     }
 
     // --- Engine internals ---------------------------------------------------

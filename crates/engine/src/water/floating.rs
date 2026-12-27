@@ -201,6 +201,15 @@ impl Floating {
             * Mat4::from_translation(Vec3::Y * self.hull.water_line())
     }
 
+    /// Whether [`follow`](Self::follow) only has to go on from the last time. Otherwise it
+    /// works out the last seconds first, which takes many milliseconds.
+    pub fn goes_on(&self, time: f64) -> bool {
+        let wanted = (time / STEP).floor() as i64 + 1;
+        let longest = (LONGEST / STEP) as i64;
+        let since = self.step.map(|step| wanted - step);
+        since.is_some_and(|since| (0..=longest).contains(&since))
+    }
+
     /// Lies still where it belongs.
     fn rest(&mut self, waves: &Waves, time: f64) {
         let surface = waves.height_at(self.home.x, self.home.z, time);
@@ -350,6 +359,15 @@ mod tests {
         }
         assert!((at.transform_point3(Vec3::ZERO).y - 2.0).abs() < 0.02);
         assert!(up(at).y > 0.999, "{}", up(at));
+    }
+
+    #[test]
+    fn it_goes_on_only_shortly_after_the_last_time() {
+        let mut boat = boat();
+        assert!(!boat.goes_on(100.0), "it was never anywhere");
+        boat.follow(&waves(0.5, 1.0), 100.0);
+        assert!(boat.goes_on(100.0) && boat.goes_on(100.5));
+        assert!(!boat.goes_on(99.0) && !boat.goes_on(102.0));
     }
 
     #[test]

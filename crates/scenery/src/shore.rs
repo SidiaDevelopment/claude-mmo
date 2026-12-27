@@ -4,6 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::thread::JoinHandle;
 
 use anyhow::Context as _;
 use assets::{Maker, Reader};
@@ -11,7 +12,7 @@ use engine::glam::Vec3Swizzles;
 use engine::{
     boat_rim, Color, Context, Detail, Floating, Hull, InlandWater, Mark, Mat4, Material, Mesh,
     MeshData, ModelError, Mooring, Quat, Shore, TextureData, Vec2, Vec3, Water, WaterObstacle,
-    WaterQuality,
+    WaterQuality, Waves,
 };
 use gamedata::map::component::Behaviour;
 use gamedata::map::place::Placed;
@@ -97,6 +98,8 @@ pub struct ShoreScene {
     /// The shape of the pier, which keeps the rain off.
     roof: Option<(Arc<MeshData>, Mat4)>,
     boats: RefCell<Vec<Boat>>,
+    /// The boats are finding their place in the waves, in the order of `boats`.
+    settling: RefCell<Option<JoinHandle<Vec<Floating>>>>,
     rope: Mesh,
     water: Water,
     /// Instead of the water, for those who have switched it off.
@@ -242,6 +245,7 @@ impl ShoreScene {
             lanterns: lanterns.collect(),
             roof,
             boats: RefCell::new(boats),
+            settling: RefCell::default(),
             rope: gpu.create_mesh(&rope_piece())?,
             water,
             flat: gpu.create_mesh(&flat_sea(level))?,
@@ -306,6 +310,34 @@ impl ShoreScene {
         &self.lanterns
     }
 
+    /// Lets a thread work out how the boats lie if they cannot just go on, which would hold up
+    /// the frame. Returns whether they can; until then they lie still.
+    fn settle(&self, waves: &Waves, time: f64) -> bool {
+        let mut boats = self.boats.borrow_mut();
+        let mut settling = self.settling.borrow_mut();
+        if let Some(thread) = settling.take_if(|thread| thread.is_finished()) {
+            for (boat, floating) in boats.iter_mut().zip(thread.join().unwrap_or_default()) {
+                boat.floating = floating;
+            }
+            // If that took too long, once more and at once: it might always.
+            return true;
+        }
+        if settling.is_none() {
+            if boats.iter().all(|boat| boat.floating.goes_on(time)) {
+                return true;
+            }
+            let mut all: Vec<_> = boats.iter().map(|boat| boat.floating.clone()).collect();
+            let waves = waves.clone();
+            *settling = Some(std::thread::spawn(move || {
+                for floating in &mut all {
+                    floating.follow(&waves, time);
+                }
+                all
+            }));
+        }
+        false
+    }
+
     /// `time`: the server's, so that everybody sees the same sea. `frozen`:
     /// takes it as it is. `lit`: of the lanterns, as for [`lamps::glass_look`].
     pub fn draw(
@@ -344,10 +376,12 @@ impl ShoreScene {
             ctx.draw(glass, *at, look);
         }
         let waves = ctx.water_waves();
+        // Scripts get the same picture every time.
+        let settled = frozen || waves.as_ref().is_some_and(|w| self.settle(w, time));
         for boat in self.boats.borrow_mut().iter_mut() {
             let at = match &waves {
-                Some(waves) => boat.floating.follow(waves, time),
-                None => {
+                Some(waves) if settled => boat.floating.follow(waves, time),
+                _ => {
                     let place = boat.floating.place();
                     let place = Vec3::new(place.x, self.water.level, place.y);
                     Mat4::from_rotation_translation(Quat::from_rotation_y(boat.yaw), place)

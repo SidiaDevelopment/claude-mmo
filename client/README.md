@@ -17,8 +17,8 @@ cargo run -p client --bin mmo-client
 | `--data DIR`, `--assets DIR` | `data`, `assets`, found like the CA file |
 | `--settings FILE` | `settings.json` next to the data directory, see below; with `--script` none |
 | `--account FILE` | log in at once with a saved login, see below |
-| `--size WxH` | `1280x720` |
-| `--position X,Y`, `--title TEXT` | chosen by Windows, `MMO` |
+| `--size WxH`, `--position X,Y` | start in a window and not in fullscreen; `1280x720`, chosen by Windows |
+| `--title TEXT` | `MMO` |
 | `--showcase` | play offline, without any backend |
 | `--play [MAP[@X,Z]]` | as `--showcase`, but straight in the world: on that map and at that place, or where the game begins. The editor's Play |
 | `--script FILE` | play a script instead of a person, in a hidden window; the audio device is not opened |
@@ -45,7 +45,7 @@ is a template.
 **Real account files must not be committed**: they hold a readable password.
 
 The client logs in at once and, if the character exists, enters the world with
-it; otherwise it stops at the character selection. It never creates an account.
+it as the intro ends; otherwise it stops at the character selection. It never creates an account.
 If the login fails, the fields stay filled in, to correct them. After a logout
 it does not log in again by itself. A mistake in the file is explained on the
 login screen. A relative path starts at the working directory. With `--script`
@@ -61,12 +61,14 @@ another file.
 ```json
 {
   "camera": { "close_up": "face", "field_of_view": 60.0, "look_at_height": 1.5, "shake": true },
-  "display": { "frame_limit": 500, "graphics_interface": "automatic", "performance_window": false, "quest_tracker": true, "show_fps": true, "vsync": true },
+  "display": { "frame_limit": 500, "fullscreen": true, "graphics_interface": "automatic", "performance_window": false, "quest_tracker": true, "show_fps": true, "vsync": true },
   "graphics": { "ambient_occlusion": "high", "clouds": "medium", "day_minutes": 20, "knows_world_time": true, "fog": true, "glow": true, "grass": "high", "light_shadows": 2, "lighting": "medium", "lightning_flashes": "full", "night_brightness": 60, "particles": true, "smoke_lights": false, "rain_detail": "medium", "shadows": "medium", "textures": "full", "sky": true, "sky_light": true, "surface_detail": "displacement", "time_of_day": "world", "tone_mapping": true, "view_distance": "normal", "water": "medium", "weather": "automatic" },
   "sound": { "effects": 0.7, "music": 0.7, "muted": false }
 }
 ```
 
+`fullscreen` is without a border over the whole monitor. Scripts and `--play` start in a
+window all the same.
 `frame_limit` is 30, 60, 120, 144, 240, 500 or `"unlimited"`.
 `ambient_occlusion` is `"off"`, `"low"` or `"high"`; `surface_detail` is
 `"off"`, `"normal_maps"` or `"displacement"`; `grass` is `"off"`, `"low"`,
@@ -259,7 +261,7 @@ window and saves 42 pictures to `client/screenshots/showcase/`.
 | `sound.rs` | which file belongs to which event, volumes of music and effects, ambience per map |
 | `game/` | game state without drawing: `World` (server events in, requests out), prediction, interpolation, targeting, inventory, skills, shop, trade, conversations and quests, progress, effects, log |
 | `social/` | chat, friends, party, guild |
-| `view/` | what is drawn on top of the scenery: camera, characters and which animation they show, name plates, clicking, particles of fights, skills and portals (`sparks.rs`), effects from `assets/vfx` and the trails of blades (`vfx.rs`, see below), the light these throw (`spell_light.rs`) |
+| `view/` | the intro after the start (`intro.rs`); what is drawn on top of the scenery: camera, characters and which animation they show, name plates, clicking, particles of fights, skills and portals (`sparks.rs`), effects from `assets/vfx` and the trails of blades (`vfx.rs`, see below), the light these throw (`spell_light.rs`) |
 | [`crates/scenery`](../crates/scenery/src/lib.rs) | draws a map, for the client and the editor. See the next table |
 | `view/townsfolk/` | the people of the town: `mod.rs` walks, turns and animates them and takes them through their doors; `looks.rs` reads `assets/models/townsfolk.toml`, which says who has which model and which clip and tool show an activity. A model that does not exist is replaced by the stand-in in `assets/townsfolk.toml`, a clip that a model lacks by `idle`. How high they sit is measured at the things of the map (`things/seats.rs` of the crate `scenery`); the log warns of a seat with nothing below it |
 | `performance.rs`, `ui/performance.rs` | the numbers of the performance window, and the window |

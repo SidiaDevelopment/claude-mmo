@@ -20,9 +20,11 @@ const BEGIN: f64 = 0.6;
 /// Seconds in which the map takes the place of its picture.
 const FADE: f64 = 0.8;
 /// Behind the forms while there is neither a map nor a picture of it.
-const DARK: Color32 = Color32::from_rgb(14, 15, 17);
+pub const DARK: Color32 = Color32::from_rgb(14, 15, 17);
 /// In the folder of what was imported: it can be thrown away as well.
 const PICTURE: &str = "backdrop.png";
+/// Of the letters of the title.
+const TITLE_SIZE: f32 = 58.0;
 
 pub struct Backdrop {
     /// `None` if the data has no start map (which loading the data prevents).
@@ -100,10 +102,10 @@ impl Backdrop {
         self.draw(ctx, grass, BEGIN);
     }
 
-    pub fn show(&self, ctx: &mut Context, grass: GrassOptions) {
+    /// `titled`: with the name of the game.
+    pub fn show(&self, ctx: &mut Context, grass: GrassOptions, titled: bool) {
         let passed = ctx.elapsed() - self.since;
         self.draw(ctx, grass, BEGIN + passed * TURN);
-        let size = ctx.viewport();
         let egui = ctx.egui();
         let painter = egui.layer_painter(egui::LayerId::background());
         let all = egui.content_rect();
@@ -123,16 +125,8 @@ impl Backdrop {
                 }
             }
         }
-        let scale = size.x / all.width().max(1.0);
-        let at = egui::pos2(size.x * 0.5, size.y * 0.13) / scale;
-        for (offset, color) in [(3.0, Color32::from_black_alpha(150)), (0.0, Color32::WHITE)] {
-            painter.text(
-                at + egui::vec2(offset, offset),
-                Align2::CENTER_CENTER,
-                "M M O",
-                FontId::proportional(58.0),
-                color,
-            );
+        if titled {
+            title(&painter, title_place(all), 1.0, [1.0; 3]);
         }
     }
 
@@ -144,6 +138,33 @@ impl Backdrop {
             let time = ctx.elapsed();
             scenery.draw(ctx, self.center, grass, time);
         }
+    }
+}
+
+/// The middle of the title above the forms.
+pub fn title_place(all: egui::Rect) -> egui::Pos2 {
+    all.min + all.size() * egui::vec2(0.5, 0.13)
+}
+
+/// The name of the game. `large`: so many times its usual size. `shown`: how much is to be
+/// seen of each letter, 0 to 1.
+pub fn title(painter: &egui::Painter, at: egui::Pos2, large: f32, shown: [f32; 3]) {
+    // Of two sizes only, or every frame in which it grows would need letters of its own.
+    let laid = if large > 1.0 { 2.0 } else { 1.0 };
+    for (offset, color) in [(3.0, Color32::from_black_alpha(150)), (0.0, Color32::WHITE)] {
+        let mut job = egui::text::LayoutJob::default();
+        for (letter, shown) in ["M ", "M ", "O"].into_iter().zip(shown) {
+            let font = FontId::proportional(TITLE_SIZE * laid);
+            let format = egui::TextFormat::simple(font, color.gamma_multiply(shown));
+            job.append(letter, 0.0, format);
+        }
+        let text = painter.layout_job(job);
+        let middle = text.rect.center().to_vec2();
+        let mut shape = egui::Shape::galley(egui::Pos2::ZERO, text, color);
+        let scale = large / laid;
+        let to = at + egui::Vec2::splat(offset * large) - middle * scale;
+        shape.transform(egui::emath::TSTransform::new(to.to_vec2(), scale));
+        painter.add(shape);
     }
 }
 

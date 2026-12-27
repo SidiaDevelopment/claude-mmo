@@ -6,6 +6,8 @@
 //! Nothing of this exists before the game has set a [`Weather`] that needs it, and
 //! there is no pass while there is neither rain nor a bolt.
 
+use std::thread::JoinHandle;
+
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec2, DVec3, Vec2, Vec3};
 use wgpu::util::DeviceExt;
@@ -155,6 +157,8 @@ struct Pipelines {
 #[derive(Default)]
 pub(super) struct RainPass {
     made: Option<Pipelines>,
+    /// They are being made before they are needed.
+    warming: Option<JoinHandle<Pipelines>>,
     drift: Drift,
     drops: u32,
     splashes: u32,
@@ -174,6 +178,28 @@ pub(super) struct Layouts<'a> {
 }
 
 impl RainPass {
+    /// Makes what rain needs on another thread: the shaders take long.
+    pub fn warm_up(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, layouts: &Layouts) {
+        if self.made.is_some() || self.warming.is_some() {
+            return;
+        }
+        let (device, queue) = (device.clone(), queue.clone());
+        let globals = layouts.globals.clone();
+        let (arriving, sky) = (layouts.arriving.clone(), layouts.sky.clone());
+        self.warming = Some(std::thread::spawn(move || {
+            let layouts = Layouts {
+                globals: &globals,
+                arriving: &arriving,
+                sky: &sky,
+            };
+            Pipelines::new(&device, &queue, &layouts)
+        }));
+    }
+
+    pub fn is_warm(&self) -> bool {
+        self.warming.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
     pub fn buffer_bytes(&self) -> u64 {
         self.made.as_ref().map_or(0, |m| m.model.size())
             + self.bolt_parts.as_ref().map_or(0, |(b, _)| b.size())
@@ -223,7 +249,9 @@ impl RainPass {
         let needed = self.drops > 0 || self.has_bolt || self.has_distant;
         // With a cover rain will come some day: better now than when it does.
         if self.made.is_none() && (needed || weather.cover.is_some()) {
-            self.made = Some(Pipelines::new(device, queue, layouts));
+            // If it failed, it fails again here, where it is seen.
+            let warm = self.warming.take().and_then(|warming| warming.join().ok());
+            self.made = Some(warm.unwrap_or_else(|| Pipelines::new(device, queue, layouts)));
         }
         if !needed {
             self.drift.clock = None;

@@ -63,6 +63,31 @@ it in `Actors::forget`.
 side is 2048", from `input.max_texture_side`). A screenshot of a 2560 wide
 window is too large: halve it first (`view/backdrop.rs` of the client does).
 
+### The first frame of a map takes long, although the map is loaded
+
+**Problem:** the intro stopped for 350 ms as the town came, which had been
+loaded on another thread.
+**Cause:** what is made when it is first used: the pipelines of water,
+clouds and rain (200 ms), twelve seconds of waves for each boat (140 ms),
+the cover from the rain (40 ms).
+**Fix:** `Context::warm_up` makes the pipelines on threads (ask `is_warm`
+before you draw), `ShoreScene::settle` moves the boats on one, and
+`Scenery::new` makes the cover. 50 to 80 ms are left (light of the sky and
+of the surroundings), so the intro draws the map first when nothing moves.
+**Finding such things:** print `ctx.frame_dt()` and `ctx.cpu_times()` for
+every frame; `app` is the game's part and `render` the engine's. A script
+stops the clock of the sea (`client.wind_time`), and then the boats are
+moved at once, so its first frame is longer than a player's.
+
+### A window that opens in fullscreen gets a key press that nobody made
+
+**Problem:** the intro, which any key ended, was gone as soon as the client
+started in fullscreen.
+**Cause:** winit presses Alt itself when a window is created in fullscreen
+(`force_window_active`), to be allowed to bring it to the front. The event is
+not marked as synthetic.
+**Fix:** do not let "any key" count, or not Alt.
+
 ### Uploading from another thread
 
 `Context::loader()` gives a `Loader` that makes meshes and grass on any
