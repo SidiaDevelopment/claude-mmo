@@ -141,6 +141,7 @@ pub fn entry(store: &Store, at: At, entry: &Entry) -> String {
         Entry::Person(e) => format!("{}, {}", e.name, e.role),
         Entry::Water(Water::Stream { .. }) => numbered("Stream"),
         Entry::Water(Water::Pond { .. }) => numbered("Pond"),
+        Entry::Bridge(_) if store.bench.is_some() => "Ground without grass".to_owned(),
         Entry::Bridge(_) => numbered("Bridge"),
     }
 }

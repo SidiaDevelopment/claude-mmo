@@ -7,6 +7,7 @@ use engine::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, Sense, Ui};
 use gamedata::map::file::MapFile;
 use gamedata::map::problem::At;
 
+use super::bench::CORE;
 use super::doc::Item;
 use super::names::{self, Sort};
 use super::overlay;
@@ -120,9 +121,16 @@ impl Tree {
         };
         let mut rows = vec![];
         let spawn = names::item(store, map, Item::Spawn);
-        if fits(&[&spawn, "spawn"]) {
+        let on_bench = store.bench.is_some();
+        if !on_bench && fits(&[&spawn, "spawn"]) {
             rows.push(one(Item::Spawn, spawn, 0, String::new()));
         }
+        let plural = |sort: Sort| match sort {
+            Sort::Wall if on_bench => "Solid shapes",
+            Sort::Spot if on_bench => "Marks",
+            Sort::Bridge if on_bench => "Ground without grass",
+            sort => sort.plural(),
+        };
         // The instances, each with the heading that it is under.
         struct Found {
             n: u32,
@@ -132,7 +140,9 @@ impl Tree {
             group: Option<u32>,
             category: String,
         }
-        let things = map.things.iter().filter_map(|thing| {
+        let things = map.things.iter();
+        let things = things.filter(|thing| !on_bench || thing.n != CORE);
+        let things = things.filter_map(|thing| {
             let name = names::component(base, thing.is, &thing.name);
             let component = base.components.get(thing.is);
             let category = component.map_or("missing", |c| c.category.as_str());
@@ -168,7 +178,7 @@ impl Tree {
             let open = head(
                 &mut rows,
                 Fold::Instances,
-                "Instances".to_owned(),
+                if on_bench { "Parts" } else { "Instances" }.to_owned(),
                 things.len(),
                 0,
             );
@@ -242,14 +252,14 @@ impl Tree {
                 let item = Item::Of(at);
                 let name = names::item(store, map, item);
                 let key = key_of(map, at);
-                fits(&[&name, &key, sort.plural()]).then(|| one(item, name, 1, key))
+                fits(&[&name, &key, plural(sort)]).then(|| one(item, name, 1, key))
             });
             let items: Vec<Row> = items.collect();
             if items.is_empty() {
                 continue;
             }
             let fold = Fold::Sort(sort);
-            if head(&mut rows, fold, sort.plural().to_owned(), items.len(), 0) {
+            if head(&mut rows, fold, plural(sort).to_owned(), items.len(), 0) {
                 rows.extend(items);
             }
         }

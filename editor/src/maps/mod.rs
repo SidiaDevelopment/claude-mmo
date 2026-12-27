@@ -6,6 +6,7 @@
 //! [`gizmo`], which are plain functions; the rest are panels.
 
 mod acts;
+mod bench;
 mod brush;
 mod camera;
 mod days;
@@ -189,12 +190,23 @@ pub struct Maps {
     /// A map that was made or gone to, for the tabs.
     opened: Option<PathBuf>,
     started: Instant,
+    /// Where components are worked on, once one was opened. It is shown instead of the maps
+    /// while [`Self::is_at_bench`].
+    bench: Option<Box<Maps>>,
+    is_at_bench: bool,
+    /// A component that is to be opened.
+    edit: Option<ids::AssetId>,
+    /// At the bench: something on a map that is to be shown.
+    leaves: Option<(String, Option<Item>)>,
 }
 
 impl Maps {
     /// `data`: the folder of the game data.
     pub fn new(data: &Path, assets: Option<PathBuf>) -> Result<Self, String> {
-        let store = Store::load(data)?;
+        Ok(Self::with(Store::load(data)?, assets))
+    }
+
+    fn with(store: Store, assets: Option<PathBuf>) -> Self {
         let lists = Lists::of(&store, assets.as_deref());
         let room = Room::whole(1920.0, 1080.0);
         let thumbs = assets.clone().map(|assets| {
@@ -202,7 +214,7 @@ impl Maps {
             let cache = file.and_then(|file| Some(file.parent()?.join("components")));
             Thumbs::new(assets, cache)
         });
-        Ok(Self {
+        Self {
             saved: false,
             open: String::new(),
             lists,
@@ -238,7 +250,11 @@ impl Maps {
             go_to: None,
             opened: None,
             started: Instant::now(),
-        })
+            bench: None,
+            is_at_bench: false,
+            edit: None,
+            leaves: None,
+        }
     }
 
     /// What the command line asks for.
@@ -258,6 +274,16 @@ impl Maps {
     /// Pictures wait until the scene is there and the script has ended.
     pub fn is_ready(&self) -> bool {
         self.script.as_ref().is_none_or(Script::is_done)
+            && self.bench.as_ref().is_none_or(|bench| bench.is_ready())
+    }
+
+    /// The bench while it is shown.
+    fn at_work(&self) -> Option<&Self> {
+        self.bench.as_deref().filter(|_| self.is_at_bench)
+    }
+
+    fn at_work_mut(&mut self) -> Option<&mut Self> {
+        self.bench.as_deref_mut().filter(|_| self.is_at_bench)
     }
 
     fn index(&self) -> Option<usize> {
@@ -278,12 +304,17 @@ impl Maps {
     }
 
     pub fn current_path(&self) -> Option<PathBuf> {
+        if let Some(bench) = self.at_work() {
+            return bench.current_path();
+        }
         self.doc().map(|doc| doc.path.clone())
     }
 
     pub fn changed_paths(&self) -> Vec<PathBuf> {
         let changed = self.store.docs.iter().filter(|doc| doc.changed());
-        changed.map(|doc| doc.path.clone()).collect()
+        let mut changed: Vec<PathBuf> = changed.map(|doc| doc.path.clone()).collect();
+        changed.extend(self.bench.iter().flat_map(|bench| bench.changed_paths()));
+        changed
     }
 
     /// A map that was made or gone to since the last time.
@@ -292,6 +323,10 @@ impl Maps {
     }
 
     pub fn open_path(&mut self, path: &Path) -> bool {
+        if !self.is_bench() && path.extension().is_some_and(|e| e == "component") {
+            return self.open_component(path);
+        }
+        self.go_to_bench(false);
         if self.store.by_path(path).is_none() && path.is_file() {
             // It was made by somebody else a moment ago.
             self.reload(false);
@@ -311,9 +346,15 @@ impl Maps {
 
     /// Forgets the changes of a map.
     pub fn discard(&mut self, path: &Path) {
+        if let Some(bench) = &mut self.bench {
+            bench.discard(path);
+        }
         if let Some(index) = self.store.by_path(path) {
             let doc = &mut self.store.docs[index];
             let mut fresh = Doc::new(doc.path.clone(), doc.draft.clone());
+            if let Some(card) = doc.saved_card() {
+                fresh.set_card(card.clone());
+            }
             fresh.revision = doc.revision + 1;
             fresh.view = doc.view;
             *doc = fresh;
@@ -322,7 +363,8 @@ impl Maps {
 
     pub fn save_path(&mut self, path: &Path) -> bool {
         let Some(index) = self.store.by_path(path) else {
-            return false;
+            let bench = self.bench.as_mut();
+            return bench.is_some_and(|bench| bench.save_path(path));
         };
         self.finish_change();
         let key = self.store.docs[index].key().to_owned();
@@ -332,6 +374,13 @@ impl Maps {
 
     /// Saves all maps with changes and waits for it.
     pub fn save_all_now(&mut self) -> bool {
+        // The components first: the maps go by them.
+        if let Some(bench) = &mut self.bench {
+            if !bench.save_all_now() {
+                return false;
+            }
+            self.reload(false);
+        }
         self.finish_change();
         let changed = self.store.docs.iter().filter(|doc| doc.changed());
         let keys: Vec<String> = changed.map(|doc| doc.key().to_owned()).collect();
@@ -386,6 +435,9 @@ impl Maps {
     }
 
     pub fn marks(&self, marks: &mut HashMap<PathBuf, Mark>) {
+        if let Some(bench) = &self.bench {
+            bench.marks(marks);
+        }
         for doc in &self.store.docs {
             let map = &doc.map;
             let mut mark = Mark {
@@ -416,10 +468,7 @@ impl Maps {
             reason,
             ..found.clone()
         };
-        let map = self
-            .store
-            .by_key(&found.map)
-            .map(|i| &self.store.docs[i].map);
+        let map = self.store.map_file(&found.map);
         match map.zip(found.item) {
             Some((map, item)) if item != Item::Of(At::Map) => {
                 let name = names::item(&self.store, map, item);
@@ -434,6 +483,9 @@ impl Maps {
     }
 
     pub fn can(&self) -> Can {
+        if let Some(bench) = self.at_work() {
+            return bench.can();
+        }
         let Some(doc) = self.doc() else {
             return Can::default();
         };
@@ -450,6 +502,9 @@ impl Maps {
     }
 
     pub fn status(&self) -> Vec<String> {
+        if let Some(bench) = self.at_work() {
+            return bench.status();
+        }
         let Some(doc) = self.doc() else {
             return Vec::new();
         };
@@ -458,6 +513,7 @@ impl Maps {
             said.push(format!("{:.1}, {:.1}  height {:.2}", at.x, at.z, at.y));
         }
         said.push(match doc.chosen.len() {
+            0 if doc.card.is_some() => format!("{} parts", doc.map.things.len() - 1),
             0 => format!("{} instances", doc.map.things.len()),
             1 => "1 chosen".to_owned(),
             many => format!("{many} chosen"),
@@ -470,12 +526,16 @@ impl Maps {
 
     /// What is said at the bottom.
     pub fn told(&self) -> &str {
+        if let Some(bench) = self.at_work() {
+            return bench.told();
+        }
         self.store.doing().unwrap_or(&self.note)
     }
 
     /// Shows an entry of a map: chooses it and looks at it.
     fn go(&mut self, key: &str, item: Option<Item>) {
         let Some(index) = self.store.by_key(key) else {
+            self.leaves = Some((key.to_owned(), item));
             return;
         };
         if self.open != key {
@@ -763,7 +823,7 @@ impl Maps {
     }
 
     fn group(&mut self) {
-        let Some(doc) = self.doc() else {
+        let Some(doc) = self.doc().filter(|doc| doc.card.is_none()) else {
             return;
         };
         let things = doc.things();
@@ -777,7 +837,7 @@ impl Maps {
     }
 
     fn ungroup(&mut self) {
-        let Some(doc) = self.doc() else {
+        let Some(doc) = self.doc().filter(|doc| doc.card.is_none()) else {
             return;
         };
         let edit = groups::ungroup(&doc.map, &doc.things(), doc.inside);
@@ -786,6 +846,9 @@ impl Maps {
     }
 
     pub fn run(&mut self, command: &Command) {
+        if let Some(bench) = self.at_work_mut() {
+            return bench.run(command);
+        }
         match command {
             Command::Save => self.save_open(),
             Command::SaveAll => {
@@ -819,27 +882,32 @@ impl Maps {
 
     fn save_open(&mut self) {
         self.finish_change();
+        if self.is_bench() {
+            if self.doc().is_some_and(Doc::changed) {
+                let saved = self.store.save_now(vec![self.open.clone()]);
+                self.after_save(saved);
+            }
+            return;
+        }
         if self.doc().is_some_and(Doc::changed) && !self.store.save(vec![self.open.clone()]) {
             self.note = "It is being saved already.".to_owned();
         }
     }
 
-    /// Shows a component in the list below the map. False while no map is open.
-    pub fn show_component(&mut self, path: &Path) -> bool {
+    /// Opens a component in a tab.
+    fn edit_component(&mut self, id: ids::AssetId) {
+        let Some(file) = self.store.base.components.file(id) else {
+            return;
+        };
         let folder = self.store.maps().join(gamedata::map::component::FOLDER);
-        let Ok(file) = path.strip_prefix(&folder) else {
-            return false;
-        };
-        let file = file.to_string_lossy().replace('\\', "/");
-        let components = self.store.base.components.clone();
-        let mut all = components.iter();
-        let found = all.find(|c| components.file(c.id) == Some(file.as_str()));
-        let Some(found) = found.filter(|_| self.doc().is_some()) else {
-            return false;
-        };
-        self.lower = Lower::Components;
-        self.shelf.choose(found.id);
-        true
+        let path = folder.join(file);
+        if self.open_path(&path) {
+            self.opened = Some(path);
+            // A script goes on there.
+            if let Some(bench) = &mut self.bench {
+                bench.script = self.script.take();
+            }
+        }
     }
 
     /// The question for a new map.
@@ -869,6 +937,27 @@ impl Maps {
 
     /// The keys, and what goes on beside the window. Call it before the panels.
     pub fn begin(&mut self, ctx: &egui::Context) {
+        if let Some(bench) = self.at_work_mut() {
+            bench.begin(ctx);
+            let (leaves, edit) = (bench.leaves.take(), bench.edit.take());
+            self.saved |= std::mem::take(&mut bench.saved);
+            if let Some((map, item)) = leaves {
+                self.go_to_bench(false);
+                // Also when it is the one that was shown last.
+                self.opened = self
+                    .store
+                    .by_key(&map)
+                    .map(|i| self.store.docs[i].path.clone());
+                self.go(&map, item);
+            } else if let Some(id) = edit {
+                self.edit_component(id);
+            }
+            return;
+        }
+        if let Some(id) = self.edit.take() {
+            self.edit_component(id);
+            return;
+        }
         self.run_script(ctx);
         if let Some(saved) = self.store.keep_saving() {
             self.after_save(saved);
@@ -1077,6 +1166,9 @@ impl Maps {
 
     /// The same brush again puts it away.
     fn take_brush(&mut self, mode: Mode) {
+        if self.is_bench() {
+            return;
+        }
         self.finish_change();
         self.ghost = None;
         self.brushes.mode = (self.brushes.mode != Some(mode)).then_some(mode);
@@ -1273,6 +1365,9 @@ impl Maps {
     }
 
     pub fn view_menu(&mut self, ui: &mut Ui) {
+        if let Some(bench) = self.at_work_mut() {
+            return bench.view_menu(ui);
+        }
         ui.separator();
         if ui.button("Show all of the map").clicked() {
             self.frame_map();
@@ -1297,6 +1392,9 @@ impl Maps {
     }
 
     pub fn toolbar(&mut self, root: &mut Ui) {
+        if let Some(bench) = self.at_work_mut() {
+            return bench.toolbar(root);
+        }
         // The scene is behind everything: it must not be seen between the panels.
         let [left, top, right, bottom] = self.room.free;
         let whole = root.available_rect_before_wrap();
@@ -1320,20 +1418,7 @@ impl Maps {
         });
     }
 
-    fn tools(&mut self, ui: &mut Ui) {
-        for (tool, name, key) in [
-            (Tool::Move, "Move", "W"),
-            (Tool::Turn, "Turn", "E"),
-            (Tool::Scale, "Size", "R"),
-        ] {
-            let is_on = self.tool == tool && self.brushes.mode.is_none();
-            let button = egui::Button::new(name).selected(is_on);
-            let button = ui.add(button.min_size(vec2(52.0, 24.0)));
-            if button.on_hover_text(format!("Key {key}")).clicked() {
-                self.take_tool(tool);
-            }
-        }
-        ui.separator();
+    fn brush_tools(&mut self, ui: &mut Ui) {
         for (mode, name, about) in [
             (
                 Mode::Paint,
@@ -1347,6 +1432,39 @@ impl Maps {
             if button.on_hover_text(about).clicked() {
                 self.take_brush(mode);
             }
+        }
+    }
+
+    fn add_menu(&mut self, ui: &mut Ui) {
+        ui.menu_button("Add  +", |ui| {
+            ui.set_min_width(190.0);
+            for (what, name, _) in New::ALL {
+                if ui.button(name).clicked() {
+                    self.add(what);
+                    ui.close();
+                }
+            }
+            ui.separator();
+            ui.weak("Instances of components are\ndragged from the list below.");
+        });
+    }
+
+    fn tools(&mut self, ui: &mut Ui) {
+        for (tool, name, key) in [
+            (Tool::Move, "Move", "W"),
+            (Tool::Turn, "Turn", "E"),
+            (Tool::Scale, "Size", "R"),
+        ] {
+            let is_on = self.tool == tool && self.brushes.mode.is_none();
+            let button = egui::Button::new(name).selected(is_on);
+            let button = ui.add(button.min_size(vec2(52.0, 24.0)));
+            if button.on_hover_text(format!("Key {key}")).clicked() {
+                self.take_tool(tool);
+            }
+        }
+        if !self.is_bench() {
+            ui.separator();
+            self.brush_tools(ui);
         }
         ui.separator();
         ui.checkbox(&mut self.snap.on, "Snap")
@@ -1364,17 +1482,11 @@ impl Maps {
             ui.add(angle).on_hover_text("The steps for angles");
         });
         ui.separator();
-        ui.menu_button("Add  +", |ui| {
-            ui.set_min_width(190.0);
-            for (what, name, _) in New::ALL {
-                if ui.button(name).clicked() {
-                    self.add(what);
-                    ui.close();
-                }
-            }
-            ui.separator();
-            ui.weak("Instances of components are\ndragged from the list below.");
-        });
+        if self.is_bench() {
+            self.bench_tools(ui);
+        } else {
+            self.add_menu(ui);
+        }
         ui.menu_button("Show", |ui| {
             ui.set_min_width(200.0);
             for (on, name, about, _) in self.show.all() {
@@ -1386,7 +1498,8 @@ impl Maps {
         if ui.add(blocks).clicked() {
             self.show.blocks = !self.show.blocks;
         }
-        let spots = egui::Button::new("Spots").selected(self.show.spots);
+        let spots = if self.is_bench() { "Marks" } else { "Spots" };
+        let spots = egui::Button::new(spots).selected(self.show.spots);
         if ui.add(spots).clicked() {
             self.show.spots = !self.show.spots;
         }
@@ -1415,10 +1528,16 @@ impl Maps {
 
     /// Below the files: what is on the map.
     pub fn lower(&mut self, ui: &mut Ui) {
+        if let Some(bench) = self.at_work_mut() {
+            return bench.lower(ui);
+        }
         self.hierarchy(ui);
     }
 
     pub fn sides(&mut self, root: &mut Ui, show: bool) {
+        if let Some(bench) = self.at_work_mut() {
+            return bench.sides(root, show);
+        }
         if !show {
             return;
         }
@@ -1430,6 +1549,9 @@ impl Maps {
     }
 
     pub fn center(&mut self, root: &mut Ui) {
+        if let Some(bench) = self.at_work_mut() {
+            return bench.center(root);
+        }
         egui::Panel::bottom("map lower")
             .resizable(true)
             .default_size(236.0)
@@ -1442,6 +1564,9 @@ impl Maps {
 
     /// Brings the picture up to date. Call it before the panels.
     pub fn prepare(&mut self, ctx: &mut Context) {
+        if let Some(bench) = self.at_work_mut() {
+            return bench.prepare(ctx);
+        }
         self.pace.add(ctx.frame_dt());
         if self.script.is_some() {
             // As fast as it goes, to measure it.
@@ -1496,6 +1621,9 @@ impl Maps {
 
     /// Draws the map behind the panels. Call it after them.
     pub fn finish(&mut self, ctx: &mut Context) {
+        if let Some(bench) = self.at_work_mut() {
+            return bench.finish(ctx);
+        }
         ctx.set_camera(self.lens.camera);
         ctx.force_level_of_detail(None);
         let Some(stage) = self.stages.get(&self.open) else {

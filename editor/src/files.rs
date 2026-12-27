@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use engine::egui::{self, Align, Id, Key, Layout, RichText, Ui};
 
+use gamedata::map::component::Component;
 use ids::asset::{files, AssetId};
 
 use crate::shell::BAD;
@@ -86,10 +87,39 @@ pub fn free_copy(path: &Path) -> PathBuf {
 /// uses it goes on doing so.
 pub fn rename_component(from: &Path, to: &Path) -> Result<(), String> {
     let failed = |path: &Path, error| format!("{}: {error}", path.display());
-    let mut component = interface::component::load(from)?;
-    component.name = stem(to);
+    let text = named_component(from, &stem(to), None)?;
     std::fs::rename(from, to).map_err(|e| failed(from, e))?;
-    std::fs::write(to, component.to_text()).map_err(|e| failed(to, e))
+    std::fs::write(to, text).map_err(|e| failed(to, e))
+}
+
+/// A component of maps, if this is one: they lie in a folder of their own.
+pub fn map_component(path: &Path) -> Option<Result<Component, String>> {
+    let mut folders = path.ancestors().skip(1);
+    let is_theirs = |folder: &Path| folder.ends_with("maps/components");
+    folders.any(is_theirs).then(|| {
+        let text = std::fs::read_to_string(path);
+        let text = text.map_err(|e| format!("{}: {e}", path.display()))?;
+        Component::parse(&stem(path), &text)
+    })
+}
+
+/// The text of a component, of screens or of maps, with another name; and with another id
+/// if it is a copy.
+pub fn named_component(path: &Path, name: &str, id: Option<AssetId>) -> Result<String, String> {
+    if let Some(component) = map_component(path) {
+        let mut component = component?;
+        name.clone_into(&mut component.name);
+        component.id = id.unwrap_or(component.id);
+        if id.is_some() {
+            // Two with the same title could not be told apart.
+            component.title = None;
+        }
+        return Ok(component.to_text());
+    }
+    let mut component = interface::component::load(path)?;
+    name.clone_into(&mut component.name);
+    component.id = id.unwrap_or(component.id);
+    Ok(component.to_text())
 }
 
 /// Adds the number of something that was deleted to the text of `retired.toml`, and changes

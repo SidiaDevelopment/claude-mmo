@@ -1210,3 +1210,169 @@ fn what_a_day_cannot_be_is_said_before_saving() {
         window.maps.store.checked.as_ref().unwrap().problems
     );
 }
+
+/// The component of a file is opened, and what is worked on there.
+fn at_bench(window: &mut Window, name: &str) -> Box<Maps> {
+    let path = window.file(&format!("components/{name}.component"));
+    assert!(window.maps.open_path(&path), "{}", window.maps.note);
+    assert_eq!(window.maps.current_path().as_ref(), Some(&path));
+    window.wait(3);
+    window.maps.bench.take().unwrap()
+}
+
+#[test]
+fn a_component_is_changed_and_all_maps_are_checked_with_it() {
+    let mut window = Window::new("bench", "town");
+    let file = window.file("components/forge.component");
+    let read = |path: &std::path::Path| {
+        let text = std::fs::read_to_string(path).unwrap();
+        gamedata::map::component::Component::parse("a file", &text).unwrap()
+    };
+    let before = read(&file);
+    // The panels work with it like with a map.
+    let bench = at_bench(&mut window, "forge");
+    let mut window = {
+        let folder = window.folder;
+        Window {
+            maps: *bench,
+            ctx: egui::Context::default(),
+            folder,
+            frames: 0,
+            modifiers: Modifiers::NONE,
+        }
+    };
+    window.wait(3);
+    assert_eq!(window.doc().map.walls, before.solid);
+    assert_eq!(window.doc().map.spots.len(), before.marks.len());
+    assert!(!window.doc().changed());
+
+    // A solid shape is pulled with the mouse, and back with one step.
+    window.look(before.solid[0].center(), 30.0);
+    let wall = Item::Of(At::Wall(0));
+    window.maps.doc_mut().unwrap().choose(vec![wall]);
+    window.wait(2);
+    let grip = window.maps.grip(Handle::Ground);
+    window.drag(grip, grip + vec2(60.0, 0.0));
+    let moved = window.doc().map.walls[0].center();
+    assert!(moved[0] - before.solid[0].center()[0] > 0.3, "{moved:?}");
+    window.keys(Modifiers::COMMAND, Key::Z);
+    assert_eq!(window.doc().map.walls, before.solid);
+    assert!(!window.doc().changed());
+
+    // One more shape; the ways of the town are found again with it.
+    window.maps.make(super::bench::Make::Cylinder);
+    window.maps.make(super::bench::Make::Mark);
+    let ways = std::fs::read_to_string(window.file("town.ways")).unwrap();
+    window.checked();
+    let wrong = &window.maps.store.checked.as_ref().unwrap().problems;
+    assert!(!wrong.iter().any(|found| found.error), "{wrong:?}");
+    window.maps.save_open();
+    assert!(window.maps.dialog.is_none(), "{}", window.maps.note);
+    assert!(!window.doc().changed());
+    let after = read(&file);
+    assert_eq!(after.solid.len(), before.solid.len() + 1);
+    assert_eq!(after.marks.len(), before.marks.len() + 1);
+    assert_eq!(after.id, before.id);
+    assert_ne!(
+        std::fs::read_to_string(window.file("town.ways")).unwrap(),
+        ways
+    );
+    assert!(GameData::load(&window.folder.path).is_ok());
+    assert!(!whole_check(&window).iter().any(|found| found.error));
+}
+
+#[test]
+fn a_mark_that_people_need_cannot_go() {
+    let mut window = Window::new("bench-mark", "town");
+    let file = window.file("components/forge.component");
+    let before = std::fs::read(&file).unwrap();
+    let mut bench = at_bench(&mut window, "forge");
+    let door = {
+        let spots = &bench.doc().unwrap().map.spots;
+        spots.iter().find(|spot| spot.key == "door").unwrap().id
+    };
+    let doc = bench.doc_mut().unwrap();
+    doc.choose(vec![Item::Of(At::Spot(door))]);
+    bench.delete();
+    bench.save_open();
+    let Some(Dialog::NotSaved(reasons)) = &bench.dialog else {
+        panic!("it was saved: {}", bench.note);
+    };
+    assert!(
+        reasons.iter().any(|found| found.map == "town"),
+        "{reasons:?}"
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+
+    // Nor can it be a part of itself, and the component itself is never deleted.
+    let doc = bench.doc_mut().unwrap();
+    doc.undo();
+    assert!(!doc.changed());
+    doc.choose(vec![thing(super::bench::CORE)]);
+    assert!(doc.chosen.is_empty());
+    let id = bench.doc().unwrap().key().parse().unwrap();
+    let part = acts::instance(&bench.store, id, [5.0, 0.0], 0.0).unwrap();
+    bench.place(part);
+    bench.save_open();
+    let Some(Dialog::NotSaved(reasons)) = &bench.dialog else {
+        panic!("it was saved: {}", bench.note);
+    };
+    assert!(reasons[0].reason.contains("contains itself"), "{reasons:?}");
+}
+
+#[test]
+fn a_copied_and_a_renamed_component_of_maps_is_read_by_the_game() {
+    let window = Window::new("bench-files", "town");
+    let forge = window.file("components/forge.component");
+    let smithy = window.file("components/smithy.component");
+    let copy = window.file("components/smithy_2.component");
+    crate::files::rename_component(&forge, &smithy).unwrap();
+    let id = AssetId::new_random();
+    let text = crate::files::named_component(&smithy, "smithy_2", Some(id)).unwrap();
+    std::fs::write(&copy, text).unwrap();
+    let store = Store::load(&window.folder.path).unwrap();
+    let components = &store.base.components;
+    assert_eq!(components.get(id).unwrap().name, "smithy_2");
+    let house = window.thing(2).is;
+    assert_eq!(components.get(house).unwrap().name, "smithy");
+    assert!(!whole_check(&window).iter().any(|found| found.error));
+}
+
+#[test]
+fn a_component_opens_beside_the_map_and_its_use_leads_back() {
+    let mut window = Window::new("bench-tabs", "town");
+    let town = window.maps.current_path().unwrap();
+    let forge = window.file("components/forge.component");
+    // "Edit" at the component of a house.
+    window.maps.edit = Some(window.thing(2).is);
+    window.wait(3);
+    assert_eq!(window.maps.current_path().as_ref(), Some(&forge));
+    assert_eq!(window.maps.take_opened().as_ref(), Some(&forge));
+
+    window
+        .maps
+        .bench
+        .as_mut()
+        .unwrap()
+        .make(super::bench::Make::Mark);
+    window.wait(2);
+    assert_eq!(window.maps.changed_paths(), vec![forge.clone()]);
+    assert!(window.maps.save_path(&forge), "{}", window.maps.told());
+    assert!(window.maps.changed_paths().is_empty());
+
+    // A click on where it is used shows the map with the house chosen, and the map knows
+    // the component as it was saved.
+    let used = Some(thing(2));
+    window.maps.bench.as_mut().unwrap().go("town", used);
+    window.wait(3);
+    assert_eq!(window.maps.current_path(), Some(town.clone()));
+    assert_eq!(window.maps.take_opened(), Some(town));
+    assert_eq!(window.doc().chosen, vec![thing(2)]);
+    let marks = |maps: &Maps| {
+        let id = maps.doc().unwrap().map.thing(2).unwrap().is;
+        maps.store.base.components.get(id).unwrap().marks.len()
+    };
+    let saved = std::fs::read_to_string(&forge).unwrap();
+    let saved = gamedata::map::component::Component::parse("forge", &saved).unwrap();
+    assert_eq!(marks(&window.maps), saved.marks.len());
+}

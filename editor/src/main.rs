@@ -255,7 +255,12 @@ impl Editor {
         path.starts_with(self.data.join("stories")) && path.extension().is_some_and(|e| e == "json")
     }
 
+    /// A map, or a component of maps.
     fn is_map(&self, path: &Path) -> bool {
+        let components = self.data.join("maps").join("components");
+        if path.starts_with(components) {
+            return path.extension().is_some_and(|e| e == "component");
+        }
         path.parent() == Some(self.data.join("maps").as_path())
             && path.extension().is_some_and(|e| e == "map")
     }
@@ -327,8 +332,6 @@ impl Editor {
                 Some(false) => self.say(format!("{short} cannot be opened here.")),
                 None => {}
             }
-        } else if path.starts_with(self.data.join("maps").join("components")) {
-            self.open_map_component(path);
         } else if self.viewer.open_path(path) {
             self.active = Active::Viewer;
             self.note = format!("Opened {}.", self.shell.project.short(path));
@@ -347,16 +350,6 @@ impl Editor {
         }
     }
 
-    /// A component of maps has no workspace of its own: it is shown in the list below a map.
-    fn open_map_component(&mut self, path: &Path) {
-        let shown = self.maps().is_some_and(|maps| maps.show_component(path));
-        if shown {
-            self.active = Active::Maps;
-        } else {
-            self.say("Open a map first: its components are in the list below it.".to_owned());
-        }
-    }
-
     /// The folder of the screens: what is in it is read by the interface
     /// workspace, which has to read it again when its files change.
     fn in_ui(&self, path: &Path) -> bool {
@@ -368,6 +361,11 @@ impl Editor {
     fn users_of(&self, path: &Path) -> Option<Vec<String>> {
         match self.shell.project.places.sort(path) {
             icons::File::Component => {
+                if let Some(component) = files::map_component(path) {
+                    let users = files::naming(component.ok()?.id, &[&self.data]);
+                    let others = users.into_iter().filter(|file| file != path);
+                    return Some(others.map(|file| self.shell.project.short(&file)).collect());
+                }
                 let id = self.workspace.component_at(path)?;
                 Some(self.workspace.users_of(id))
             }
@@ -399,7 +397,7 @@ impl Editor {
                 let note = match sort {
                     icons::File::Component => {
                         let users = self.users_of(path).unwrap_or_default().len();
-                        format!("{users} screens and components use it, and go on doing so.")
+                        format!("{users} files use it, and go on doing so.")
                     }
                     icons::File::Screen => {
                         "The game opens a panel by its name: code that names it has to follow."
@@ -443,10 +441,9 @@ impl Editor {
         match self.shell.project.places.sort(path) {
             icons::File::Component => {
                 // It is another component: with an id of its own.
-                let mut component = interface::component::load(path)?;
-                component.id = ids::AssetId::new_random();
-                component.name = files::stem(&copy);
-                std::fs::write(&copy, component.to_text()).map_err(failed)?;
+                let id = ids::AssetId::new_random();
+                let text = files::named_component(path, &files::stem(&copy), Some(id))?;
+                std::fs::write(&copy, text).map_err(failed)?;
             }
             icons::File::Effect => self.effects.duplicate(path, &copy)?,
             _ => {

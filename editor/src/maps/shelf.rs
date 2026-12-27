@@ -53,7 +53,9 @@ fn found<'a>(
         };
         // A search goes over all categories.
         let here = !search.is_empty() || category.is_none_or(|c| c == component.category);
-        here && search.split_whitespace().all(fits)
+        // What only stands for the one at the bench has none.
+        let is_real = !component.category.is_empty();
+        is_real && here && search.split_whitespace().all(fits)
     });
     let mut found: Vec<_> = found.collect();
     found.sort_by_key(|component| {
@@ -108,6 +110,9 @@ impl Maps {
         let warnings = problems.len() - errors;
         ui.horizontal(|ui| {
             for tab in [Lower::Components, Lower::Days, Lower::Problems] {
+                if tab == Lower::Days && self.is_bench() {
+                    continue;
+                }
                 let words = match tab {
                     Lower::Components => RichText::new("Components"),
                     Lower::Days => RichText::new("Days"),
@@ -151,7 +156,11 @@ impl Maps {
 
     fn components(&mut self, ui: &mut Ui) {
         let all = self.store.base.components.clone();
-        let categories: BTreeSet<&str> = all.iter().map(|c| c.category.as_str()).collect();
+        let categories: BTreeSet<&str> = all
+            .iter()
+            .map(|c| c.category.as_str())
+            .filter(|category| !category.is_empty())
+            .collect();
         let whole = ui.available_rect_before_wrap();
         let left = Rect::from_min_max(whole.min, pos2(whole.left() + 128.0, whole.bottom()));
         let has_right = self.shelf.chosen.is_some() && whole.width() > 760.0;
@@ -172,6 +181,7 @@ impl Maps {
             .auto_shrink(false)
             .show(&mut at_left, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
+                let count = all.len() - usize::from(self.is_bench());
                 let mut one = |ui: &mut Ui, category: Option<&str>, name: String| {
                     let is = self.shelf.category.as_deref() == category
                         && self.shelf.search.trim().is_empty();
@@ -180,7 +190,7 @@ impl Maps {
                         self.shelf.search.clear();
                     }
                 };
-                one(ui, None, format!("All  {}", all.len()));
+                one(ui, None, format!("All  {}", count));
                 for category in &categories {
                     one(ui, Some(category), names::words(category));
                 }
@@ -331,6 +341,12 @@ impl Maps {
         ui.label(RichText::new(said.join(", ")).weak().small());
         let uses = self.shelf.uses.as_ref();
         let uses: Vec<Use> = uses.map_or_else(Vec::new, |(_, _, uses)| uses.clone());
+        if self.open != component.id.to_string() {
+            ui.add_space(2.0);
+            if ui.button("Edit").clicked() {
+                self.edit = Some(component.id);
+            }
+        }
         ui.add_space(3.0);
         ui.label(match uses.len() {
             0 => "It is used nowhere.".to_owned(),
@@ -372,24 +388,21 @@ impl Maps {
     }
 
     fn look_up_uses(&mut self, id: AssetId) {
-        let revision = self.store.docs.iter().map(|doc| doc.revision).sum();
+        let revision = self.store.revision();
         let known = self.shelf.uses.as_ref();
         if known.is_some_and(|(of, at, _)| *of == id && *at == revision) {
             return;
         }
         let files = MapFiles {
             components: self.store.base.components.clone(),
-            drafts: self.store.docs.iter().map(|doc| doc.as_draft()).collect(),
+            drafts: self.store.real_maps(),
         };
         let uses = uses::of_component(&files, id).into_iter().map(|one| {
             let map = one.file.trim_end_matches(".map").to_owned();
             let text = match one.thing {
                 Some(n) => {
-                    let name = self
-                        .store
-                        .by_key(&map)
-                        .map(|i| &self.store.docs[i].map.name);
-                    format!("{}, number {n}", name.unwrap_or(&map))
+                    let name = self.store.map_name(&map);
+                    format!("{}, number {n}", name.unwrap_or_else(|| map.clone()))
                 }
                 None => {
                     let file = one.file.rsplit('/').next().unwrap_or_default();
@@ -429,10 +442,8 @@ impl Maps {
                         let color = severity(found);
                         let (dot, _) = ui.allocate_exact_size(vec2(12.0, 18.0), Sense::hover());
                         ui.painter().circle_filled(dot.center(), 4.0, color);
-                        let place = match self.store.by_key(&found.map) {
-                            Some(i) => self.store.docs[i].map.name.clone(),
-                            None => "Stories".to_owned(),
-                        };
+                        let place = self.store.map_name(&found.map);
+                        let place = place.unwrap_or_else(|| "Stories".to_owned());
                         ui.add_sized(
                             [120.0, 18.0],
                             egui::Label::new(RichText::new(place).weak())

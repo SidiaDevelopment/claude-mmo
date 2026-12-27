@@ -4,7 +4,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::RangeInclusive;
 
 use engine::egui::{self, DragValue, RichText, Ui};
-use gamedata::map::component::{Behaviour, Solid};
+use gamedata::map::component::{Behaviour, Solid, Sway};
 use gamedata::map::edit::{self, tidy, tidy_degrees, Entry, Head, MapEdit};
 use gamedata::map::file::{MapFile, Thing, Water};
 use gamedata::map::look::{Beyond, Border, Coast, Colour, Look, Way};
@@ -27,13 +27,13 @@ pub struct State {
     /// The name of what is chosen wants the keyboard.
     pub focus_name: bool,
     /// A key that is being written, and what it belongs to.
-    key: Option<(At, String)>,
+    pub(super) key: Option<(At, String)>,
     /// How far down the side is, for pictures.
     pub scrolled: Option<f32>,
 }
 
 /// What a button on the side asks for.
-enum Wish {
+pub(super) enum Wish {
     Frame,
     Delete,
     Duplicate,
@@ -47,7 +47,7 @@ enum Wish {
     Inside(u32),
 }
 
-const FAR: RangeInclusive<f32> = -4000.0..=4000.0;
+pub(super) const FAR: RangeInclusive<f32> = -4000.0..=4000.0;
 
 const BEHAVIOURS: [Behaviour; 15] = [
     Behaviour::House,
@@ -67,13 +67,13 @@ const BEHAVIOURS: [Behaviour; 15] = [
     Behaviour::Posts,
 ];
 
-fn hash(value: impl Hash) -> u64 {
+pub(super) fn hash(value: impl Hash) -> u64 {
     let mut hasher = DefaultHasher::new();
     value.hash(&mut hasher);
     hasher.finish()
 }
 
-fn number(ui: &mut Ui, value: &mut f32, range: RangeInclusive<f32>, unit: &str) -> bool {
+pub(super) fn number(ui: &mut Ui, value: &mut f32, range: RangeInclusive<f32>, unit: &str) -> bool {
     let speed = match unit {
         "°" => 0.5,
         _ => 0.02,
@@ -95,7 +95,7 @@ fn number(ui: &mut Ui, value: &mut f32, range: RangeInclusive<f32>, unit: &str) 
     changed
 }
 
-fn place(ui: &mut Ui, name: &str, at: &mut Place) {
+pub(super) fn place(ui: &mut Ui, name: &str, at: &mut Place) {
     field(ui, name, |ui| {
         ui.weak("x");
         number(ui, &mut at[0], FAR, "");
@@ -104,11 +104,11 @@ fn place(ui: &mut Ui, name: &str, at: &mut Place) {
     });
 }
 
-fn metres(ui: &mut Ui, name: &str, value: &mut f32, range: RangeInclusive<f32>) {
+pub(super) fn metres(ui: &mut Ui, name: &str, value: &mut f32, range: RangeInclusive<f32>) {
     field(ui, name, |ui| number(ui, value, range, "m"));
 }
 
-fn angle(ui: &mut Ui, name: &str, value: &mut f32) {
+pub(super) fn angle(ui: &mut Ui, name: &str, value: &mut f32) {
     field(ui, name, |ui| {
         if number(ui, value, -360.0..=360.0, "°") {
             *value = tidy_degrees(*value);
@@ -121,7 +121,7 @@ fn angle(ui: &mut Ui, name: &str, value: &mut f32) {
     });
 }
 
-fn words(ui: &mut Ui, name: &str, text: &mut String, hint: &str, focus: &mut bool) {
+pub(super) fn words(ui: &mut Ui, name: &str, text: &mut String, hint: &str, focus: &mut bool) {
     field(ui, name, |ui| {
         let edit = egui::TextEdit::singleline(text)
             .hint_text(hint)
@@ -141,7 +141,7 @@ fn about(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).weak().small());
 }
 
-fn solid(ui: &mut Ui, solid: &mut Solid) {
+pub(super) fn solid(ui: &mut Ui, solid: &mut Solid) {
     let near = -500.0..=500.0;
     match solid {
         Solid::Box {
@@ -187,7 +187,7 @@ fn solid(ui: &mut Ui, solid: &mut Solid) {
 fn how_it_blocks(ui: &mut Ui, soft: &mut bool) {
     field(ui, "Blocks", |ui| {
         ui.radio_value(soft, false, "everybody");
-        ui.radio_value(soft, true, "only the people of the map")
+        ui.radio_value(soft, true, "only the people")
             .on_hover_text("Players walk through it, the people of the map go around it");
     });
 }
@@ -213,41 +213,61 @@ fn thing_fields(ui: &mut Ui, thing: &mut Thing) {
 }
 
 /// What an instance has of its own instead of what its component says.
-fn own(ui: &mut Ui, thing: &mut Thing, store: &Store, lists: &Lists) {
-    let Some(component) = store.base.components.get(thing.is) else {
-        return;
-    };
-    about(ui, "What is not ticked here is as in its component.");
+/// Its model, what it does and how it moves, each of which it may have or not. `usual`: what
+/// it is when it is ticked.
+pub(super) fn does_and_moves(
+    ui: &mut Ui,
+    thing: &mut Thing,
+    lists: &Lists,
+    [model, does, moves]: [&str; 3],
+    usual: (Option<&str>, Option<Behaviour>, Option<Sway>),
+) {
     let set = &mut thing.set;
     let mut has = set.model.is_some();
-    if ui.checkbox(&mut has, "Another model").changed() {
+    if ui.checkbox(&mut has, model).changed() {
         let first = lists.models.first().map(|model| model.key.clone());
-        let usual = component.model.as_ref().map(|model| model.to_string());
+        let usual = usual.0.map(str::to_owned);
         set.model = usual.or(first).filter(|_| has);
     }
     if let Some(model) = &mut set.model {
         pick(ui, "own model", model, &lists.models, &[]);
     }
     let mut has = set.behaviour.is_some();
-    if ui.checkbox(&mut has, "Does something else").changed() {
-        set.behaviour = has.then(|| component.behaviour.unwrap_or(Behaviour::House));
+    if ui.checkbox(&mut has, does).changed() {
+        set.behaviour = has.then(|| usual.1.unwrap_or(Behaviour::House));
     }
     if let Some(behaviour) = &mut set.behaviour {
         let all = BEHAVIOURS.map(|b| (b, super::shelf::behaviour_name(b)));
         one_of(ui, "own behaviour", 240.0, behaviour, &all, "unknown");
     }
     let mut has = set.sway.is_some();
-    if ui
-        .checkbox(&mut has, "Moves otherwise in the wind")
-        .changed()
-    {
-        set.sway = has.then(|| component.sway.unwrap_or([0.1, 0.02, 0.0]));
+    if ui.checkbox(&mut has, moves).changed() {
+        set.sway = has.then(|| usual.2.unwrap_or([0.1, 0.02, 0.0]));
     }
     if let Some([strength, flutter, still]) = &mut set.sway {
         field(ui, "How far", |ui| number(ui, strength, 0.0..=100.0, ""));
         field(ui, "Trembles", |ui| number(ui, flutter, 0.0..=100.0, ""));
         field(ui, "Still below", |ui| number(ui, still, 0.0..=100.0, "m"));
     }
+}
+
+fn own(ui: &mut Ui, thing: &mut Thing, store: &Store, lists: &Lists) {
+    let Some(component) = store.base.components.get(thing.is) else {
+        return;
+    };
+    about(ui, "What is not ticked here is as in its component.");
+    let words = [
+        "Another model",
+        "Does something else",
+        "Moves otherwise in the wind",
+    ];
+    let usual = (
+        component.model.as_deref(),
+        component.behaviour,
+        component.sway,
+    );
+    does_and_moves(ui, thing, lists, words, usual);
+    let set = &mut thing.set;
     let mut has = set.solid.is_some();
     if ui.checkbox(&mut has, "Blocks otherwise").changed() {
         set.solid = has.then(|| component.solid.clone());
@@ -604,8 +624,10 @@ impl Maps {
         let map = doc.map.clone();
         let chosen = doc.chosen.clone();
         let title = match &chosen[..] {
+            [] if self.is_bench() => "Component",
             [] => "Map",
             [Item::Spawn] => "Players appear here",
+            [Item::Of(at)] if self.is_bench() => super::bench::kind(*at),
             [Item::Of(at)] => map.entry(*at).as_ref().map_or("Map", names::kind),
             _ => "Several",
         };
@@ -661,7 +683,7 @@ impl Maps {
     }
 
     /// What is wrong with an entry, right at the top.
-    fn wrong(&self, ui: &mut Ui, item: Item) {
+    pub(super) fn wrong(&self, ui: &mut Ui, item: Item) {
         let checked = self
             .store
             .checked
@@ -673,6 +695,9 @@ impl Maps {
     }
 
     fn whole_map(&mut self, ui: &mut Ui, map: &MapFile) -> Option<MapEdit> {
+        if self.is_bench() {
+            return self.whole_component(ui, map);
+        }
         self.wrong(ui, Item::Of(At::Map));
         let mut head = Head::of(map);
         let before = head.clone();
@@ -722,6 +747,10 @@ impl Maps {
             (0, others) => format!("{others} entries"),
             (many, others) => format!("{many} instances and {others} others"),
         });
+        if self.is_bench() {
+            tools(ui, false, false, wish);
+            return None;
+        }
         let inside = self.doc().and_then(|doc| doc.inside);
         let group = things.first().and_then(|thing| map.whole(thing.n, inside));
         let one_group = group.filter(|group| {
@@ -812,6 +841,9 @@ impl Maps {
         at: At,
         wish: &mut Option<Wish>,
     ) -> Option<MapEdit> {
+        if self.is_bench() {
+            return self.of_component(ui, map, at, wish);
+        }
         let before = map.entry(at)?;
         let mut entry = before.clone();
         ui.add_space(6.0);
@@ -1109,7 +1141,7 @@ fn spawn(ui: &mut Ui, map: &MapFile) -> Option<MapEdit> {
 }
 
 /// What can be done with what is chosen.
-fn tools(ui: &mut Ui, can_group: bool, grouped: bool, wish: &mut Option<Wish>) {
+pub(super) fn tools(ui: &mut Ui, can_group: bool, grouped: bool, wish: &mut Option<Wish>) {
     ui.horizontal_wrapped(|ui| {
         let mut one = |ui: &mut Ui, on: bool, name: &str, key: &str, what: Wish| {
             if on && ui.small_button(name).on_hover_text(key).clicked() {
@@ -1125,7 +1157,7 @@ fn tools(ui: &mut Ui, can_group: bool, grouped: bool, wish: &mut Option<Wish>) {
 }
 
 /// The key, which stories name: it changes only when all of it is written.
-fn key_field(
+pub(super) fn key_field(
     ui: &mut Ui,
     writing: &mut Option<(At, String)>,
     at: At,
@@ -1164,7 +1196,7 @@ fn key_field(
 }
 
 /// More places like a spot, for others who do the same there.
-fn beside(ui: &mut Ui, at: Place, beside: &mut Vec<Place>) {
+pub(super) fn beside(ui: &mut Ui, at: Place, beside: &mut Vec<Place>) {
     let mut gone = None;
     for (i, at) in beside.iter_mut().enumerate() {
         ui.horizontal(|ui| {

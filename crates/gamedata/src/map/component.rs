@@ -213,7 +213,7 @@ impl Component {
     }
 
     /// What is wrong with it alone.
-    fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<String> {
         if self.name.trim().is_empty() || self.category.trim().is_empty() {
             return Some("needs a name and a category".into());
         }
@@ -381,6 +381,19 @@ impl Components {
             all.check_parts(entry, &mut vec![entry])?;
         }
         Ok(all)
+    }
+
+    /// The same with another state of one of them, or with one more. `file`: see
+    /// [`Self::file`].
+    pub fn with(&self, file: &str, component: Component) -> Result<Self, String> {
+        let others = self.all.iter().filter(|e| e.component.id != component.id);
+        let others = others.map(|entry| (entry.file.clone(), entry.component.clone()));
+        let others: Vec<_> = others.collect();
+        Self::new(
+            others
+                .into_iter()
+                .chain([(file.to_owned(), Arc::new(component))]),
+        )
     }
 
     /// Notes their ids as used, so that nothing else can have one of them.

@@ -12,6 +12,7 @@ use gamedata::map::ways::Ways;
 use gamedata::map::Draft;
 use ids::SpotId;
 
+use super::bench::{Card, CORE};
 use super::camera::View;
 
 /// How many steps back are kept.
@@ -31,6 +32,7 @@ struct Step {
     /// From the pictures of the ground after this step in the direction of time that one
     /// goes to those of this state. None: they are the same.
     ground: Option<Patch>,
+    card: Option<Arc<Card>>,
 }
 
 pub struct Doc {
@@ -43,6 +45,9 @@ pub struct Doc {
     /// The map with whose things the grass on the ground agrees.
     pub grown: Arc<MapFile>,
     saved: Arc<MapFile>,
+    /// Of a component at the bench, see [`super::bench`].
+    pub card: Option<Arc<Card>>,
+    saved_card: Option<Arc<Card>>,
     undo: Vec<Step>,
     redo: Vec<Step>,
     /// The change that is going on, like a drag, which is one step however long it takes.
@@ -74,6 +79,8 @@ impl Doc {
             map,
             begun: ground.clone(),
             ground,
+            card: None,
+            saved_card: None,
             undo: Vec::new(),
             redo: Vec::new(),
             gesture: None,
@@ -91,7 +98,9 @@ impl Doc {
     }
 
     pub fn changed(&self) -> bool {
-        !Arc::ptr_eq(&self.map, &self.saved) && self.map != self.saved || self.is_repainted()
+        !Arc::ptr_eq(&self.map, &self.saved) && self.map != self.saved
+            || self.card != self.saved_card
+            || self.is_repainted()
     }
 
     /// Whether the ground is another than in the files.
@@ -107,6 +116,25 @@ impl Doc {
         let differs = !saved.changes(&self.ground).is_empty();
         self.repainted.set((self.revision, differs));
         differs
+    }
+
+    pub fn set_card(&mut self, card: Card) {
+        self.card = Some(Arc::new(card));
+        self.saved_card.clone_from(&self.card);
+    }
+
+    pub fn saved_card(&self) -> Option<&Card> {
+        self.saved_card.as_deref()
+    }
+
+    /// The same as [`Self::adjust`] for what a component is called and where it belongs.
+    pub fn adjust_card(&mut self, tag: u64, card: Card) {
+        if self.gesture != Some(tag) {
+            self.step();
+            self.gesture = Some(tag);
+        }
+        self.card = Some(Arc::new(card));
+        self.revision += 1;
     }
 
     pub fn saved(&self) -> &Arc<MapFile> {
@@ -128,6 +156,7 @@ impl Doc {
             self.map = map.clone();
         }
         self.saved = map;
+        self.saved_card.clone_from(&self.card);
     }
 
     /// As it is now, with its pictures.
@@ -163,6 +192,7 @@ impl Doc {
         self.undo.push(Step {
             map: self.map.clone(),
             ground: None,
+            card: self.card.clone(),
         });
         if self.undo.len() > STEPS {
             self.undo.remove(0);
@@ -242,7 +272,9 @@ impl Doc {
         }
         self.seal();
         // Dragged back to where it was.
-        let nothing = |before: &Step| before.ground.is_none() && before.map == self.map;
+        let nothing = |before: &Step| {
+            before.ground.is_none() && before.map == self.map && before.card == self.card
+        };
         if self.undo.last().is_some_and(nothing) {
             self.undo.pop();
         }
@@ -253,6 +285,7 @@ impl Doc {
         if self.gesture.take().is_some() {
             if let Some(before) = self.undo.pop() {
                 self.map = before.map;
+                self.card = before.card;
                 self.ground = self.begun.clone();
                 self.revision += 1;
             }
@@ -294,10 +327,15 @@ impl Doc {
             self.begun = self.ground.clone();
         }
         let map = std::mem::replace(&mut self.map, there.map);
+        let card = std::mem::replace(&mut self.card, there.card);
         self.grown = self.map.clone();
         self.revision += 1;
         self.prune();
-        Step { map, ground: back }
+        Step {
+            map,
+            ground: back,
+            card,
+        }
     }
 
     /// What is chosen is still there.
@@ -345,7 +383,11 @@ impl Doc {
         steps.chain([&self.map, &self.saved])
     }
 
-    pub fn choose(&mut self, items: Vec<Item>) {
+    pub fn choose(&mut self, mut items: Vec<Item>) {
+        if self.card.is_some() {
+            // The component itself is what nothing chosen stands for.
+            items.retain(|item| *item != Item::Of(At::Thing(CORE)));
+        }
         if self.chosen != items {
             self.chosen = items;
             self.point = None;

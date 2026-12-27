@@ -20,10 +20,11 @@ use gamedata::StoryFiles;
 use gamedata::{GameData, MapDef, People, Registry};
 use ids::{AreaId, Id, MapId, ObjectId, PersonId, SpotId};
 
+use super::bench::{self, Bench};
 use super::doc::{Doc, Item};
 
 /// How long nothing must have changed before all is checked again.
-const CALM: Duration = Duration::from_millis(250);
+pub const CALM: Duration = Duration::from_millis(250);
 /// How often the files are looked at.
 const LOOK: Duration = Duration::from_millis(1000);
 
@@ -52,9 +53,9 @@ pub struct Found {
 /// everybody gets everywhere.
 pub struct Searched {
     fingerprint: String,
-    ways: Ways,
+    pub ways: Ways,
     /// All of them, also those that are only warnings.
-    problems: Vec<Found>,
+    pub problems: Vec<Found>,
     took: Duration,
 }
 
@@ -70,6 +71,7 @@ pub struct Subject {
     revision: u64,
 }
 
+#[derive(Clone)]
 pub struct Checked {
     pub revision: u64,
     pub problems: Vec<Found>,
@@ -107,7 +109,7 @@ fn plain(reason: &str) -> String {
     plain
 }
 
-fn found(problem: Problem) -> Found {
+pub fn found_in(problem: Problem) -> Found {
     Found {
         map: problem.map,
         item: Some(Item::Of(problem.at)),
@@ -117,18 +119,38 @@ fn found(problem: Problem) -> Found {
 }
 
 /// Finds the ways of everybody on a map.
-fn search(map: &MapDef, people: &People) -> Searched {
+pub fn search(map: &MapDef, people: &People) -> Searched {
     let start = Instant::now();
     let (ways, problems) = collision::ways::find(map, people);
     Searched {
         fingerprint: ways.fingerprint.clone(),
         ways,
-        problems: problems.into_iter().map(found).collect(),
+        problems: problems.into_iter().map(found_in).collect(),
         took: start.elapsed(),
     }
 }
 
+impl Checked {
+    /// The maps whose ways nobody knows, with their people.
+    pub fn strangers(&self) -> Vec<(String, MapDef, People)> {
+        let unknown = self.unknown.keys().filter_map(|key| {
+            let lives = self.maps.by_key(key).zip(self.people.by_key(key));
+            lives.map(|(map, people)| (key.clone(), map.clone(), people.clone()))
+        });
+        unknown.collect()
+    }
+}
+
 impl Subject {
+    pub fn of(base: Arc<Base>, drafts: Vec<Draft>) -> Self {
+        Self {
+            base,
+            drafts,
+            searched: AllSearched::new(),
+            revision: 0,
+        }
+    }
+
     fn files(&self) -> MapFiles {
         MapFiles {
             components: self.base.components.clone(),
@@ -139,7 +161,7 @@ impl Subject {
     pub fn check(&self) -> Checked {
         let base = &self.base;
         let resolved = base.data.check_maps(&self.files(), &base.retired);
-        let mut problems: Vec<Found> = resolved.problems.into_iter().map(found).collect();
+        let mut problems: Vec<Found> = resolved.problems.into_iter().map(found_in).collect();
         let data = GameData {
             maps: resolved.maps,
             people: resolved.people,
@@ -184,7 +206,7 @@ impl Subject {
             }
             if let Some(ways) = ways {
                 let doubts = days::doubts(key, people, ways, &data.game);
-                problems.extend(doubts.into_iter().map(found));
+                problems.extend(doubts.into_iter().map(found_in));
             }
         }
         Checked {
@@ -313,13 +335,15 @@ pub struct Outside {
     pub pictures: bool,
 }
 
-type Stamps = HashMap<PathBuf, (Option<SystemTime>, u64)>;
+pub type Stamps = HashMap<PathBuf, (Option<SystemTime>, u64)>;
 
 pub struct Store {
     /// The folder of the game data.
     pub folder: PathBuf,
     pub base: Arc<Base>,
     pub docs: Vec<Doc>,
+    /// Some: the docs are components, see [`super::bench`].
+    pub bench: Option<Bench>,
     pub checked: Option<Checked>,
     checking: Option<Receiver<Checked>>,
     searched: AllSearched,
@@ -352,6 +376,7 @@ impl Store {
             folder: folder.to_owned(),
             base: Arc::new(base),
             docs: Vec::new(),
+            bench: None,
             checked: None,
             checking: None,
             searched: AllSearched::new(),
@@ -385,7 +410,7 @@ impl Store {
         self.docs.iter().position(|doc| doc.key() == key)
     }
 
-    fn revision(&self) -> u64 {
+    pub fn revision(&self) -> u64 {
         self.docs.iter().map(|doc| doc.revision).sum()
     }
 
@@ -420,6 +445,9 @@ impl Store {
         let revision = self.revision();
         if self.changed.1 != revision {
             self.changed = (Instant::now(), revision);
+        }
+        if self.bench.is_some() {
+            return self.keep_tried(bench::is_calm(self.changed.0));
         }
         if let Some(checking) = &self.checking {
             match checking.try_recv() {
@@ -476,11 +504,7 @@ impl Store {
         let Some(checked) = &self.checked else {
             return false;
         };
-        let lives = checked.unknown.iter().find_map(|(key, _)| {
-            let lives = checked.maps.by_key(key).zip(checked.people.by_key(key));
-            lives.map(|(map, people)| (key.clone(), map.clone(), people.clone()))
-        });
-        let Some((key, map, people)) = lives else {
+        let Some((key, map, people)) = checked.strangers().into_iter().next() else {
             return false;
         };
         let (give, take) = channel();
@@ -558,7 +582,7 @@ impl Store {
 
     /// Begins to save these maps. False if that is going on already.
     pub fn save(&mut self, keys: Vec<String>) -> bool {
-        if self.saving.is_some() || keys.is_empty() {
+        if self.saving.is_some() || keys.is_empty() || self.bench.is_some() {
             return false;
         }
         let order = self.order(keys);
@@ -579,6 +603,13 @@ impl Store {
 
     /// Saves them and waits for it.
     pub fn save_now(&mut self, keys: Vec<String>) -> Result<String, Vec<Found>> {
+        if self.bench.is_some() {
+            let mut said = String::new();
+            for key in keys {
+                said = self.save_component(&key)?;
+            }
+            return Ok(said);
+        }
         self.saving = None;
         let outcome = self.order(keys).run(|_| {});
         self.write(outcome)
@@ -684,6 +715,15 @@ impl Store {
         Ok(())
     }
 
+    /// The files are looked at in the next picture.
+    pub fn look_soon(&mut self) {
+        self.looked = Instant::now().checked_sub(LOOK).unwrap_or(self.looked);
+    }
+
+    pub fn set_stamps(&mut self, stamps: Stamps) {
+        self.stamps = stamps;
+    }
+
     /// Whether files of the maps were changed by somebody else, and what kind. Looks now
     /// and then.
     pub fn changed_outside(&mut self) -> Option<Outside> {
@@ -712,6 +752,9 @@ impl Store {
     /// Reads everything again. Maps with changes that are not saved stay as they are, and
     /// their keys are given back if their file is another one now, unless `all`.
     pub fn reload(&mut self, all: bool) -> Result<Vec<String>, String> {
+        if self.bench.is_some() {
+            return self.reload_bench();
+        }
         let (base, drafts) = sources(&self.folder)?;
         self.base = Arc::new(base);
         let mut before = std::mem::take(&mut self.docs);
@@ -788,7 +831,11 @@ impl Store {
 
     /// Whether something of the same kind has this key, on any map.
     pub fn is_taken(&self, at: At, key: &str) -> bool {
-        self.docs.iter().any(|doc| {
+        // The marks of a component are only known on it.
+        let open = self.open_at_bench();
+        let docs = self.docs.iter();
+        let mut docs = docs.filter(|doc| open.is_none_or(|open| open == doc.key()));
+        docs.any(|doc| {
             let map = &doc.map;
             match at {
                 At::Area(_) => map.areas.iter().any(|a| a.key == key),
@@ -815,6 +862,9 @@ impl Store {
 
     /// The stories that would break without this, in words.
     pub fn stories_with(&self, at: At, map: &MapFile) -> Vec<String> {
+        if self.bench.is_some() {
+            return Vec::new();
+        }
         let mut stories = self.base.stories.clone();
         // As the maps are now: a key that was given today is known as well.
         if let Some(checked) = &self.checked {
@@ -888,7 +938,7 @@ fn failed(reason: String) -> Found {
 }
 
 /// When each file that the maps depend on was changed.
-fn stamps(folder: &Path) -> Stamps {
+pub fn stamps(folder: &Path) -> Stamps {
     fn read(folder: &Path, depth: usize, into: &mut Stamps) {
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
             let Ok(meta) = entry.metadata() else {

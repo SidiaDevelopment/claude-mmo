@@ -793,11 +793,32 @@ on another map.
   the game or lead nowhere), a walk that takes longer than there is time, and
   two on the same seat. Saving uses the ways that were found.
 
+### Components of maps
+
+A `.component` in `data/maps/components` opens in a tab of its own (from the
+Project panel, or "Edit" beside the list of components). It is worked on like a
+small map: the model stands in the middle, and its parts, solid shapes and
+marks have the same handles, fields, copies and steps back as what is on a map.
+
+* Nothing chosen: title, category, where it belongs, its model, what it does,
+  how it moves in the wind.
+* "Add" makes a solid box or cylinder (for everybody, or only for the people of
+  the map), a mark (door, seat, place to do something), and the ground on which
+  no grass grows. Parts are dragged from the list below.
+* The list says where it is used, and leads there.
+* A new component is a copy of another one (the menu of its file in the Project
+  panel): the copy has an id of its own, and nothing uses it yet.
+* A moment after each change all maps are checked with it, the ways of people
+  included. Saving is refused if something would be wrong that was not before
+  (a mark that somebody lives at is gone, a component contains itself), and
+  writes the ways that are others with the component.
+
 ### Not yet
 
 * The ground cannot get higher or lower than the pictures of its map reach
   (`low` and `high`), and a new map has no other size than it was made with.
-* Components are chosen and placed, not changed.
+* Grass that is painted on a map does not follow a component whose solid shapes
+  or ground were changed; a brush or moving the instance puts that right.
 * "Play here" is missing.
 
 ### Pictures without a window
@@ -820,6 +841,7 @@ changes something. `@FILE` instead of the steps reads them from a file.
 | `stroke PACE X,Z X,Z ...` | goes over these places with it, in PACE pictures for each metre, and prints how long they took |
 | `undo`, `redo`, `again` | `again` makes the whole picture anew |
 | `mouse X,Y` | the mouse over a point of the window |
+| `edit COMPONENT` | opens it in its tab; the steps after it work there |
 | `components WORDS`, `days`, `problems`, `tree WORDS`, `inspector Y` | the panels |
 | `new-map NAME`, `make NAME` | the question; a new map without it |
 | `wait FRAMES` | |
@@ -828,7 +850,7 @@ changes something. `@FILE` instead of the steps reads them from a file.
 ### In the code
 
 `editor/src/maps`: `store` (all maps, the check, saving), `doc` (one map with
-undo), `brush` (strokes on the ground), `days` (the people), `acts` (what can be done to what is chosen), `fresh` (a new map),
+undo), `brush` (strokes on the ground), `days` (the people), `bench` (components in tabs), `acts` (what can be done to what is chosen), `fresh` (a new map),
 `stage` (the scene and where things are in it), `camera`, `gizmo` (handles),
 `shapes`, `lines` and `overlay` (what is drawn over the scene), `view` (the
 mouse), `tree`, `shelf` and `thumbs` (the components and their pictures),

@@ -68,6 +68,7 @@ enum Act {
     Components(String),
     Problems,
     Days,
+    Edit(String),
     Tree(String),
     Inspector(f32),
     Save,
@@ -194,6 +195,7 @@ impl Act {
             "components" => Self::Components(rest.join(" ")),
             "problems" => Self::Problems,
             "days" => Self::Days,
+            "edit" => Self::Edit(rest.join(" ")),
             "tree" => Self::Tree(rest.join(" ")),
             "inspector" => Self::Inspector(numbers::<1>(rest)?[0]),
             "save" => Self::Save,
@@ -407,6 +409,10 @@ impl Maps {
                 }
             }
             Act::Problems => self.lower = Lower::Problems,
+            Act::Edit(name) => match self.component_called(&name) {
+                Some(id) => self.edit = Some(id),
+                None => println!("there is no component {name}"),
+            },
             Act::Days => self.lower = Lower::Days,
             Act::Tree(search) => self.tree.search_for(&search),
             Act::Inspector(to) => self.inspector.scrolled = Some(to),
