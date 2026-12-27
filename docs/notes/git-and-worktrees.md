@@ -44,6 +44,15 @@ When a branch that reshaped a file meets one that added to it, taking one
 side whole and adding the other's parts by hand is faster and safer than
 solving every hunk.
 
+### Code moved to another crate on one side, changed in place on the other
+
+Git follows whole files that were moved (`camera.rs`) and merges into the new
+place. It does not follow functions that moved out of a file which stayed
+(`load_player` of `client/src/view/actors.rs`): only what clashes is marked, and
+the other side's copy stays beside the shared one without a conflict. After such
+a merge look for what is there twice: `git diff main -- <file>` should only
+take away what the shared crate has.
+
 ### Worktrees of other agents
 
 `git worktree list` shows them. Remove only your own.

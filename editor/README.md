@@ -848,8 +848,8 @@ marks have the same handles, fields, copies and steps back as what is on a map.
   (`low` and `high`), and a new map has no other size than it was made with.
 * Grass that is painted on a map does not follow a component whose solid shapes
   or ground were changed; a brush or moving the instance puts that right.
-* "Play here", the game itself with people and monsters from a place of the map,
-  is missing. Walking has neither.
+* Walking has no people and no monsters. "Play on <map>" (see [Play](#play)) begins
+  where players appear there, not at a place chosen on the map.
 
 ### Pictures without a window
 

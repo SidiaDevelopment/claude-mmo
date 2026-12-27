@@ -230,6 +230,13 @@ a map into a local variable is still alive.
 **Fix:** drop every `Weak` before, make new ones after. Log
 `Rc::strong_count` and `Rc::weak_count` to see which it is.
 
+### Something made of a model outside the client
+
+`character::body::PlayerModel` takes an `&Assets` and keeps its `Reader`, so
+that `Changed::touches` finds it. The editor makes an `Assets` only for loading
+it: its walking character does not follow a changed file until the map
+workspace is opened anew.
+
 ### Tip: see what a reload did
 
 `RUST_LOG=warn,mmo_client=info,scenery=info,assets=info` with `--watch`:
