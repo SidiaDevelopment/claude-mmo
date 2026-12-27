@@ -12,6 +12,7 @@ pub mod inventory;
 pub mod leaving;
 pub mod login;
 pub mod menu;
+pub mod minimap;
 pub mod performance;
 pub mod prompts;
 pub mod quests;
@@ -117,6 +118,7 @@ pub enum Dock {
     Inventory,
     Social,
     Quests,
+    Map,
 }
 
 /// Width of the frames at the left that windows leave free.
@@ -226,6 +228,7 @@ impl Panels {
             Some(Dock::Inventory) => self.inventory.show(ctx, world, actions),
             Some(Dock::Social) => self.social.show(ctx, world, social, now, actions),
             Some(Dock::Quests) => quests::show(ctx, world, actions),
+            Some(Dock::Map) => minimap::window(ctx, world, social, now, actions),
             None => {}
         }
         self.trade.show(ctx, world, now, actions);

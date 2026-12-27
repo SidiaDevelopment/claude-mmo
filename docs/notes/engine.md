@@ -159,3 +159,13 @@ The code calls them "net of light" (`water_light.rs`), so a search for "caustic"
 nothing there. They need `effect water high`, `weather clear`, a high sun (`time hour 11`) and
 water 0.2 to 1.5 m deep; most of the beach is under foam. `eye -30 1.4 62 -33 -1.6 65.5 55`
 in the town shows them. The sea stands still in scripts, so waiting for less foam does not help.
+
+### Look at the picture of the minimap without the game
+
+`MMO_CHARTS=FOLDER cargo test -p scenery chart -- --ignored --nocapture` writes
+one `.ppm` for each map and prints how long it took.
+
+### `ground::covers` goes below 0 and above 1
+
+The shader of the ground finds the edge between two covers in it. Whoever mixes
+colours with it has to clamp it first, or grass turns black and cobbles pink.

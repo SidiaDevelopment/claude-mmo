@@ -246,10 +246,28 @@
       ]
     },
     {
-      "name": "tracker",
+      "name": "minimap",
       "anchor": "top_right",
       "attach": {
         "element": "place",
+        "point": "bottom_right"
+      },
+      "offset": [
+        0.0,
+        10.0
+      ],
+      "size": [
+        250.0,
+        250.0
+      ],
+      "type": "game_part",
+      "part": "minimap"
+    },
+    {
+      "name": "tracker",
+      "anchor": "top_right",
+      "attach": {
+        "element": "minimap",
         "point": "bottom_right"
       },
       "offset": [

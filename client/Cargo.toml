@@ -26,6 +26,7 @@ gamedata.workspace = true
 ids.workspace = true
 story.workspace = true
 collision.workspace = true
+worldclock.workspace = true
 # Effects from assets/vfx.
 vfx.workspace = true
 # For the pretend server of `--showcase`.

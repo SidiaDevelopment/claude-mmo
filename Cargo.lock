@@ -808,6 +808,7 @@ dependencies = [
  "uuid",
  "vfs",
  "vfx",
+ "worldclock",
 ]
 
 [[package]]

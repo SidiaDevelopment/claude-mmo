@@ -1241,6 +1241,7 @@ impl InGame {
             (KeyCode::KeyI, Dock::Inventory),
             (KeyCode::KeyO, Dock::Social),
             (KeyCode::KeyL, Dock::Quests),
+            (KeyCode::KeyN, Dock::Map),
             (KeyCode::KeyH, Dock::Help),
         ] {
             if controls.pressed(key) {

@@ -422,6 +422,14 @@ script! {
 }
 
 script! {
+    /// The whole map where the character is.
+    pub struct Map = "map" at "Window/MapView",
+        "The whole map where the character is" {
+        close: Button, "Closes the window";
+    }
+}
+
+script! {
     /// The menu of the game.
     pub struct Menu = "menu" at "Menu/MenuView",
         "The menu of the game" {
@@ -513,6 +521,7 @@ pub const SCRIPTS: &[Script] = &[
     Invitation::SCRIPT,
     Leaving::SCRIPT,
     Login::SCRIPT,
+    Map::SCRIPT,
     Menu::SCRIPT,
     Options::SCRIPT,
     Quests::SCRIPT,

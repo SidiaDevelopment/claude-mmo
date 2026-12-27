@@ -16,7 +16,7 @@ use super::chat;
 use super::icons::Glyph;
 use super::menu::Page;
 use super::social::whereabouts;
-use super::{icons, leaving, theme, tracker, window, Action, Dock};
+use super::{icons, leaving, minimap, theme, tracker, window, Action, Dock};
 use crate::client::whisper_to;
 use crate::game::entities::{Entity, Kind};
 use crate::game::inventory::Potion;
@@ -98,7 +98,11 @@ pub fn show(
             tracker::news(ctx, world, now, place.rect.center().x, top, 900.0);
         }
     }
-    // The windows at the right edge need its place.
+    // The windows at the right edge need the place of both.
+    let place = drawn.part("minimap").filter(|_| status.dock.is_none());
+    if let Some(place) = place {
+        minimap::show(ctx, world, social, place, now);
+    }
     let place = drawn.part("tracker").filter(|_| status.quests);
     if let Some(place) = place.filter(|_| status.dock.is_none()) {
         tracker::show(ctx, world, place);
@@ -461,6 +465,7 @@ fn action_bar(
                             ("I", Glyph::Bag, "Inventory", Dock::Inventory),
                             ("O", Glyph::People, "Friends, party, guild", Dock::Social),
                             ("L", Glyph::Book, "Quests", Dock::Quests),
+                            ("N", Glyph::Map, "Map", Dock::Map),
                         ] {
                             let look = Look {
                                 glyph: Some(glyph),

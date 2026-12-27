@@ -502,7 +502,7 @@
             32.0
           ],
           "type": "text",
-          "text": "L",
+          "text": "L N",
           "text_size": 16.5,
           "color": "gold",
           "font": "body",
@@ -521,7 +521,7 @@
             32.0
           ],
           "type": "text",
-          "text": "Quests",
+          "text": "Quests; map",
           "text_size": 16.5,
           "color": "text",
           "font": "body",

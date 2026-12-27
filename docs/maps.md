@@ -153,6 +153,14 @@ weather (`weather`), the number that everything left to chance follows from
 forest surrounds it. A new map gets a sensible default and looks like a
 place at once. Renaming a map changes nothing of its look.
 
+### Minimap
+
+Its picture is worked out from the map when the client enters it
+(`crates/scenery/src/chart.rs`), so nothing has to be drawn or saved for a new
+map. What a thing looks like there follows from the `category` of its component
+and from what it blocks: `buildings` higher than 3.4 m get a roof, `plants` a
+crown, `bare` is what a roof covers.
+
 ### Ground cover that stays worked out
 
 Grass, the far ground and trees beyond the edge of the map stay rules of

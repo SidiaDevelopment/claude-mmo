@@ -110,7 +110,7 @@ fn named(data: &GameData, place: Place) -> &str {
     name.map_or("the place", String::as_str)
 }
 
-fn objective(data: &GameData, objective: &Objective, count: u16) -> ObjectiveView {
+pub(super) fn objective(data: &GameData, objective: &Objective, count: u16) -> ObjectiveView {
     let name = |name: Option<&String>| name.cloned().unwrap_or_else(|| "something unknown".into());
     let (what, counted) = match objective.target {
         Target::Kill(id) => (name(data.monsters.get(id).map(|m| &m.name)), true),
@@ -165,7 +165,7 @@ impl World {
         story.map_or_else(|| "Unknown quest".into(), |s| s.name.clone())
     }
 
-    fn stage_of(story: &Story, state: &QuestState) -> Option<Stage> {
+    pub(super) fn stage_of(story: &Story, state: &QuestState) -> Option<Stage> {
         story.stage(NodeId(state.stage?)).cloned()
     }
 

@@ -64,3 +64,9 @@ without starting Blender (`-B` leaves no `__pycache__` in the repository).
 
 `MMO_SILENT=1` for every run of the client, the editor, the demo and the
 tests. Scripted runs are hidden; never `--show`.
+
+### Cropping or converting a picture
+
+Python here may have no Pillow, and `ffmpeg` may not be on the path. In PowerShell,
+`Add-Type -AssemblyName System.Drawing` with `Bitmap` and
+`Graphics.DrawImage(image, to, from, 'Pixel')` cuts a piece out of a screenshot.

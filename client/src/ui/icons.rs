@@ -233,6 +233,8 @@ pub enum Glyph {
     People,
     /// An open book.
     Book,
+    /// A folded sheet with a way on it.
+    Map,
 }
 
 /// The colour behind a glyph, at the bottom of its slot.
@@ -243,7 +245,7 @@ pub fn glyph_tint(glyph: Glyph) -> Color32 {
         Glyph::Bolt => 0x6a3414,
         Glyph::Whirl => 0x1f5350,
         Glyph::Heal => 0x24552c,
-        Glyph::Bag | Glyph::People | Glyph::Book => 0x40382c,
+        Glyph::Bag | Glyph::People | Glyph::Book | Glyph::Map => 0x40382c,
     }
     .to_be_bytes();
     Color32::from_rgb(r, g, b)
@@ -329,6 +331,24 @@ pub fn glyph(painter: &Painter, rect: Rect, glyph: Glyph, opacity: f32) {
             pen.shape((0.5, 0.3), &neck, 0x9c6a3e);
             pen.line((0.36, 0.4), (0.64, 0.4), 3.5, 0xe0c060);
             pen.line((0.5, 0.56), (0.5, 0.72), 3.0, 0x6e4a2e);
+        }
+        Glyph::Map => {
+            for (i, paper) in [0xe6d8b4, 0xcdbd92, 0xe6d8b4].into_iter().enumerate() {
+                let (left, right) = (0.1 + 0.27 * i as f32, 0.37 + 0.27 * i as f32);
+                let (from, to) = if i % 2 == 0 { (0.0, 0.08) } else { (0.08, 0.0) };
+                let fold = [
+                    (left, 0.2 + from),
+                    (right, 0.2 + to),
+                    (right, 0.74 + to),
+                    (left, 0.74 + from),
+                ];
+                pen.shape(((left + right) * 0.5, 0.5), &fold, paper);
+            }
+            for (from, to) in [((0.2, 0.68), (0.4, 0.5)), ((0.4, 0.5), (0.58, 0.58))] {
+                pen.line(from, to, 2.0, 0x84704e);
+            }
+            pen.line((0.66, 0.36), (0.78, 0.48), 3.0, 0xb03a2a);
+            pen.line((0.78, 0.36), (0.66, 0.48), 3.0, 0xb03a2a);
         }
         Glyph::Book => {
             let cover = [(0.08, 0.26), (0.92, 0.26), (0.92, 0.84), (0.08, 0.84)];

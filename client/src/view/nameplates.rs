@@ -525,7 +525,7 @@ fn draw_plate(painter: &Painter, at: Pos2, plate: &Plate) {
 }
 
 /// What somebody has for the player: each has a shape and a colour of its own.
-fn draw_mark(painter: &Painter, middle: Pos2, size: f32, mark: Mark) {
+pub fn draw_mark(painter: &Painter, middle: Pos2, size: f32, mark: Mark) {
     match mark {
         Mark::Nothing => {}
         Mark::Talk => bubble(painter, middle, size * 0.85),
@@ -547,7 +547,7 @@ fn draw_mark(painter: &Painter, middle: Pos2, size: f32, mark: Mark) {
 /// Around marks and in them.
 const INK: Color32 = Color32::from_rgb(24, 20, 14);
 /// The next step of a quest.
-const STEP: Color32 = Color32::from_rgb(122, 200, 255);
+pub const STEP: Color32 = Color32::from_rgb(122, 200, 255);
 /// Somebody who has only something to say.
 const WORDS: Color32 = Color32::from_rgb(232, 226, 210);
 

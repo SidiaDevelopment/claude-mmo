@@ -550,3 +550,15 @@ read", hold. In addition:
   runs while the player is away, and is settled when they come back.
 * Amounts of a story's exchange are fixed when it is asked for; a retry
   never asks the story again.
+
+## Goals on the minimap
+
+The client marks where the active stage sends the player
+(`client/src/game/goals.rs`): the areas, spots and objects of its objectives that
+are not met, the spawners of monsters to kill or that drop what is to be
+collected, and the people whose `talk` entries belong to the stage and move the
+quest on, or give the item. So a stage without objectives still points at
+somebody. It cannot ask the conditions of entries; as soon as somebody is in
+view, only the marks of the server count. A place that players are meant to find
+by themselves is marked as well: leave out the objective `reach` there and use
+an `on_enter` entry.

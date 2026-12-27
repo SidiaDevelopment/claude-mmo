@@ -59,6 +59,11 @@ pub const GAME_PARTS: &[GamePart] = &[
         about: "Big announcements such as a new level, and news of quests in smaller lines",
     },
     GamePart {
+        name: "minimap",
+        size: [250.0, 250.0],
+        about: "The map around the character, as a circle; only while no window is open at the right",
+    },
+    GamePart {
         name: "tracker",
         size: [320.0, 240.0],
         about: "What the active quests ask for now; grows downwards, only while no window is open at the right",

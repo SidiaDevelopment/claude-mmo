@@ -107,6 +107,7 @@ itself stays as it is until an option is changed. Unknown keys are kept. With
 | I | inventory |
 | O | friends, party, guild |
 | L | quests |
+| N | map |
 | Enter | write in the chat; Enter again sends, Esc leaves the line |
 | M | sound on / off |
 | H | show / hide the help |
@@ -128,6 +129,8 @@ Everything but moving also has a button. Walk into a portal to change the map.
   quest, a blue arrow the next step of one, a green circle with a tick its end,
   a pale speech bubble something to say. The arrow also stands over things
   to use. When somebody of the party begins a quest you may be asked to join.
+- **Map** (N): the whole map, with everything the minimap has. Who is near is
+  shown as far as the server tells of it.
 - **Another player**: click them; the frame at the top has Trade, Whisper,
   Party and Guild.
 - **Menu** (the button at the top right, or Esc when nothing is open and nobody
@@ -282,6 +285,7 @@ sounds. The editor draws its maps with it as well.
 | `turf.rs`, `turf/length.rs`, `grass.rs`, `dressing.rs`, `forest.rs` | where grass grows, how long it is there (patches, path edges, walls) and how it is drawn; the fence at the edge, plants and rocks; the trees outside |
 | `coast.rs`, `shore.rs`, `fresh_water.rs` | where the town meets the sea and what of the map is land; beach, pier, boats and water; streams and ponds |
 | `atmosphere.rs`, `clock.rs`, `scene_options.rs` | sky, light, fog and wind of each map; the time of day and what follows from it; which of the costlier effects are on |
+| `chart.rs` | the map from straight above as a small picture, for the minimap (`ui/minimap.rs` of the client) |
 | `lamps.rs`, `smoke.rs` | the lanterns of lamp posts and houses, found by the glowing part of their models; smoke from chimneys |
 | `weather/` | which weather it is: `schedule.rs` (which weather when, lightning, wetness; pure functions of time and map), `front.rs` (how one comes and the other goes), `mod.rs` (the numbers of each weather, what is chosen or overridden). `skies.rs` puts it into the scene, and its `change_light` is the one place where weather changes the light; `rain_cover.rs` knows the roofs. See also [WEATHER.md](../crates/engine/WEATHER.md) |
 | `props.rs`, `raycast.rs` | the models and textures that every map needs; rays against obstacles and the ground |
@@ -335,7 +339,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `walk_to_monster [KEY] [DISTANCE]` | that close to the nearest monster (1.8) |
 | `walk_to_player NAME [DISTANCE]` | that close to the player (2) |
 | `hold KEYS SECONDS` | keys such as `w` or `w,d` were held that long |
-| `press KEY` | pressed: `w a s d f e i o l m h r 1`-`9` `tab esc enter space f3 f4` (`f4` opens and closes the sky window) |
+| `press KEY` | pressed: `w a s d f e i o l m n h r 1`-`9` `tab esc enter space f3 f4` (`f4` opens and closes the sky window) |
 | `camera YAW [PITCH [DISTANCE]]` | set; yaw 0 looks along +Z, 90 along +X; the pitch goes from -20 (looking up) to 83 degrees, the distance from 3 to 25 m |
 | `camera_behind` | the camera is behind the character |
 | `camera_stage world\|body\|face` | the camera begins to glide there (0.3 s); `camera` with a distance goes back to the world |
@@ -380,7 +384,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `pickup_all` | no own drops are left in view |
 | `inventory open`, `inventory close`, `help open`, `help close` | at once |
 | `panel performance` | at once; `press f3` opens and closes it |
-| `panel help\|inventory\|social\|quests\|none`, `social friends\|party\|guild` | the window or tab is open |
+| `panel help\|inventory\|social\|quests\|map\|none`, `social friends\|party\|guild` | the window or tab is open |
 | `equip TEMPLATE`, `unequip [weapon\|head\|chest\|ring]` | the server has done it |
 | `use TEMPLATE` | the server has done it |
 | `walk_to_npc [KEY] [DISTANCE]`, `target npc`, `click npc` | there, selected |

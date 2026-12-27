@@ -173,6 +173,20 @@ pub const PANELS: &[Panel] = &[
         built_in: include_str!("../../../assets/ui/panels/dialogue.json"),
     },
     Panel {
+        name: "map",
+        about: "The whole map where the character is",
+        catalogue: Catalogue {
+            values: &[text("map.name", "Stonebridge", "Name of the map")],
+            actions: &[],
+            game_parts: &[part(
+                "map",
+                [772.0, 794.0],
+                "The map from above, with who and what is known to be there",
+            )],
+        },
+        built_in: include_str!("../../../assets/ui/panels/map.json"),
+    },
+    Panel {
         name: "quests",
         about: "The quests of the character",
         catalogue: Catalogue {

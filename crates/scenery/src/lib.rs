@@ -7,6 +7,7 @@
 
 pub mod atmosphere;
 mod beyond;
+pub mod chart;
 pub mod clock;
 pub mod coast;
 mod cobbles;

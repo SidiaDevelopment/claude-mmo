@@ -239,6 +239,7 @@ where the monsters are.
 | I | inventory and equipment (weapon, head, chest, ring) |
 | O | friends, party, guild |
 | L | quests |
+| N | map |
 | Enter | chat |
 | M | sound on / off |
 | R | respawn when dead |
@@ -247,6 +248,15 @@ where the monsters are.
 
 - **Conversations:** E, Space or Enter go on, 1 to 9 choose an answer, Esc
   leaves.
+- **Minimap:** top right, north is up, the white arrow is you. Red dots are
+  monsters, blue ones players, green ones your party, gold ones merchants;
+  rings are portals. Portals and people with something for a quest stay at the
+  rim when they are farther away. The mouse wheel over it, or + and -, zooms;
+  the mouse on a dot shows its name. N opens the whole map, with the same on it.
+- **Quest goals on both maps:** light blue areas are where to go or to hunt; a
+  blue arrow is a person, a thing to use, or the portal to the map where a quest
+  goes on. People who are not in view are marked where their day has them at
+  this hour.
 - **Quests:** what to do next stands at the right edge of the screen. When
   somebody of your party begins a quest, you may be asked to join.
 - **Menu:** options for graphics, sound and camera, and the ways out. Leaving

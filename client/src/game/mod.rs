@@ -8,6 +8,7 @@
 pub mod cues;
 pub mod effects;
 pub mod entities;
+pub mod goals;
 mod intents;
 pub mod interpolation;
 pub mod inventory;
