@@ -50,6 +50,7 @@
     { "n": 37, "is": "007da625-a0e8-43c7-beb8-b5f9c7303ff9", "name": "rock_tall", "at": [29.214, -6.24], "yaw": -34.544, "scale": 0.75, "group": 5, "set": { "solid": [] } },
     { "n": 38, "is": "95ed2bc4-77f9-4ca6-8c84-1ee45de30002", "name": "rock", "at": [29.263, -9.642], "yaw": -151.198, "scale": 0.5, "group": 5, "set": { "solid": [] } }
   ],
+  "groups": [],
   "walls": [],
   "spawners": [
     { "monster": "wolf", "at": [28, 22], "radius": 12, "count": 6 },

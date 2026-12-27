@@ -10,6 +10,7 @@ mod check;
 pub mod component;
 pub mod edit;
 pub mod file;
+pub mod groups;
 pub mod look;
 pub mod painted;
 pub mod pictures;

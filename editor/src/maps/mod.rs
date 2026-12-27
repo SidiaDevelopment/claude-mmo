@@ -33,6 +33,7 @@ use std::time::Instant;
 use engine::egui::{self, vec2, Align, Color32, Id, Key, Layout, Modifiers, RichText, Ui};
 use engine::{Context, Vec3};
 use gamedata::map::edit::{self, tidy, Entry, MapEdit};
+use gamedata::map::groups;
 use gamedata::map::problem::At;
 use ids::AssetId;
 use scenery::clock::TimeOfDay;
@@ -765,21 +766,18 @@ impl Maps {
             self.note = "A group needs two or more chosen instances.".to_owned();
             return;
         }
-        let edit = edit::group(&doc.map, &things);
+        let edit = groups::group(&doc.map, &things, &doc.spots(), doc.inside);
         self.change_or_say(edit);
         self.note = format!("{} instances are one group now.", things.len());
-        if let Some(doc) = self.doc_mut() {
-            doc.inside = None;
-        }
     }
 
     fn ungroup(&mut self) {
         let Some(doc) = self.doc() else {
             return;
         };
-        let edit = edit::ungroup(&doc.map, &doc.things());
+        let edit = groups::ungroup(&doc.map, &doc.things(), doc.inside);
         self.change_or_say(edit);
-        self.note = "They are not in a group any more.".to_owned();
+        self.note = "The group was taken apart.".to_owned();
     }
 
     pub fn run(&mut self, command: &Command) {
@@ -1098,9 +1096,8 @@ impl Maps {
         match doc.inside.take() {
             // Out of the group: all of it is chosen again.
             Some(group) => {
-                let things = doc.map.things.iter().filter(|t| t.group == Some(group));
-                let things = things.map(|t| Item::Of(At::Thing(t.n))).collect();
-                doc.choose(things);
+                doc.choose(acts::all_in(&doc.map, group));
+                doc.inside = doc.map.group(group).and_then(|group| group.within);
             }
             None => doc.choose(Vec::new()),
         }

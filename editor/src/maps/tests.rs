@@ -972,3 +972,59 @@ fn a_map_without_painted_ground_gets_it_by_hand() {
     assert!(!window.file("meadow.surface.png").exists());
     GameData::load(&window.folder.path).unwrap();
 }
+
+#[test]
+fn a_house_takes_its_garden_along() {
+    let mut window = Window::new("garden", "town");
+    // The herb woman's cottage, a fence of her garden, and the spot at her herbs.
+    let (house, fence) = (12, 322);
+    let garden = window.thing(fence).group;
+    assert_ne!(window.thing(house).group, garden);
+    let herbs = |window: &Window| {
+        let map = &window.doc().map;
+        map.spots.iter().find(|s| s.key == "herb_bed").unwrap().at
+    };
+    window.look(window.thing(house).at, 40.0);
+    window.click(window.at(window.thing(house).at));
+    let whole = window.doc().things();
+    assert!(whole.contains(&house) && whole.contains(&fence) && whole.len() > 45);
+    let middle = window.maps.middle_of_chosen().unwrap();
+    let to = [middle[0] - 2.0, middle[1] + 2.0];
+    let (grip, was) = (window.maps.grip(Handle::Ground), herbs(&window).unwrap());
+    let (before, beside) = (window.thing(house).at, window.thing(fence).at);
+    window.drag(grip, grip + (window.at(to) - window.at(middle)));
+    let by = |from: [f32; 2], to: [f32; 2]| [0, 1].map(|i| to[i] - from[i]);
+    let moved = by(before, window.thing(house).at);
+    assert!(moved[0] < -1.0 && moved[1] > 1.0, "{moved:?}");
+    for (from, to) in [
+        (beside, window.thing(fence).at),
+        (was, herbs(&window).unwrap()),
+    ] {
+        let along = by(from, to);
+        assert!((0..2).all(|i| (along[i] - moved[i]).abs() < 1e-2));
+    }
+    window.keys(Modifiers::COMMAND, Key::Z);
+    assert!(!window.doc().changed());
+
+    // A double click goes to the garden, another one to a single thing in it.
+    window.click(window.at([10.0, -10.0]));
+    let post = window.at(beside);
+    let deeper = |window: &mut Window| {
+        window.wait(10);
+        window.quick_click(post);
+        window.quick_click(post);
+        window.wait(1);
+    };
+    window.maps.doc_mut().unwrap().choose(Vec::new());
+    deeper(&mut window);
+    let inside = window.doc().things();
+    assert!(inside.contains(&fence) && inside.len() > 20, "{inside:?}");
+    assert!(!inside.contains(&house));
+    deeper(&mut window);
+    assert_eq!(window.doc().things().len(), 1);
+    // Out again step by step.
+    for expected in [inside, whole] {
+        window.key(Key::Escape);
+        assert_eq!(window.doc().things(), expected);
+    }
+}

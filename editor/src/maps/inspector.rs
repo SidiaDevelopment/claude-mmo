@@ -722,16 +722,32 @@ impl Maps {
             (0, others) => format!("{others} entries"),
             (many, others) => format!("{many} instances and {others} others"),
         });
-        let group = things.first().and_then(|thing| thing.group);
-        let one_group = group.is_some() && things.iter().all(|thing| thing.group == group);
-        if let Some(group) = group.filter(|_| one_group) {
-            about(
-                ui,
-                &format!("Group {group}. Double click one to go inside."),
-            );
-            if ui.small_button("Go inside").clicked() {
-                *wish = Some(Wish::Inside(group));
-            }
+        let inside = self.doc().and_then(|doc| doc.inside);
+        let group = things.first().and_then(|thing| map.whole(thing.n, inside));
+        let one_group = group.filter(|group| {
+            let all = map.things_in(*group);
+            all.len() == things.len() && things.iter().all(|thing| all.contains(&thing.n))
+        });
+        let mut named = None;
+        if let Some(group) = one_group {
+            ui.add_space(4.0);
+            field(ui, "Group", |ui| {
+                let old = map.group(group).and_then(|group| group.name.as_ref());
+                let mut name = old.cloned().unwrap_or_default();
+                let usual = super::tree::group_name(&self.store.base, map, group);
+                let edit = egui::TextEdit::singleline(&mut name)
+                    .hint_text(usual)
+                    .desired_width(150.0);
+                if ui.add(edit).changed() {
+                    named = Some(gamedata::map::groups::name_group(map, group, &name));
+                }
+                if ui.small_button("Go inside").clicked() {
+                    *wish = Some(Wish::Inside(group));
+                }
+            });
+        }
+        if named.is_some() {
+            return named;
         }
         tools(ui, things.len() > 1, group.is_some(), wish);
         let first = *things.first()?;

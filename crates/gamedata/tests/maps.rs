@@ -9,6 +9,7 @@ use gamedata::map::bare::follow;
 use gamedata::map::component::{Component, Components, Solid};
 use gamedata::map::edit::{self, Entry, Head, Unfit};
 use gamedata::map::file::{MapFile, Thing};
+use gamedata::map::groups;
 use gamedata::map::problem::At;
 use gamedata::map::uses::{in_stories, of_component};
 use gamedata::map::ways::Ways;
@@ -151,7 +152,9 @@ fn several_things_are_changed_together() {
     let mut map = small();
     let places = |map: &MapFile| map.things.iter().map(|t| t.at).collect::<Vec<_>>();
     let both = [1, 2];
-    edit::group(&map, &both).unwrap().apply(&mut map);
+    groups::group(&map, &both, &[], None)
+        .unwrap()
+        .apply(&mut map);
     assert_eq!(edit::with_groups(&map, &[2]), both);
     assert_eq!(edit::with_groups(&map, &[3]), [3]);
     edit::turn_things(&map, &both, 90.0)
@@ -171,7 +174,7 @@ fn several_things_are_changed_together() {
     assert_eq!(copies, [4, 5, 6].map(At::Thing));
     let group = |n| map.thing(n).unwrap().group;
     assert!(group(4) == group(5) && group(4) != group(1) && group(6).is_none());
-    edit::ungroup(&map, &[1]).unwrap().apply(&mut map);
+    groups::ungroup(&map, &[1], None).unwrap().apply(&mut map);
     assert_eq!(edit::with_groups(&map, &[2]), [2]);
     assert_eq!(
         edit::move_things(&map, &[77], [0.0; 2]),
@@ -457,4 +460,73 @@ fn grass_goes_where_things_go() {
         component.into()
     };
     assert!(follow(painted, [&lamp], [&lamp], &scene.things, &[]).is_none());
+}
+
+#[test]
+fn groups_lie_in_each_other() {
+    let mut map = small();
+    let add = |map: &mut MapFile, at| {
+        let new = Thing::new(0, map.things[0].is, "crate", at);
+        edit::add(map, Entry::Thing(new)).apply(map);
+    };
+    add(&mut map, [6.0, 6.0]);
+    add(&mut map, [7.0, 6.0]);
+    let before = map.clone();
+    // A house of 1 and 2, a garden of 3 and 4, and both together with 5.
+    groups::group(&map, &[1, 2], &[], None)
+        .unwrap()
+        .apply(&mut map);
+    groups::group(&map, &[3, 4], &[], None)
+        .unwrap()
+        .apply(&mut map);
+    groups::name_group(&map, 2, "Garden").apply(&mut map);
+    let all = [1, 2, 3, 4, 5];
+    groups::group(&map, &all, &[], None)
+        .unwrap()
+        .apply(&mut map);
+    assert_eq!(map.groups_around(map.thing(3).unwrap().group), [2, 3]);
+    assert_eq!(map.things_in(3), all);
+    assert_eq!(map.things_in(2), [3, 4]);
+    assert_eq!(edit::with_groups(&map, &[1]), all);
+    // One step farther inside at a time.
+    assert_eq!(map.whole(3, None), Some(3));
+    assert_eq!(map.whole(3, Some(3)), Some(2));
+    assert_eq!(map.whole(3, Some(2)), None);
+    assert_eq!(map.whole(5, Some(3)), None);
+    let text = map.to_text();
+    assert!(
+        text.contains(r#""in": 3"#) && text.contains(r#""name": "Garden""#),
+        "{text}"
+    );
+    assert_eq!(MapFile::parse("yard.map", &text).unwrap(), map);
+
+    // Copies lie in each other in the same way.
+    let mut copied = map.clone();
+    edit::duplicate_things(&map, &all, [0.0, 10.0])
+        .unwrap()
+        .apply(&mut copied);
+    let garden = copied.thing(8).unwrap().group.unwrap();
+    assert_eq!(copied.things_in(garden), [8, 9]);
+    assert_eq!(
+        copied.group(garden).unwrap().name.as_deref(),
+        Some("Garden")
+    );
+    assert_eq!(
+        copied.things_in(copied.whole(8, None).unwrap()),
+        [6, 7, 8, 9, 10]
+    );
+    assert_eq!(copied.things_in(3), all);
+
+    // Taken apart, those in it are left; with its last thing a group is gone.
+    groups::ungroup(&map, &all, None).unwrap().apply(&mut map);
+    assert_eq!(edit::with_groups(&map, &[3]), [3, 4]);
+    assert_eq!(map.thing(5).unwrap().group, None);
+    assert_eq!(map.groups.len(), 1);
+    groups::ungroup(&map, &[3, 4], None)
+        .unwrap()
+        .apply(&mut map);
+    groups::ungroup(&map, &[1, 2], None)
+        .unwrap()
+        .apply(&mut map);
+    assert_eq!(map, before);
 }

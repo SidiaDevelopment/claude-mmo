@@ -6,6 +6,7 @@ use ids::{AreaId, AssetId, MapId, ObjectId, PersonId, SpotId};
 use serde::{Deserialize, Serialize};
 
 use super::component::{Behaviour, Components, Solid, Sway};
+use super::groups::Group;
 use super::look::Look;
 use super::text::{is_false, is_one, is_zero, one, Fields, Page};
 use crate::{PersonKind, Pose, Shape};
@@ -82,7 +83,8 @@ pub struct Thing {
     /// Factor along its own x.
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub stretch: f32,
-    /// Things with the same number are selected and moved together.
+    /// Things with the same number are selected and moved together. More about a group is in
+    /// [`MapFile::groups`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<u32>,
     #[serde(default, skip_serializing_if = "Changes::is_empty")]
@@ -105,6 +107,16 @@ impl Thing {
             group: None,
             set: Changes::default(),
         }
+    }
+
+    /// Whether another one looks the same at the same place, in whatever group.
+    pub fn stands_like(&self, other: &Self) -> bool {
+        let group = self.group;
+        *self
+            == Self {
+                group,
+                ..other.clone()
+            }
     }
 }
 
@@ -187,6 +199,9 @@ pub struct Spot {
     pub of: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<String>,
+    /// A free one moves with the things of this group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<u32>,
     pub pose: Pose,
     /// Dry in the rain.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -296,6 +311,8 @@ pub struct MapFile {
     /// The next free number for a thing.
     pub next: u32,
     pub things: Vec<Thing>,
+    /// Only those of which there is more to say than their number.
+    pub groups: Vec<Group>,
     /// Obstacles that nobody sees.
     pub walls: Vec<Solid>,
     pub spawners: Vec<Spawner>,
@@ -334,6 +351,7 @@ impl MapFile {
             terrain: None,
             next: 1,
             things: Vec::new(),
+            groups: Vec::new(),
             walls: Vec::new(),
             spawners: Vec::new(),
             portals: Vec::new(),
@@ -365,6 +383,7 @@ impl MapFile {
             terrain: fields.optional("terrain")?,
             next: fields.required("next")?,
             things: fields.list("things", "thing")?,
+            groups: fields.list("groups", "group")?,
             walls: fields.list("walls", "wall")?,
             spawners: fields.list("spawners", "spawner")?,
             portals: fields.list("portals", "portal")?,
@@ -398,6 +417,7 @@ impl MapFile {
         }
         page.field("next", &self.next);
         page.list("things", &self.things);
+        page.list("groups", &self.groups);
         page.list("walls", &self.walls);
         page.list("spawners", &self.spawners);
         page.list("portals", &self.portals);

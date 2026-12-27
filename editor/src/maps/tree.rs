@@ -1,6 +1,6 @@
 //! The hierarchy: everything that is on the map, as a list that folds.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::hash::{Hash, Hasher};
 
 use engine::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, Sense, Ui};
@@ -81,8 +81,11 @@ fn key_of(map: &MapFile, at: At) -> String {
     key.cloned().unwrap_or_default()
 }
 
-/// The name of a group: its house, or what there is most of.
-fn group_name(base: &Base, map: &MapFile, group: u32) -> String {
+/// The name of a group: its own, or that of its house or another of its things.
+pub fn group_name(base: &Base, map: &MapFile, group: u32) -> String {
+    if let Some(name) = map.group(group).and_then(|group| group.name.as_ref()) {
+        return name.clone();
+    }
     let things = map.things.iter().filter(|thing| thing.group == Some(group));
     let first = things.min_by_key(|thing| {
         let component = base.components.get(thing.is);
@@ -122,6 +125,7 @@ impl Tree {
         }
         // The instances, each with the heading that it is under.
         struct Found {
+            n: u32,
             item: Item,
             name: String,
             about: String,
@@ -134,6 +138,7 @@ impl Tree {
             let category = component.map_or("missing", |c| c.category.as_str());
             let number = thing.n.to_string();
             fits(&[&name, &thing.name, &number, category]).then(|| Found {
+                n: thing.n,
                 item: Item::Of(At::Thing(thing.n)),
                 name,
                 about: number,
@@ -169,16 +174,33 @@ impl Tree {
             );
             if open && !self.by_category {
                 let mut groups: BTreeMap<u32, Vec<&Found>> = BTreeMap::new();
+                let numbers: HashSet<u32> = things.iter().map(|found| found.n).collect();
                 for found in &things {
                     if let Some(group) = found.group {
                         groups.entry(group).or_default().push(found);
                     }
                 }
-                for (group, found) in &groups {
-                    let name = group_name(base, map, *group);
-                    let fold = Fold::Group(*group);
-                    if head(&mut rows, fold, name, found.len(), 1) {
-                        list(&mut rows, found, 2);
+                // Those in others come after what lies there directly.
+                let mut within: BTreeMap<Option<u32>, Vec<u32>> = BTreeMap::new();
+                let all = groups.keys().flat_map(|n| map.groups_around(Some(*n)));
+                for n in all.collect::<BTreeSet<u32>>() {
+                    let outer = map.group(n).and_then(|group| group.within);
+                    within.entry(outer).or_default().push(n);
+                }
+                let below = |outer: Option<u32>, depth: usize| {
+                    let groups = within.get(&outer).into_iter().flatten().rev();
+                    groups.map(move |n| (*n, depth))
+                };
+                let mut next: Vec<(u32, usize)> = below(None, 1).collect();
+                while let Some((group, depth)) = next.pop() {
+                    let name = group_name(base, map, group);
+                    let count = map.things_in(group).into_iter();
+                    let is_found = |n: &u32| numbers.contains(n);
+                    let count = count.filter(is_found).count();
+                    if head(&mut rows, Fold::Group(group), name, count, depth) {
+                        let direct = groups.get(&group).map_or(&[][..], Vec::as_slice);
+                        list(&mut rows, direct, depth + 1);
+                        next.extend(below(Some(group), depth + 1));
                     }
                 }
             }
@@ -248,7 +270,8 @@ impl Tree {
                 let name = names::component(&store.base, thing.is, &thing.name);
                 match thing.group.filter(|_| !self.by_category) {
                     Some(group) => {
-                        self.open.insert(Fold::Group(group));
+                        let around = map.groups_around(Some(group));
+                        self.open.extend(around.into_iter().map(Fold::Group));
                     }
                     None => {
                         self.open.insert(if self.by_category {
@@ -378,12 +401,11 @@ impl Maps {
                 let on_triangle = pointer.is_some_and(|at| at.x < left);
                 // A group is chosen by its name and folds at its triangle.
                 if let (Fold::Group(group), false) = (fold, on_triangle) {
-                    let things = self.doc().map(|doc| {
-                        let things = doc.map.things.iter();
-                        let things = things.filter(|thing| thing.group == Some(*group));
-                        things.map(|t| Item::Of(At::Thing(t.n))).collect()
-                    });
+                    let things = self.doc().map(|doc| super::acts::all_in(&doc.map, *group));
                     self.choose(things.unwrap_or_default(), modifiers);
+                    if let Some(doc) = self.doc_mut() {
+                        doc.inside = doc.map.group(*group).and_then(|group| group.within);
+                    }
                     if response.double_clicked() {
                         self.frame_chosen();
                     }

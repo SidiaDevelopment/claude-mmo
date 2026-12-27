@@ -715,6 +715,11 @@ instance says where one stands. `docs/maps.md` describes the files.
   day. The hour is only for looking and is not saved.
 * **Hierarchy** at the left: all that is on the map, instances by group or by
   category. It can be searched; a click chooses, a double click also shows it.
+* **Groups** can lie in each other: a garden lies in the group of its house and
+  moves with it. A click chooses the outermost group, each double click goes one
+  group farther in, Esc one out. Ctrl+G makes a group (groups chosen as a whole
+  stay as they are in it), Ctrl+Shift+G takes the outermost apart. The inspector
+  gives it a name. Free spots can be in a group too.
 * **Components** below: all of them with small pictures. Drag one into the
   scene; a double click places it in the middle of the view. The one that is
   chosen says where it is used. **Problems** beside it: the check of all maps,

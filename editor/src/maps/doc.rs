@@ -10,6 +10,7 @@ use gamedata::map::pictures::{Patch, Pictures};
 use gamedata::map::problem::At;
 use gamedata::map::ways::Ways;
 use gamedata::map::Draft;
+use ids::SpotId;
 
 use super::camera::View;
 
@@ -307,14 +308,17 @@ impl Doc {
             Item::Of(at) => map.entry(*at).is_some(),
         });
         self.point = None;
-        let inside = self.inside;
-        if !map
-            .things
-            .iter()
-            .any(|t| t.group.is_some() && t.group == inside)
-        {
-            self.inside = None;
-        }
+        let is_there = |group: &u32| !map.things_in(*group).is_empty();
+        self.inside = self.inside.filter(is_there);
+    }
+
+    /// The chosen spots.
+    pub fn spots(&self) -> Vec<SpotId> {
+        let spots = self.chosen.iter().filter_map(|item| match item {
+            Item::Of(At::Spot(id)) => Some(*id),
+            _ => None,
+        });
+        spots.collect()
     }
 
     /// The numbers of the chosen things.

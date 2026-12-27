@@ -8,6 +8,7 @@ use gamedata::map::edit::{self, tidy, tidy_degrees, Entry, MapEdit, Unfit};
 use gamedata::map::file::{
     Area, Bridge, MapFile, Npc, Object, Portal, Spawner, Spot, Thing, Water,
 };
+use gamedata::map::groups::{Copies, Group};
 use gamedata::map::painted::Painted;
 use gamedata::map::place::{place, Placed};
 use gamedata::map::problem::At;
@@ -129,6 +130,7 @@ pub fn new_entry(store: &Store, map: &MapFile, what: New, at: Place, height: f32
                 beside: Vec::new(),
                 of: None,
                 mark: None,
+                group: None,
                 pose: Pose::Ground,
                 roof: false,
                 doing: data.activities.iter().next()?.key.clone(),
@@ -203,6 +205,8 @@ pub struct Clip {
     pub entries: Vec<Entry>,
     /// The key of the map it is from.
     map: String,
+    /// What was said about the groups there.
+    groups: Vec<Group>,
     pub middle: Place,
 }
 
@@ -218,19 +222,20 @@ impl Clip {
         (!entries.is_empty()).then(|| Self {
             middle: middle.unwrap_or_default(),
             map: map.key.clone(),
+            groups: map.groups.clone(),
             entries,
         })
     }
 
     /// Copies of it, moved by so much, with numbers, groups and keys of their own.
     pub fn paste(&self, store: &Store, map: &MapFile, by: Place) -> MapEdit {
-        let highest = map.things.iter().filter_map(|t| t.group).max();
-        let mut free_group = highest.unwrap_or(0) + 1;
-        let mut groups = BTreeMap::new();
+        let mut groups = Copies::new(map);
         let mut numbers = BTreeMap::new();
         let mut next = map.next;
+        let mut with_things = HashSet::new();
         for entry in &self.entries {
             if let Entry::Thing(thing) = entry {
+                with_things.extend(thing.group);
                 numbers.insert(thing.n, next);
                 next += 1;
             }
@@ -269,12 +274,7 @@ impl Clip {
             let fits = match &mut entry {
                 Entry::Thing(e) => {
                     e.n = numbers[&e.n];
-                    e.group = e.group.map(|group| {
-                        *groups.entry(group).or_insert_with(|| {
-                            free_group += 1;
-                            free_group - 1
-                        })
-                    });
+                    e.group = e.group.map(|group| groups.number(group));
                     true
                 }
                 Entry::Area(e) => give(&mut areas, &mut e.id, |id: AreaId| {
@@ -287,6 +287,9 @@ impl Clip {
                         })
                 }
                 Entry::Spot(e) => {
+                    // Its group is one of its own only together with things of it.
+                    let group = e.group.filter(|group| with_things.contains(group));
+                    e.group = group.map(|group| groups.number(group));
                     follow(&mut e.of)
                         && give(&mut spots, &mut e.id, |id: SpotId| {
                             e.key = key(At::Spot(id), &e.key);
@@ -301,6 +304,7 @@ impl Clip {
         }
         MapEdit {
             added,
+            groups: Some(groups.list(map, &self.groups)),
             ..MapEdit::default()
         }
     }
@@ -492,16 +496,20 @@ pub fn marks_near(stage: &Stage, at: Place, most: usize) -> Vec<Near> {
 }
 
 /// All of the group of a thing, or only itself if one is inside of that group.
-pub fn with_group(map: &MapFile, n: u32, inside: Option<u32>) -> Vec<u32> {
-    let group = map.thing(n).and_then(|thing| thing.group);
-    match group {
-        Some(group) if inside != Some(group) => {
-            let things = map.things.iter().filter(|t| t.group == Some(group));
-            things.map(|t| t.n).collect()
-        }
-        _ => vec![n],
+pub fn with_group(map: &MapFile, n: u32, inside: Option<u32>) -> Vec<Item> {
+    match map.whole(n, inside) {
+        Some(group) => all_in(map, group),
+        None => vec![Item::Of(At::Thing(n))],
     }
 }
+
+/// The things of a group, and the spots that go with it.
+pub fn all_in(map: &MapFile, group: u32) -> Vec<Item> {
+    let things = map.things_in(group).into_iter().map(At::Thing);
+    let spots = map.spots_in(group).into_iter().map(At::Spot);
+    things.chain(spots).map(Item::Of).collect()
+}
+
 /// The painted ground after some of the things of a map were changed. None: it is the same.
 pub fn grass_after(
     painted: &Painted,
@@ -516,7 +524,8 @@ pub fn grass_after(
     fn changed<'a>(of: &'a MapFile, than: &MapFile) -> Vec<&'a Thing> {
         let others: HashMap<u32, &Thing> = than.things.iter().map(|t| (t.n, t)).collect();
         let things = of.things.iter();
-        things.filter(|t| others.get(&t.n) != Some(t)).collect()
+        let same = |t: &Thing| others.get(&t.n).is_some_and(|other| other.stands_like(t));
+        things.filter(|t| !same(t)).collect()
     }
     let (old, new) = (placed(&changed(was, is)), placed(&changed(is, was)));
     let all = placed(&is.things.iter().collect::<Vec<_>>());

@@ -87,7 +87,8 @@ fn beside(store: &Store, old: &MapFile, new: &MapFile) -> Vec<Area> {
     if old.things != new.things {
         let mut add = |list: &[Thing], others: &[Thing]| {
             let others: HashMap<u32, &Thing> = others.iter().map(|t| (t.n, t)).collect();
-            let changed = list.iter().filter(|t| others.get(&t.n) != Some(t));
+            let same = |t: &Thing| others.get(&t.n).is_some_and(|other| other.stands_like(t));
+            let changed = list.iter().filter(|t| !same(t));
             for placed in changed.flat_map(|thing| place(thing, components, None)) {
                 areas.extend(placed.bare().map(|obstacle| match obstacle {
                     Obstacle::Box {

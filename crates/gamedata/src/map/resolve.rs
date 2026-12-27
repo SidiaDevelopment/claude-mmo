@@ -251,6 +251,13 @@ impl Builder<'_> {
             let entry = format!("thing {n} ({})", thing.name);
             self.report.add(At::Thing(n), entry, problem);
         }
+        let mut described = HashSet::new();
+        let twice = file.groups.iter().filter(|g| !described.insert(g.n));
+        let twice = twice.map(|group| (group.n, "it is described twice"));
+        let circles = super::groups::circles(&file.groups).into_iter();
+        for (n, problem) in twice.chain(circles.map(|n| (n, "it lies in itself"))) {
+            self.report.add(At::Map, format!("group {n}"), problem);
+        }
     }
 
     fn spawners(&mut self) -> Vec<Spawner> {

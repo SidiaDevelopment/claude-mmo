@@ -645,12 +645,13 @@ impl Maps {
         };
         let items = match found {
             Some(Item::Of(At::Thing(n))) => {
-                let group = doc.map.thing(n).and_then(|thing| thing.group);
-                if group != doc.inside {
-                    doc.inside = None;
-                }
-                let things = acts::with_group(&doc.map, n, doc.inside);
-                things.into_iter().map(|n| Item::Of(At::Thing(n))).collect()
+                // Out as far as that lies in the same group.
+                let around = doc
+                    .map
+                    .groups_around(doc.map.thing(n).and_then(|t| t.group));
+                let inside = doc.map.groups_around(doc.inside).into_iter();
+                doc.inside = inside.into_iter().find(|group| around.contains(group));
+                acts::with_group(&doc.map, n, doc.inside)
             }
             Some(item) => vec![item],
             None => {
@@ -691,11 +692,10 @@ impl Maps {
         let Some((hit, doc)) = hit.zip(self.doc_mut()) else {
             return;
         };
-        let group = doc.map.thing(hit.thing).and_then(|thing| thing.group);
-        if group.is_some() {
-            doc.inside = group;
-            doc.choose(vec![Item::Of(At::Thing(hit.thing))]);
-            self.note = "Inside of the group: one at a time. Esc goes out again.".to_owned();
+        if let Some(group) = doc.map.whole(hit.thing, doc.inside) {
+            doc.inside = Some(group);
+            doc.choose(acts::with_group(&doc.map, hit.thing, doc.inside));
+            self.note = "Inside of the group. Esc goes out again.".to_owned();
         }
     }
 
@@ -715,8 +715,7 @@ impl Maps {
             if known.contains(&Item::Of(At::Thing(n))) {
                 continue;
             }
-            for n in acts::with_group(&doc.map, n, doc.inside) {
-                let item = Item::Of(At::Thing(n));
+            for item in acts::with_group(&doc.map, n, doc.inside) {
                 if known.insert(item) {
                     items.push(item);
                 }

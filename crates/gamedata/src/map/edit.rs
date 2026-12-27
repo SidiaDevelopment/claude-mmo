@@ -1,7 +1,7 @@
 //! What an editor does with a map: nothing here touches the file; what changes something
 //! returns a [`MapEdit`], to be applied as one step of the history.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use ids::Id;
 
@@ -10,6 +10,7 @@ use super::file::{
     Area, Bridge, Ground, Home, MapFile, Npc, Object, Person, Portal, Spawn, Spawner, Spot, Thing,
     Water,
 };
+use super::groups::{Copies, Group};
 use super::look::Look;
 use super::problem::At;
 use crate::people::HOME;
@@ -67,6 +68,8 @@ pub struct MapEdit {
     /// objects are for `retired.toml`, as they belong to all maps.
     pub removed: Vec<At>,
     pub head: Option<Head>,
+    /// What is said about groups. Those that are empty afterwards go by themselves.
+    pub groups: Option<Vec<Group>>,
 }
 
 /// Why something is not possible, in words for whoever asked for it.
@@ -120,10 +123,13 @@ impl MapEdit {
         for at in removed.into_iter().rev() {
             map.take(at);
         }
-        self.added
-            .into_iter()
-            .map(|entry| map.push(entry))
-            .collect()
+        let added = self.added.into_iter();
+        let added = added.map(|entry| map.push(entry)).collect();
+        if let Some(groups) = self.groups {
+            map.groups = groups;
+        }
+        map.tidy_groups();
+        added
     }
 }
 
@@ -305,18 +311,10 @@ pub fn change_head(head: Head) -> MapEdit {
 
 /// These things and all that are in a group with one of them.
 pub fn with_groups(map: &MapFile, things: &[u32]) -> Vec<u32> {
-    let chosen = |t: &&Thing| things.contains(&t.n);
-    let groups: BTreeSet<u32> = map
-        .things
-        .iter()
-        .filter(chosen)
-        .filter_map(|t| t.group)
-        .collect();
-    let all = map.things.iter().filter(|t| {
-        let in_group = t.group.is_some_and(|g| groups.contains(&g));
-        in_group || things.contains(&t.n)
-    });
-    all.map(|t| t.n).collect()
+    let groups: BTreeSet<u32> = things.iter().filter_map(|n| map.whole(*n, None)).collect();
+    let mut all: BTreeSet<u32> = things.iter().copied().collect();
+    all.extend(groups.into_iter().flat_map(|group| map.things_in(group)));
+    all.into_iter().collect()
 }
 
 /// Changes several things in the same way.
@@ -380,39 +378,20 @@ pub fn middle(map: &MapFile, things: &[u32]) -> Option<[f32; 2]> {
 /// Copies of things beside them, with numbers and groups of their own. Spots stay with the
 /// originals.
 pub fn duplicate_things(map: &MapFile, things: &[u32], by: [f32; 2]) -> Result<MapEdit, Unfit> {
-    let mut free_group = next_group(map);
-    let mut groups = BTreeMap::new();
+    let mut groups = Copies::new(map);
     let copies = things.iter().zip(map.next..).map(|(n, number)| {
         let mut copy = map.thing(*n).ok_or(Unfit::Missing)?.clone();
         copy.n = number;
         copy.at = [0, 1].map(|i| tidy(copy.at[i] + by[i]));
-        copy.group = copy.group.map(|group| {
-            *groups.entry(group).or_insert_with(|| {
-                free_group += 1;
-                free_group - 1
-            })
-        });
+        copy.group = copy.group.map(|group| groups.number(group));
         Ok(Entry::Thing(copy))
     });
+    let added = copies.collect::<Result<_, _>>()?;
     Ok(MapEdit {
-        added: copies.collect::<Result<_, _>>()?,
+        added,
+        groups: Some(groups.list(map, &map.groups)),
         ..MapEdit::default()
     })
-}
-
-fn next_group(map: &MapFile) -> u32 {
-    let highest = map.things.iter().filter_map(|t| t.group).max();
-    highest.unwrap_or(0).saturating_add(1)
-}
-
-/// Makes one group of things, and takes them out of others.
-pub fn group(map: &MapFile, things: &[u32]) -> Result<MapEdit, Unfit> {
-    let group = next_group(map);
-    change_things(map, things, |thing| thing.group = Some(group))
-}
-
-pub fn ungroup(map: &MapFile, things: &[u32]) -> Result<MapEdit, Unfit> {
-    change_things(map, things, |thing| thing.group = None)
 }
 
 /// Which entries of the map need this one: the spots, homes and objects of a thing, and

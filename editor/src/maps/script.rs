@@ -418,8 +418,7 @@ impl Maps {
             }),
             Act::Group(n) => {
                 if let Some(doc) = self.doc_mut() {
-                    let things = super::acts::with_group(&doc.map, n, None);
-                    doc.choose(things.into_iter().map(|n| Item::Of(At::Thing(n))).collect());
+                    doc.choose(super::acts::with_group(&doc.map, n, None));
                 }
                 self.tree.reveal = Some(Item::Of(At::Thing(n)));
             }

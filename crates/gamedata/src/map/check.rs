@@ -196,8 +196,12 @@ fn overlaps(file: &MapFile, map: &MapDef, report: &mut Report) {
         .zip(owners)
         .filter_map(|(obstacle, owner)| Some(((*owner)?, Outline::of(obstacle))))
         .collect();
-    let groups: std::collections::HashMap<u32, Option<u32>> =
-        file.things.iter().map(|t| (t.n, t.group)).collect();
+    let outermost = |group| file.groups_around(group).last().copied();
+    let groups: std::collections::HashMap<u32, Option<u32>> = file
+        .things
+        .iter()
+        .map(|t| (t.n, outermost(t.group)))
+        .collect();
     let group = |n: &u32| groups.get(n).copied().flatten();
     let mut known = std::collections::BTreeSet::new();
     for (i, (a, first)) in solids.iter().enumerate() {
