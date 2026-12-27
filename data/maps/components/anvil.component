@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "d7b2247b-9761-4465-b3f1-afbf195c65a5",
+  "kind": "map",
+  "name": "anvil",
+  "category": "market",
+  "model": "models/anvil.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.28, "height": 0.86, "soft": true }
+  ],
+  "bare": [[-0.3, -0.237], [0.647, 0.196]]
+}

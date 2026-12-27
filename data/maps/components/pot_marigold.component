@@ -1,0 +1,11 @@
+{
+  "component": 1,
+  "id": "079f5f0f-38fa-4e1f-ba33-d2de1f52d1d7",
+  "kind": "map",
+  "name": "pot_marigold",
+  "category": "vessels",
+  "model": "models/pot_marigold.glb",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.213],
+  "bare": [[-0.185, -0.193], [0.163, 0.182]]
+}

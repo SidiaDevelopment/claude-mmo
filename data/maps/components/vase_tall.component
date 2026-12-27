@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "a57f3307-4c4b-40b9-9ae5-d68710712885",
+  "kind": "map",
+  "name": "vase_tall",
+  "category": "vessels",
+  "model": "models/vase_tall.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.27, "height": 1.05, "soft": true }
+  ],
+  "bare": [[-0.214, -0.214], [0.214, 0.214]]
+}

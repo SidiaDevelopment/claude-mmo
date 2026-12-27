@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "fd86840f-5847-41c2-9b7c-0d71b95b19eb",
+  "kind": "map",
+  "name": "boat_trailer",
+  "category": "harbour",
+  "model": "models/boat_trailer.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, -0.05], "half": [1.02, 1.45], "height": 0.884 }
+  ],
+  "bare": [[-0.992, -1.391], [0.992, 2.501]]
+}

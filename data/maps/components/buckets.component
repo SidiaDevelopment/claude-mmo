@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "b6f1bcc2-17fb-43f0-a0d2-852638921892",
+  "kind": "map",
+  "name": "buckets",
+  "category": "vessels",
+  "model": "models/buckets.glb",
+  "mount": "ground",
+  "bare": [[-0.098, -0.155], [0.47, 0.524]]
+}

@@ -8,9 +8,9 @@ use std::rc::Rc;
 use engine::egui::{self, Align2, Color32, FontId};
 use engine::{Camera, Context, Vec3};
 use gamedata::{GameData, MapDef};
+use scenery::grass::GrassOptions;
+use scenery::scene::Scenery;
 
-use super::grass::GrassOptions;
-use super::scenery::{Scenery, Shared};
 use crate::ui::theme;
 
 /// Radians per second.
@@ -78,6 +78,11 @@ impl Backdrop {
         }
     }
 
+    /// The scenery that is shown, for whoever changes it where it is.
+    pub fn scenery_mut(&mut self) -> &mut Option<Rc<Scenery>> {
+        &mut self.scenery
+    }
+
     /// The file for a picture of the map alone, if this is the moment to take
     /// one: the frame is then to be drawn with [`Self::show_alone`] and without
     /// anything else. Ask when the forms change anyway.
@@ -91,13 +96,13 @@ impl Backdrop {
     }
 
     /// The map as at the beginning of the flight, and nothing in front of it.
-    pub fn show_alone(&self, ctx: &mut Context, shared: &Shared, grass: GrassOptions) {
-        self.draw(ctx, shared, grass, BEGIN);
+    pub fn show_alone(&self, ctx: &mut Context, grass: GrassOptions) {
+        self.draw(ctx, grass, BEGIN);
     }
 
-    pub fn show(&self, ctx: &mut Context, shared: &Shared, grass: GrassOptions) {
+    pub fn show(&self, ctx: &mut Context, grass: GrassOptions) {
         let passed = ctx.elapsed() - self.since;
-        self.draw(ctx, shared, grass, BEGIN + passed * TURN);
+        self.draw(ctx, grass, BEGIN + passed * TURN);
         let size = ctx.viewport();
         let egui = ctx.egui();
         let painter = egui.layer_painter(egui::LayerId::background());
@@ -131,13 +136,13 @@ impl Backdrop {
         }
     }
 
-    fn draw(&self, ctx: &mut Context, shared: &Shared, grass: GrassOptions, angle: f64) {
+    fn draw(&self, ctx: &mut Context, grass: GrassOptions, angle: f64) {
         let angle = angle.rem_euclid(std::f64::consts::TAU) as f32;
         let offset = Vec3::new(angle.sin() * 26.0, 9.0, angle.cos() * 26.0);
         ctx.set_camera(Camera::look_at(self.center + offset, self.center));
         if let Some(scenery) = &self.scenery {
             let time = ctx.elapsed();
-            scenery.draw(ctx, shared, self.center, grass, time);
+            scenery.draw(ctx, self.center, grass, time);
         }
     }
 }
@@ -161,7 +166,7 @@ fn covering(picture: egui::Vec2, window: egui::Vec2) -> egui::Rect {
 /// A picture that cannot be read is as good as none.
 fn last_picture(egui: &egui::Context, file: &std::path::Path) -> Option<egui::TextureHandle> {
     let bytes = std::fs::read(file).ok()?;
-    let (width, height, pixels) = crate::assets::decode_png(&bytes)
+    let (width, height, pixels) = assets::decode_png(&bytes)
         .inspect_err(|error| tracing::warn!("{}: {error:#}", file.display()))
         .ok()?;
     let mut size = [width as usize, height as usize];

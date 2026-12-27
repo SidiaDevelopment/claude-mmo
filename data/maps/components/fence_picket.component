@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "id": "4273ae39-fcfd-4e58-bff7-3e414b607c2e",
+  "kind": "map",
+  "name": "fence_picket",
+  "category": "fences",
+  "model": "models/fence_picket.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [1, 0], "half": [1.08, 0.08], "height": 1.11 }
+  ]
+}

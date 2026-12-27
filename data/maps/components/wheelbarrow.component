@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "85de5c12-c850-4730-a0ae-5d5284a82328",
+  "kind": "map",
+  "name": "wheelbarrow",
+  "category": "carts",
+  "model": "models/wheelbarrow.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0.175], "half": [0.36, 0.775], "height": 0.7 }
+  ],
+  "bare": [[-0.3, -0.863], [0.3, 0.882]]
+}

@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use engine::egui::{self, Pos2, Rect, Ui};
+use ids::AssetId;
 use interface::screen::{join, Element, Kind, Screen};
 use interface::{catalogue, Catalogue};
 use interface::{component, Component};
@@ -70,6 +71,8 @@ pub struct Editing {
     /// For a component: how big its instances are made. A screen has none.
     pub component_size: Option<[f32; 2]>,
     saved_size: Option<[f32; 2]>,
+    /// Which component it is; a screen is none.
+    component_id: Option<AssetId>,
 }
 
 impl Editing {
@@ -90,6 +93,7 @@ impl Editing {
             tab: Tab::Element,
             component_size: None,
             saved_size: None,
+            component_id: None,
         }
     }
 
@@ -98,6 +102,7 @@ impl Editing {
         let mut editing = Self::new(component.screen());
         editing.component_size = Some(component.size);
         editing.saved_size = Some(component.size);
+        editing.component_id = Some(component.id);
         editing
     }
 
@@ -105,7 +110,10 @@ impl Editing {
     pub fn component(&self) -> Option<Component> {
         let size = self.component_size?;
         let screen = &self.doc.screen;
-        Some(Component::new(&screen.name, size, screen.elements.clone()))
+        Some(Component {
+            id: self.component_id?,
+            ..Component::new(&screen.name, size, screen.elements.clone())
+        })
     }
 
     pub fn changed(&self) -> bool {
@@ -119,29 +127,28 @@ impl Editing {
 
     /// The screen with the elements of its components in its instances.
     pub fn shown(&self, shared: &Shared) -> Screen {
-        component::expand(&self.doc.screen, &mut |name| {
-            shared.components.get(name).cloned()
+        component::expand(&self.doc.screen, &mut |id| {
+            shared.components.get(&id).cloned()
         })
     }
 
     /// Adds an instance of a component, with its middle at `at` on the screen.
-    pub fn instance(&mut self, name: &str, at: Option<Pos2>, shared: &mut Shared) {
-        let Some(component) = shared.components.get(name).cloned() else {
-            shared.note = format!("There is no component \"{name}\".");
+    pub fn instance(&mut self, id: AssetId, at: Option<Pos2>, shared: &mut Shared) {
+        let Some(component) = shared.components.get(&id).cloned() else {
+            shared.note = "This component cannot be used.".to_owned();
             return;
         };
-        let inside = |component: &Component| {
-            component::used(&component.screen()).contains(&self.doc.screen.name)
+        let name = &component.name;
+        let inside = |component: &Component, own| {
+            let uses = component::uses(&component.screen());
+            component.id == own || uses.iter().any(|u| u.component == own)
         };
-        if self.component_size.is_some() && (name == self.doc.screen.name || inside(&component)) {
+        if self.component_id.is_some_and(|own| inside(&component, own)) {
             shared.note = format!("A component cannot be in itself: {name} is or holds this one.");
             return;
         }
-        let kind = Kind::Instance {
-            component: component.name.clone(),
-            set: std::collections::BTreeMap::new(),
-        };
-        self.add(&component.name, component.size, kind, at, shared);
+        let kind = component.instance(name).kind;
+        self.add(name, component.size, kind, at, shared);
     }
 
     /// Makes a group of the chosen instance that no longer follows its component.
@@ -152,7 +159,7 @@ impl Editing {
         let Some(instance) = self.doc.screen.find(&chosen) else {
             return;
         };
-        let read = &mut |name: &str| shared.components.get(name).cloned();
+        let read = &mut |id| shared.components.get(&id).cloned();
         let Some(mut group) = component::unpacked(instance, read) else {
             shared.note = "Only an instance whose component is there can be unpacked.".to_owned();
             return;
@@ -262,7 +269,7 @@ impl Editing {
                 let chosen = self.doc.selected.as_deref();
                 let chosen = chosen.and_then(|c| self.doc.screen.find(c));
                 if let Some(Kind::Instance { component, .. }) = chosen.map(|e| &e.kind) {
-                    shared.want = Some(Want::Open(component.clone()));
+                    shared.want = Some(Want::Open(*component));
                 }
             }
         }

@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "id": "e37496bb-2e82-4bb9-8763-f671eb5d03f2",
+  "kind": "map",
+  "name": "wall_dry",
+  "category": "fences",
+  "model": "models/wall_dry.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [1, 0], "half": [1.28, 0.28], "height": 0.997 }
+  ]
+}

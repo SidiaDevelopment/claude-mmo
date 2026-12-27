@@ -7,7 +7,6 @@
 //! they differ in the last digit between platforms.
 
 use std::fmt;
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -37,41 +36,6 @@ impl TerrainConfig {
     pub(crate) fn is_valid(&self) -> bool {
         (1.0..=85.0).contains(&self.max_slope_degrees)
             && (0.0..=1000.0).contains(&self.wading_depth)
-    }
-}
-
-/// `[terrain]` in a map file.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct TerrainFile {
-    /// A 16-bit grey PNG next to the map file.
-    heights: String,
-    /// Where its first and its last pixel lie, [x, z].
-    min: [f32; 2],
-    max: [f32; 2],
-    /// The heights of black and white, in metres.
-    height_min: f32,
-    height_max: f32,
-    /// The height of calm water; none if there is no water to wade into.
-    #[serde(default)]
-    water_level: Option<f32>,
-}
-
-impl TerrainFile {
-    pub(crate) fn load(&self, maps_dir: &Path, rules: &TerrainConfig) -> Result<Terrain, String> {
-        let name = Path::new(&self.heights);
-        if name.file_name() != Some(name.as_os_str()) {
-            return Err("heights must be the name of a file next to the map file".into());
-        }
-        let png = std::fs::read(maps_dir.join(name))
-            .map_err(|e| format!("cannot read {}: {e}", self.heights))?;
-        let heights =
-            Heightfield::from_png(&png, self.min, self.max, [self.height_min, self.height_max])
-                .map_err(|e| format!("{}: {e}", self.heights))?;
-        if !self.water_level.is_none_or(f32::is_finite) {
-            return Err("water_level must be a number".into());
-        }
-        Ok(Terrain::new(heights, self.water_level, rules))
     }
 }
 
@@ -161,10 +125,30 @@ impl Heightfield {
             .as_chunks::<2>()
             .0
             .iter()
-            .map(|b| f32::from(u16::from_be_bytes(*b)) / 65535.0)
-            .map(|part| range[0] + part * (range[1] - range[0]))
+            .map(|b| height_of(u16::from_be_bytes(*b), range))
             .collect();
         Self::new(min, max, size, heights)
+    }
+
+    /// As [`Self::from_png`] reads it. Heights beyond the range are at its end.
+    pub fn to_png(&self, range: [f32; 2]) -> Result<Vec<u8>, String> {
+        let steps = self.heights.iter().map(|height| step(*height, range));
+        let bytes: Vec<u8> = steps.flat_map(u16::to_be_bytes).collect();
+        crate::map::painted::png(
+            self.size,
+            png::ColorType::Grayscale,
+            png::BitDepth::Sixteen,
+            &bytes,
+        )
+    }
+
+    /// Another height for one of the samples, as a picture with this range can hold it.
+    pub fn set(&mut self, index: usize, height: f32, range: [f32; 2]) {
+        self.heights[index] = rounded(height, range);
+    }
+
+    pub(crate) fn samples_mut(&mut self) -> &mut [f32] {
+        &mut self.heights
     }
 
     /// The rectangle with samples: [x, z] of its corners.
@@ -175,6 +159,11 @@ impl Heightfield {
     /// Samples along x and z.
     pub fn size(&self) -> [usize; 2] {
         self.size
+    }
+
+    /// All heights, rows along x, the first one at the smallest z.
+    pub fn samples(&self) -> &[f32] {
+        &self.heights
     }
 
     /// The height of one sample; beyond the last one that of the last.
@@ -272,6 +261,21 @@ impl Heightfield {
     }
 }
 
+/// What a number in a picture means.
+fn height_of(step: u16, range: [f32; 2]) -> f32 {
+    range[0] + f32::from(step) / 65535.0 * (range[1] - range[0])
+}
+
+/// The number that comes closest.
+fn step(height: f32, range: [f32; 2]) -> u16 {
+    ((height - range[0]) / (range[1] - range[0]) * 65535.0).round() as u16
+}
+
+/// The height that a picture with this range has for it.
+fn rounded(height: f32, range: [f32; 2]) -> f32 {
+    height_of(step(height, range), range)
+}
+
 /// Without the samples: there can be millions.
 impl fmt::Debug for Heightfield {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -310,8 +314,17 @@ impl Terrain {
         &self.heights
     }
 
+    pub fn heights_mut(&mut self) -> &mut Heightfield {
+        &mut self.heights
+    }
+
     pub fn water_level(&self) -> Option<f32> {
         self.water_level
+    }
+
+    /// How deep one can walk into the water, in metres.
+    pub fn wading_depth(&self) -> f32 {
+        self.wading_depth
     }
 
     /// The steepest ground one can walk on, as in [`Heightfield::slope_at`].

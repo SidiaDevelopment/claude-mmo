@@ -19,7 +19,10 @@ pub struct ScreenFile {
     components: Components,
     changed: Option<SystemTime>,
     looked: Instant,
-    /// Why the file could not be used the last time, if so.
+    /// Why the file could not be read the last time, if so.
+    unread: Option<String>,
+    /// Why the file or a part of it cannot be used, if so: also a component that is
+    /// missing.
     pub problem: Option<String>,
 }
 
@@ -34,10 +37,11 @@ impl ScreenFile {
             stored: built_in,
             changed: None,
             looked: Instant::now(),
+            unread: None,
             problem: None,
         };
         file.read();
-        file.screen = file.components.expand(&file.stored);
+        file.expand();
         file
     }
 
@@ -49,8 +53,14 @@ impl ScreenFile {
     /// Looks for the components in this folder instead of that of the game.
     pub fn with_components(mut self, folder: Option<PathBuf>) -> Self {
         self.components = Components::new(folder);
-        self.screen = self.components.expand(&self.stored);
+        self.expand();
         self
+    }
+
+    fn expand(&mut self) {
+        self.screen = self.components.expand(&self.stored);
+        let missing = || self.components.missing_in(&self.stored).into_iter().next();
+        self.problem = self.unread.clone().or_else(missing);
     }
 
     /// Reads the file again if it has changed. Cheap; call every frame.
@@ -69,7 +79,7 @@ impl ScreenFile {
             }
         }
         if again {
-            self.screen = self.components.expand(&self.stored);
+            self.expand();
         }
     }
 
@@ -78,7 +88,7 @@ impl ScreenFile {
             return;
         };
         self.changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-        self.problem = match load(path) {
+        self.unread = match load(path) {
             Ok(screen) => {
                 self.stored = screen;
                 None

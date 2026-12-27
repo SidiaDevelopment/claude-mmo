@@ -1,0 +1,11 @@
+{
+  "component": 1,
+  "id": "aaa9b7fe-f8cb-4463-a7ac-ef4d82225071",
+  "kind": "map",
+  "name": "pot_geranium",
+  "category": "vessels",
+  "model": "models/pot_geranium.glb",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.23],
+  "bare": [[-0.269, -0.241], [0.222, 0.246]]
+}

@@ -1,4 +1,6 @@
 {
+  "id": "53de40a9-c466-4b9b-bc29-a2816aa543c5",
+  "name": "typo",
   "description": "A test: a field with a letter too many",
   "length": 1,
   "layers": [

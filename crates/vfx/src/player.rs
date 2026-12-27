@@ -18,7 +18,7 @@ use crate::effect::{
     DimLayer, Effect, FlashLayer, LayerKind, LightLayer, Look, ParticlesLayer, Placement,
     PlumeLayer, PlumeShape, RibbonLayer, ShakeLayer, Shape, SurfaceLayer,
 };
-use crate::library::Library;
+use crate::library::{EffectRef, Library};
 use crate::parse::MOST_IN_A_BURST;
 use crate::point::{Point, Points};
 use crate::shake::{wander, Shake};
@@ -42,8 +42,8 @@ pub struct EffectId(u64);
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum PlayError {
-    #[error("there is no effect \"{0}\" (no such file, or it never was without errors)")]
-    Unknown(String),
+    #[error("there is no effect {} (no such file, or it never was without errors)", .0.id)]
+    Unknown(EffectRef),
 }
 
 /// One edge of a trail.
@@ -80,6 +80,8 @@ struct Felt {
 
 struct Instance {
     id: EffectId,
+    what: EffectRef,
+    /// What it is called, for messages.
     name: String,
     effect: Arc<Effect>,
     /// On the caller's clock.
@@ -218,7 +220,7 @@ impl Instance {
 
     /// Takes over the effect if its file was read again. `false` if it is gone.
     fn follow(&mut self, library: &Library) -> bool {
-        match library.get(&self.name) {
+        match library.get(&self.what) {
             None => false,
             Some(effect) if Arc::ptr_eq(effect, &self.effect) => true,
             Some(effect) => {
@@ -749,16 +751,19 @@ impl Player {
     pub fn play(
         &mut self,
         library: &Library,
-        name: &str,
+        what: impl Into<EffectRef>,
         points: Points,
         time: f64,
     ) -> Result<EffectId, PlayError> {
-        let effect = library.get(name);
-        let effect = effect.ok_or_else(|| PlayError::Unknown(name.to_owned()))?;
+        let what = what.into();
+        let Some(effect) = library.get(&what) else {
+            return Err(PlayError::Unknown(what));
+        };
         self.next += 1;
         let mut instance = Instance {
             id: EffectId(self.next),
-            name: name.to_owned(),
+            name: library.name(&what).unwrap_or_default(),
+            what,
             effect: Arc::clone(effect),
             began: if time.is_finite() { time } else { 0.0 },
             supplied: points,
@@ -838,10 +843,10 @@ impl Player {
         self.instances.iter().any(|instance| instance.id == id)
     }
 
-    /// The playing effects with their names.
-    pub fn playing(&self) -> impl Iterator<Item = (EffectId, &str)> {
+    /// The playing effects, and which each of them is.
+    pub fn playing(&self) -> impl Iterator<Item = (EffectId, &EffectRef)> {
         let all = self.instances.iter();
-        all.map(|instance| (instance.id, instance.name.as_str()))
+        all.map(|instance| (instance.id, &instance.what))
     }
 
     /// Seconds since the effect began, as of the last update. For one that

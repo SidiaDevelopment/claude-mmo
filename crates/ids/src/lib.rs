@@ -9,12 +9,19 @@
 //! number that nothing has, when it was decoded from a message: whoever
 //! receives one looks it up in the game data before relying on it.
 //!
+//! Assets that never reach the network or the database (components, effects,
+//! pieces of stories) have a random id instead: see [`asset`].
+//!
 //! This crate depends on no other of the workspace, so that `protocol`,
 //! `gamedata` and `rules` can all use it.
+
+pub mod asset;
 
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+
+pub use asset::AssetId;
 
 /// A number that cannot be an id of the kind: 0, negative or too large.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,11 +119,11 @@ ids! {
     NpcId, "npc";
     /// `[[skill]]` in data/skills.toml.
     SkillId, "skill";
-    /// data/maps/<key>.toml. Stored in the database.
+    /// data/maps/<key>.map. Stored in the database.
     MapId, "map";
-    /// `[[person]]` in data/maps/<map>.people.toml. Unique over all maps.
+    /// `people` in data/maps/<map>.map. Unique over all maps.
     PersonId, "person";
-    /// `[[spot]]` in data/maps/<map>.people.toml: a place where townsfolk do
+    /// `spots` in data/maps/<map>.map: a place where townsfolk do
     /// something. Unique over all maps.
     SpotId, "spot";
     /// `[[activity]]` in data/activities.toml: what somebody is doing.
@@ -124,12 +131,9 @@ ids! {
     /// data/stories/<key>.json: a node graph for talk, a quest or both. Its
     /// quest goes by the same number. Stored in the database.
     StoryId, "story";
-    /// data/stories/pieces/<key>.json: a part that several stories use. Built
-    /// into them when they are loaded, so nothing at run time knows it.
-    PieceId, "piece";
-    /// `[[area]]` in data/maps/<map>.toml. Unique over all maps.
+    /// One of `areas` in data/maps/<map>.map. Unique over all maps.
     AreaId, "area";
-    /// `[[object]]` in data/maps/<map>.toml: something that can be used.
+    /// One of `objects` in data/maps/<map>.map: something that can be used.
     /// Unique over all maps.
     ObjectId, "object";
 }

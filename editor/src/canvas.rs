@@ -37,8 +37,8 @@ pub struct Drag {
     pub rect: Rect,
 }
 
-/// A component on its way from the list to the screen.
-pub struct ComponentDrag(pub String);
+/// The file of a component on its way from the list to the screen.
+pub struct ComponentDrag(pub std::path::PathBuf);
 
 /// The reference of an element that is dragged from the list of elements.
 #[derive(Clone)]
@@ -140,7 +140,10 @@ impl Editing {
         }
         // A component that is dragged here from the list is instance where it is let go.
         if let Some(dropped) = response.dnd_release_payload::<ComponentDrag>() {
-            self.instance(&dropped.0, pointer, shared);
+            match shared.component_files.get(&dropped.0) {
+                Some(id) => self.instance(*id, pointer, shared),
+                None => shared.note = "This is not a component of the interface.".to_owned(),
+            }
         }
         self.guides.clear();
         if let (Some(drag), Some(at)) = (&self.drag, pointer) {

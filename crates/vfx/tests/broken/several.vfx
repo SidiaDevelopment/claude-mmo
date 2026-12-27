@@ -1,4 +1,6 @@
 {
+  "id": "41e8e480-c017-4c57-981f-6b30e638a9a8",
+  "name": "several",
   "description": "A test: several things wrong at once",
   "length": 2,
   "points": ["target"],

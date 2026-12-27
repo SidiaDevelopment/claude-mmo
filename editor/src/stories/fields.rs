@@ -217,7 +217,7 @@ pub fn choices(words: Words, kind: &Kind, field: Field) -> Vec<Thing> {
             .map_or_else(Vec::new, |slot| things(words, &slot)),
         (Field::Which, Kind::Piece { .. }) => {
             let pieces = facts.pieces.iter();
-            pieces.map(|p| thing(&p.key, &p.name, "")).collect()
+            pieces.map(|p| thing(p.id, &p.name, &p.key)).collect()
         }
         (Field::Which, Kind::PieceInput { .. }) => {
             let inputs = facts.piece_of(words.story).map(|piece| &piece.inputs);
@@ -298,7 +298,7 @@ pub fn choose(words: Words, kind: &mut Kind, field: Field, key: &str) {
             | Kind::Person { person: held },
         ) => key.clone_into(held),
         (Field::Which, kind @ Kind::Piece { .. }) => {
-            if let Some(piece) = words.facts.piece(key) {
+            if let Some(piece) = words.facts.piece(key.parse().ok()) {
                 *kind = other_piece(kind, piece);
             }
         }
@@ -350,7 +350,9 @@ pub fn chosen(kind: &Kind, field: Field) -> Option<String> {
             _ => None,
         },
         (Field::Thing, kind) => kind.key().map(str::to_owned),
-        (Field::Which, Kind::Piece { piece, .. }) => Some(piece.clone()),
+        (Field::Which, Kind::Piece { piece, .. }) => {
+            Some(piece.map_or_else(String::new, |id| id.to_string()))
+        }
         (Field::Which, Kind::PieceInput { input, .. }) => Some(input.to_string()),
         (Field::Op, Kind::Set { op, .. }) => {
             place(words::SET_OPS.iter().position(|other| other == op))
@@ -528,7 +530,13 @@ pub fn shown(words: Words, plain: &story::Words, kind: &Kind, field: Field) -> O
                 None if matches!(kind, Kind::PieceInput { .. }) => {
                     list("choose an input".to_owned(), true)
                 }
-                None => list(unknown(&now), true),
+                None => list(
+                    match kind {
+                        Kind::Piece { name, .. } => unknown(name),
+                        _ => unknown(&now),
+                    },
+                    true,
+                ),
             }
         }
     })
@@ -538,7 +546,7 @@ pub fn shown(words: Words, plain: &story::Words, kind: &Kind, field: Field) -> O
 fn other_piece(kind: &Kind, piece: &PieceFile) -> Kind {
     let mut kind = kind.clone();
     if let Kind::Piece { piece: used, .. } = &mut kind {
-        used.clone_from(&piece.key);
+        *used = Some(piece.id);
     }
     piece.renew(&kind).unwrap_or(kind)
 }

@@ -1,0 +1,26 @@
+{
+  "component": 1,
+  "id": "5b079f20-91b9-489c-a448-66d5f202ed7d",
+  "kind": "map",
+  "name": "tavern",
+  "category": "buildings",
+  "model": "models/tavern.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [7, 4.5], "height": 11.6 },
+    { "shape": "box", "center": [3.6, 6.3], "half": [3, 1.3], "height": 11.6 }
+  ],
+  "bare": [[-7, -4.5], [7, 7.6]],
+  "marks": [
+    { "key": "door", "kind": "door", "at": [-0.9, 5.2] },
+    { "key": "door_2", "kind": "door", "at": [-3.6, -5.2], "yaw": 180 },
+    { "key": "tavern_sweep", "kind": "work", "at": [-1.4, 5.7] },
+    { "key": "tavern_serve", "kind": "work", "at": [0.1, 6.4], "yaw": 90 },
+    { "key": "seat_1", "kind": "seat", "at": [1.512, 5.426], "beside": [[2.308, 5.371]] },
+    { "key": "seat_2", "kind": "seat", "at": [2.28, 6.816], "yaw": 180, "beside": [[1.562, 6.866]] },
+    { "key": "seat_3", "kind": "seat", "at": [4.589, 5.212], "beside": [[5.197, 5.276]] },
+    { "key": "seat_4", "kind": "seat", "at": [5.239, 6.728], "yaw": 180, "beside": [[4.448, 6.645]] },
+    { "key": "tavern_inside", "kind": "work", "at": [-0.9, 5.2], "yaw": 180 }
+  ],
+  "behaviour": "tavern"
+}

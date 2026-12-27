@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "id": "39e8d854-a9d8-4e23-a98d-ade224a99cd8",
+  "kind": "map",
+  "name": "fence_picket_corner",
+  "category": "fences",
+  "model": "models/fence_picket_corner.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.1, "height": 1.345 }
+  ]
+}

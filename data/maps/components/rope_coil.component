@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "88fa17e2-955a-42b0-a978-c6ed1f7544a2",
+  "kind": "map",
+  "name": "rope_coil",
+  "category": "harbour",
+  "model": "models/rope_coil.glb",
+  "mount": "ground",
+  "bare": [[-0.24, -0.24], [0.24, 0.24]]
+}

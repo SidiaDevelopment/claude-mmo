@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "id": "1f3d52e3-6b98-4000-8a35-f57e3b917d4b",
+  "kind": "map",
+  "name": "sign_fishmonger",
+  "category": "market",
+  "model": "models/sign_fishmonger.glb",
+  "mount": "hung"
+}

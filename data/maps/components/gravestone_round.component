@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "89951ab7-f3db-481a-8f5b-05bbc4eb8221",
+  "kind": "map",
+  "name": "gravestone_round",
+  "category": "buildings",
+  "model": "models/gravestone_round.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [0.36, 0.3], "height": 0.947 }
+  ],
+  "bare": [[-0.36, -0.3], [0.36, 0.3]]
+}

@@ -1,22 +1,24 @@
-//! The format of `data/stories/pieces/<key>.json`: a part that several stories
-//! use, with inputs for what is different each time.
+//! The format of the files in `data/stories/pieces` and the folders in it: a part that
+//! several stories use, with inputs for what is different each time. Stories name it by
+//! its id; what it and its file are called is only for people.
 
 use std::collections::BTreeSet;
 
-use ids::PieceId;
+use ids::asset::refresh_label;
+use ids::AssetId;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::canvas::Canvas;
 use crate::file::{to_json, Kind, Node, PieceExit, PieceSlot, Reader, StoryFile};
-use crate::{Held, NodeId, Problem, SlotType, StoryId, VarId};
+use crate::{Held, Names, NodeId, Problem, SlotType, StoryId, VarId};
 
 /// A whole file. The fields are written in this order.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PieceFile {
-    /// Permanent, like that of a story.
-    pub id: PieceId,
-    /// The name of the file without `.json`. Stories name the piece by it.
+    /// Random, and never another one.
+    pub id: AssetId,
+    /// For messages, in small letters. Several pieces may have the same.
     pub key: String,
     pub name: String,
     pub inputs: Vec<PieceInput>,
@@ -109,10 +111,39 @@ fn read(reader: &mut Reader, mut fields: Map<String, Value>) -> Option<PieceFile
     })
 }
 
+impl StoryFile {
+    /// The same for a story, see [`PieceFile::refresh_labels`].
+    pub fn refresh_labels(&mut self, names: &Names) -> bool {
+        refresh_labels(&mut self.nodes, names)
+    }
+}
+
+fn refresh_labels(nodes: &mut [Node], names: &Names) -> bool {
+    let mut changed = false;
+    for node in nodes {
+        if let Kind::Piece {
+            piece: Some(id),
+            name,
+            ..
+        } = &mut node.kind
+        {
+            let piece = names.pieces.get(id);
+            changed |= refresh_label(name, piece.map(|piece| piece.name.as_str()));
+        }
+    }
+    changed
+}
+
 impl PieceFile {
     /// The text of the file, always the same for the same piece.
     pub fn to_json(&self) -> String {
         to_json(self)
+    }
+
+    /// Brings the names of the pieces that its boxes use up to date: for whoever writes the
+    /// file. Says whether one has changed.
+    pub fn refresh_labels(&mut self, names: &Names) -> bool {
+        refresh_labels(&mut self.nodes, names)
     }
 
     /// Its names of ways out, in the order of the nodes, each once.
@@ -146,7 +177,8 @@ impl PieceFile {
                 piece,
                 slots,
                 exits,
-            } if *piece == self.key => Some(self.renewed(slots, exits)),
+                ..
+            } if *piece == Some(self.id) => Some(self.renewed(slots, exits)),
             _ => None,
         }
     }
@@ -169,7 +201,8 @@ impl PieceFile {
             }
         });
         Kind::Piece {
-            piece: self.key.clone(),
+            piece: Some(self.id),
+            name: self.name.clone(),
             slots: inputs.collect(),
             exits: names.collect(),
         }
@@ -181,6 +214,7 @@ impl PieceFile {
     pub fn as_story(&self) -> StoryFile {
         StoryFile {
             id: StoryId(0),
+            piece: Some(self.id),
             key: self.key.clone(),
             name: self.name.clone(),
             quest: None,

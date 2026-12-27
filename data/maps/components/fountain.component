@@ -1,0 +1,14 @@
+{
+  "component": 1,
+  "id": "2e9afe4d-bf0f-4afe-a26a-6f38889e05b5",
+  "kind": "map",
+  "name": "fountain",
+  "category": "buildings",
+  "model": "models/fountain.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [2.1, 2.1], "height": 3.32 }
+  ],
+  "bare": [[-2.1, -2.1], [2.1, 2.1]],
+  "behaviour": "fountain"
+}

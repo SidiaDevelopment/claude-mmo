@@ -1,0 +1,14 @@
+{
+  "component": 1,
+  "id": "1fe8003b-28a2-417f-8ad8-a5040fbecf7e",
+  "kind": "map",
+  "name": "pot_topiary",
+  "category": "vessels",
+  "model": "models/pot_topiary.glb",
+  "mount": "ground",
+  "sway": [0.25, 0.015, 0.31],
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.3, "height": 1.321, "soft": true }
+  ],
+  "bare": [[-0.386, -0.416], [0.35, 0.356]]
+}

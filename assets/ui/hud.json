@@ -34,7 +34,8 @@
             92.0
           ],
           "type": "instance",
-          "component": "badge",
+          "component": "a749a6aa-ddf9-43ba-92ae-fec24f88ceaa",
+          "component_name": "badge",
           "set": {
             "badge/caption.text": "LEVEL",
             "badge/number.text": "{player.level}",
@@ -106,7 +107,8 @@
           ],
           "hint": "Health",
           "type": "instance",
-          "component": "bar",
+          "component": "8a0e6c96-dd8e-49c5-9c2a-61ee51a3c5dc",
+          "component_name": "bar",
           "set": {
             "bar.value": "player.health.part",
             "bar/fill.color": "health",
@@ -127,7 +129,8 @@
           ],
           "hint": "Mana, for skills. It comes back slowly.",
           "type": "instance",
-          "component": "bar",
+          "component": "8a0e6c96-dd8e-49c5-9c2a-61ee51a3c5dc",
+          "component_name": "bar",
           "set": {
             "bar.value": "player.mana.part",
             "bar/fill.color": "mana",
@@ -276,7 +279,8 @@
         36.0
       ],
       "type": "instance",
-      "component": "button",
+      "component": "6da1f273-6101-473b-a98d-0932b1168a1c",
+      "component_name": "button",
       "set": {
         "button/label.text": "Menu"
       }
@@ -297,7 +301,8 @@
         36.0
       ],
       "type": "instance",
-      "component": "button",
+      "component": "6da1f273-6101-473b-a98d-0932b1168a1c",
+      "component_name": "button",
       "set": {
         "button.selected": "help.open",
         "button/label.text": "Help (H)"

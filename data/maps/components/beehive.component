@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "9111ed63-efe0-4c5c-8061-50a5087fc561",
+  "kind": "map",
+  "name": "beehive",
+  "category": "market",
+  "model": "models/beehive.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.32, "height": 0.786, "soft": true }
+  ],
+  "bare": [[-0.25, -0.25], [0.25, 0.25]]
+}

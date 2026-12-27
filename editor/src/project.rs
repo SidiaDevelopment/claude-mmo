@@ -51,6 +51,7 @@ pub struct Asked {
     pub new_folder: Option<PathBuf>,
     pub new_story: bool,
     pub new_piece: bool,
+    pub new_map: bool,
     /// Open this file, with this variant if it is an effect.
     pub open: Option<(PathBuf, Option<String>)>,
     pub reveal: Option<PathBuf>,
@@ -67,6 +68,8 @@ pub struct Places {
     pub vfx: PathBuf,
     /// `data/stories`: stories, and their pieces in a folder of it.
     pub stories: Option<PathBuf>,
+    /// `data/maps`: maps, and their components in a folder of it.
+    pub maps: Option<PathBuf>,
 }
 
 impl Places {
@@ -77,6 +80,10 @@ impl Places {
             .unwrap_or_default();
         let parent = path.parent();
         let in_ui = |folder: &str| parent == Some(self.ui.join(folder).as_path());
+        let in_pieces = self
+            .stories
+            .as_ref()
+            .is_some_and(|stories| path.starts_with(stories.join("pieces")));
         match ext.as_str() {
             "json" if parent == Some(self.ui.as_path()) => {
                 if path.file_stem().is_some_and(|s| s == "styles") {
@@ -87,18 +94,14 @@ impl Places {
             }
             "json" if in_ui("panels") => File::Screen,
             "component" => File::Component,
-            "vfx" if parent == Some(self.vfx.as_path()) => File::Effect,
+            "vfx" if path.starts_with(&self.vfx) => File::Effect,
             "json" if parent.is_some() && parent == self.stories.as_deref() => File::Story,
-            "json"
-                if parent.is_some()
-                    && parent == self.stories.as_ref().map(|s| s.join("pieces")).as_deref() =>
-            {
-                File::Piece
-            }
+            "json" if in_pieces => File::Piece,
             "png" | "jpg" | "jpeg" | "ktx2" | "dds" | "tga" => File::Picture,
             "wav" | "ogg" | "mp3" => File::Sound,
             "glb" | "gltf" | "bin" => File::Model,
-            "json" | "toml" | "ron" | "map" => File::Data,
+            "map" if parent.is_some() && parent == self.maps.as_deref() => File::Map,
+            "json" | "toml" | "ron" | "map" | "ways" => File::Data,
             _ => File::Other,
         }
     }
@@ -115,7 +118,7 @@ impl Places {
                 .is_some_and(|assets| path.starts_with(assets));
         match self.sort(path) {
             File::Story | File::Piece => true,
-            File::Folder | File::Styles | File::Data | File::Variant => false,
+            File::Folder | File::Styles | File::Data | File::Variant | File::Map => false,
             _ => in_assets && !fixed,
         }
     }
@@ -130,6 +133,7 @@ impl Places {
                 | File::Effect
                 | File::Story
                 | File::Piece
+                | File::Map
         ) || crate::viewer::Viewer::handles(path)
     }
 }
@@ -170,6 +174,7 @@ impl Project {
     pub fn new(assets: Option<PathBuf>, ui: PathBuf, vfx: PathBuf, data: Option<PathBuf>) -> Self {
         let mut roots: Vec<PathBuf> = assets.into_iter().collect();
         let stories = data.as_ref().map(|data| data.join("stories"));
+        let maps = data.as_ref().map(|data| data.join("maps"));
         for folder in [&ui, &vfx] {
             if !roots.iter().any(|root| folder.starts_with(root)) {
                 roots.push(folder.clone());
@@ -181,10 +186,16 @@ impl Project {
         open.insert(ui.join("components"));
         open.insert(vfx.clone());
         open.extend(stories.clone());
+        open.extend(maps.clone());
         roots.extend(data);
         Self {
             roots,
-            places: Places { ui, vfx, stories },
+            places: Places {
+                ui,
+                vfx,
+                stories,
+                maps,
+            },
             open,
             listed: HashMap::new(),
             all: Vec::new(),
@@ -193,6 +204,12 @@ impl Project {
             filter: String::new(),
             scroll_to: None,
         }
+    }
+
+    /// The folder of the game's assets.
+    pub fn assets(&self) -> Option<PathBuf> {
+        let mut roots = self.roots.iter();
+        roots.find(|root| root.join("models").is_dir()).cloned()
     }
 
     /// Looks for files with this in their names.
@@ -304,6 +321,9 @@ impl Project {
                 if self.places.stories.is_some() {
                     asked.new_story = ui.button("New story…").clicked();
                     asked.new_piece = ui.button("New piece…").clicked();
+                }
+                if self.places.maps.is_some() {
+                    asked.new_map = ui.button("New map…").clicked();
                 }
             });
         });
@@ -509,13 +529,11 @@ impl Project {
         }
 
         if response.drag_started() {
-            if let Some(stem) = node.path.file_stem() {
-                let stem = stem.to_string_lossy().into_owned();
-                if sort == File::Piece {
-                    egui::DragAndDrop::set_payload(ui.ctx(), PieceDrag(stem));
-                } else {
-                    egui::DragAndDrop::set_payload(ui.ctx(), ComponentDrag(stem));
-                }
+            let path = node.path.clone();
+            if sort == File::Piece {
+                egui::DragAndDrop::set_payload(ui.ctx(), PieceDrag(path));
+            } else {
+                egui::DragAndDrop::set_payload(ui.ctx(), ComponentDrag(path));
             }
         }
         if response.dragged() {
@@ -633,7 +651,7 @@ impl Project {
         }
         let stem = of.path.file_stem().unwrap_or_default().to_string_lossy();
         let mut said =
-            format!("The variant \"{variant}\" of {stem}: the game plays it as {stem}:{variant}.");
+            format!("The variant \"{variant}\" of {stem}. A script plays it with :{variant} behind the name.");
         if changed {
             said += "\nIts settings were changed and are not saved.";
         }

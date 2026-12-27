@@ -19,6 +19,10 @@ screenshot ${out}/1-before.png
 copy_asset models/textures/ground_grass.png models/textures/ground_cobble.png
 wait 1
 screenshot ${out}/2-ground.png
+# A model that stands in the town: only it is read again, where it stands.
+copy_asset models/well.glb models/fountain.glb
+wait 1
+screenshot ${out}/2b-model.png
 copy_asset models/textures/animal_wolf.png models/textures/char_player.png
 wait 1
 screenshot ${out}/3-player.png

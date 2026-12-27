@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "c7018509-dc67-443c-8fd5-82ad977f0d5c",
+  "kind": "map",
+  "name": "shrub_flowering",
+  "category": "plants",
+  "model": "models/shrub_flowering.glb",
+  "mount": "ground",
+  "sway": [0.25, 0.015, 0],
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.6, "height": 1.209, "soft": true }
+  ]
+}

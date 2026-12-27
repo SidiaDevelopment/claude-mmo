@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use engine::{Loop, Shore, Sound, SoundError, Vec2, Vec3};
 
-use crate::assets::Reader;
+use assets::Reader;
 
 /// How rough the sea is that the volumes were chosen for.
 const CALM: f32 = 0.35;
@@ -63,7 +63,7 @@ pub struct Earshot {
     /// Points on the waterline, about a metre apart.
     waterline: Vec<Vec2>,
     /// The part of the pier over water, from the sand to its end.
-    pier: (Vec2, Vec2),
+    pier: Option<(Vec2, Vec2)>,
     boats: Vec<Vec2>,
 }
 
@@ -74,7 +74,7 @@ impl Earshot {
     pub fn new(
         depth: impl Fn(Vec2) -> f32,
         area: (Vec2, Vec2),
-        pier: (Vec2, Vec2),
+        pier: Option<(Vec2, Vec2)>,
         boats: Vec<Vec2>,
     ) -> Self {
         let steps = (area.1 - area.0).max(Vec2::ZERO).as_uvec2();
@@ -92,12 +92,14 @@ impl Earshot {
                 }
             }
         }
-        let (land, end) = pier;
-        let part = (0..=20).map(|i| land.lerp(end, i as f32 / 20.0));
-        let shallow = part.into_iter().find(|at| depth(*at) >= 0.0);
+        let over_water = |(land, end): (Vec2, Vec2)| {
+            let mut part = (0..=20).map(|i| land.lerp(end, i as f32 / 20.0));
+            let shallow = part.find(|at| depth(*at) >= 0.0);
+            (shallow.unwrap_or(end), end)
+        };
         Self {
             waterline,
-            pier: (shallow.unwrap_or(end), end),
+            pier: pier.map(over_water),
             boats,
         }
     }
@@ -105,7 +107,7 @@ impl Earshot {
     pub fn of_shore(
         shore: &Shore,
         area: (Vec2, Vec2),
-        pier: (Vec2, Vec2),
+        pier: Option<(Vec2, Vec2)>,
         boats: Vec<Vec2>,
     ) -> Self {
         Self::new(|at| shore.depth_at(at.x, at.y), area, pier, boats)
@@ -118,17 +120,19 @@ impl Earshot {
         let surf = fading(shore, AT_THE_SURF);
         let sea = if wet { 1.0 } else { fading(shore, AT_THE_SEA) };
         // On the way out the water below gets deeper and the posts longer.
-        let (from, to) = self.pier;
-        let length = (to - from).length_squared().max(0.01);
-        let along = ((at - from).dot(to - from) / length).clamp(0.0, 1.0);
-        let pier = nearness(at.distance(from.lerp(to, along)), 2.0, LAPPING);
+        let pier = self.pier.map_or(0.0, |(from, to)| {
+            let length = (to - from).length_squared().max(0.01);
+            let along = ((at - from).dot(to - from) / length).clamp(0.0, 1.0);
+            let near = nearness(at.distance(from.lerp(to, along)), 2.0, LAPPING);
+            near * (SHALLOW + (1.0 - SHALLOW) * along)
+        });
         let boats = self.boats.iter();
         let boats = boats.map(|b| nearness(at.distance(*b), 2.5, LAPPING));
         let rough = strength(sea_state);
         Heard {
             surf: surf * rough,
             sea: sea * rough,
-            lapping: boats.fold(pier * (SHALLOW + (1.0 - SHALLOW) * along), f32::max) * rough,
+            lapping: boats.fold(pier, f32::max) * rough,
         }
     }
 
@@ -323,7 +327,7 @@ mod tests {
             (at.y + bay - 55.0) * 0.1
         };
         let area = (Vec2::new(-60.0, 40.0), Vec2::new(60.0, 100.0));
-        let pier = (Vec2::new(8.0, 48.0), Vec2::new(8.0, 70.0));
+        let pier = Some((Vec2::new(8.0, 48.0), Vec2::new(8.0, 70.0)));
         Earshot::new(depth, area, pier, vec![Vec2::new(5.1, 64.6)])
     }
 
@@ -394,7 +398,7 @@ mod tests {
         let corners = (corner(&about["min"]), corner(&about["max"]));
         let shore = Shore::from_height_map(&picture, corners, range, level).unwrap();
         let area = (Vec2::new(-100.0, 40.0), Vec2::new(100.0, 100.0));
-        let pier = (Vec2::new(8.0, 48.0), Vec2::new(8.0, 70.0));
+        let pier = Some((Vec2::new(8.0, 48.0), Vec2::new(8.0, 70.0)));
         let coast = Earshot::of_shore(&shore, area, pier, vec![Vec2::new(5.1, 64.6)]);
         // Every point of the line is where the calm water ends, bays and spit too.
         assert!(coast.waterline.len() > 200);
@@ -440,7 +444,7 @@ mod tests {
     #[test]
     fn a_coast_without_water_is_silent() {
         let area = (Vec2::ZERO, Vec2::splat(10.0));
-        let dry = Earshot::new(|_| -1.0, area, (Vec2::ZERO, Vec2::ZERO), Vec::new());
+        let dry = Earshot::new(|_| -1.0, area, Some((Vec2::ZERO, Vec2::ZERO)), Vec::new());
         let heard = dry.heard(Vec2::splat(50.0), false, CALM);
         assert_eq!(heard, Heard::default());
         assert!(dry.nearest(Vec2::ZERO).is_none());

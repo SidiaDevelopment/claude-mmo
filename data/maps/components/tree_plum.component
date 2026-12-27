@@ -1,0 +1,14 @@
+{
+  "component": 1,
+  "id": "63334f5a-3049-495e-9c13-5ac318d59429",
+  "kind": "map",
+  "name": "tree_plum",
+  "category": "plants",
+  "model": "models/tree_plum.glb",
+  "mount": "ground",
+  "sway": [0.12, 0.02, 0],
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.22, "height": 3.998 }
+  ],
+  "behaviour": "tree"
+}

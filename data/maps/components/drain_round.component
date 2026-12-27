@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "49e01bdb-d72c-40af-8552-bb85c89da1c3",
+  "kind": "map",
+  "name": "drain_round",
+  "category": "paving",
+  "model": "models/drain_round.glb",
+  "mount": "ground",
+  "bare": [[-0.375, -0.375], [0.375, 0.375]]
+}

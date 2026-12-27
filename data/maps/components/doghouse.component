@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "77cd6adb-41b5-481e-be58-530ffdd0da95",
+  "kind": "map",
+  "name": "doghouse",
+  "category": "market",
+  "model": "models/doghouse.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [0.45, 0.55], "height": 1.139, "soft": true }
+  ],
+  "bare": [[-0.489, -0.565], [0.51, 0.924]]
+}

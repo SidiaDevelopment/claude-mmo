@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "c6341d6a-4a6f-4436-ba4e-b3c7afb7dc97",
+  "kind": "map",
+  "name": "bush",
+  "category": "plants",
+  "model": "models/bush.glb",
+  "mount": "ground",
+  "sway": [0.25, 0.015, 0],
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.6, "height": 1.161, "soft": true }
+  ]
+}

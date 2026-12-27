@@ -1,0 +1,14 @@
+{
+  "component": 1,
+  "id": "4004c488-c6cb-4f19-9578-4ca1d8fdf0fb",
+  "kind": "map",
+  "name": "pots_a",
+  "category": "vessels",
+  "model": "models/pots_a.glb",
+  "mount": "ground",
+  "sway": [0, 0.01, 0],
+  "solid": [
+    { "shape": "box", "center": [0.136, 0.016], "half": [0.519, 0.478], "height": 0.738, "soft": true }
+  ],
+  "bare": [[-0.324, -0.402], [0.595, 0.435]]
+}

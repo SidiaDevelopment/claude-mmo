@@ -1,0 +1,14 @@
+{
+  "component": 1,
+  "id": "12ae316e-c526-4684-8ef1-163f3bc00b39",
+  "kind": "map",
+  "name": "tree_apple",
+  "category": "plants",
+  "model": "models/tree_apple.glb",
+  "mount": "ground",
+  "sway": [0.12, 0.02, 0],
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.22, "height": 4.034 }
+  ],
+  "behaviour": "tree"
+}

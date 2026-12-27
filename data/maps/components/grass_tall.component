@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "6e9f56d8-c102-47fe-b61f-b7b01a63b940",
+  "kind": "map",
+  "name": "grass_tall",
+  "category": "plants",
+  "model": "models/grass_tall.glb",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0]
+}

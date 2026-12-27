@@ -24,6 +24,7 @@ fn map(obstacle: Vec<Obstacle>) -> MapDef {
         area: vec![],
         object: vec![],
         terrain: None,
+        scene: Default::default(),
     }
 }
 
@@ -343,6 +344,7 @@ prop_compose! {
             area: vec![],
             object: vec![],
             terrain: None,
+            scene: Default::default(),
         }
     }
 }

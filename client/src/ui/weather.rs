@@ -3,12 +3,12 @@
 
 use engine::egui::{self, Button, RichText, Slider, Ui};
 use engine::RainQuality;
-
-use super::{scene_options, theme};
-use crate::view::scene_options::SceneOptions;
-use crate::weather::{
+use scenery::scene_options::SceneOptions;
+use scenery::weather::{
     Choice, Control, Flashes, LineReport, Overrides, Place, Report, State, RAIN_DETAILS, SPEEDS,
 };
+
+use super::{scene_options, theme};
 
 const WIDTH: f32 = 470.0;
 
@@ -181,7 +181,7 @@ fn contents(
                     "Sea",
                     &mut set.sea,
                     numbers.sea,
-                    crate::weather::HIGHEST_SEA,
+                    scenery::weather::HIGHEST_SEA,
                     " %",
                 ),
             ] {

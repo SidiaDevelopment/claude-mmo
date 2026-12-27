@@ -2,11 +2,13 @@
 
 Computes the light of the sky and all reflected light of a map with Cycles.
 The sun itself and its shadow stay in the game. What the numbers mean is in
-[LIGHTMAPS.md](../../../crates/engine/LIGHTMAPS.md), the input in
-[LAYOUT.md](../../../client/LAYOUT.md).
+[LIGHTMAPS.md](../../../crates/engine/LIGHTMAPS.md).
+
+**Not in use.** The game lights its maps without baked light, and the client no
+longer writes the layout that this reads (`--dump-layout` went when maps became
+`.map` files). To bake again, something has to write it from the map first.
 
 ```
-mmo-client --dump-layout bake/layout
 blender -b --factory-startup --python-exit-code 1 --python tools/blender/bake/bake.py -- bake/layout assets/lightmaps [MAP...]
 ```
 

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 
-use ids::StoryId;
+use ids::{AssetId, StoryId};
 
 use crate::build_in::{expand, nesting, Expanded};
 use crate::file::{
@@ -187,7 +187,11 @@ impl<'a> Builder<'a> {
         {
             // The piece has said its warnings by itself.
             if severity == Severity::Error {
-                let (piece, node) = path.last().cloned().unwrap_or_default();
+                let Some((piece, node)) = path.last() else {
+                    return; // It is in a piece, so the way there has an end.
+                };
+                let piece = self.names.pieces.get(piece);
+                let piece = piece.map_or("", |piece| &piece.key);
                 let reason =
                     format!("as it is used here, the piece {piece:?}, node {node}: {reason}");
                 self.inner.push((*at, reason));
@@ -290,20 +294,6 @@ impl<'a> Builder<'a> {
     }
 
     fn piece_head(&mut self, piece: &PieceFile) {
-        let PieceFile { id, key, .. } = piece;
-        if id.0 == 0 {
-            self.error("0 is not a valid piece id");
-        }
-        if self.names.retired_pieces.contains(id) {
-            self.error(format!(
-                "id {id} was that of a deleted piece and cannot be used again"
-            ));
-        }
-        let others = self.names.pieces.iter();
-        let same = others.filter(|(other, known)| *other != key && known.id == *id);
-        if let Some(other) = same.map(|(other, _)| other).min() {
-            self.error(format!("the piece {other:?} has the same id {id}"));
-        }
         self.key_and_name();
         let mut ids = BTreeSet::new();
         for input in &piece.inputs {
@@ -598,7 +588,8 @@ impl<'a> Builder<'a> {
                 piece,
                 slots,
                 exits,
-            } => self.piece(piece, slots, exits),
+                ..
+            } => self.piece(*piece, slots, exits),
             Kind::PieceIn { next } => Step::In(self.output(*next)),
             Kind::PieceOut { name } => {
                 if name.trim().is_empty() {
@@ -751,7 +742,7 @@ impl<'a> Builder<'a> {
     }
 
     /// A `piece`: whether what it gets and where it leads fits the piece.
-    fn piece(&mut self, key: &str, slots: &[PieceSlot], exits: &[PieceExit]) -> Step {
+    fn piece(&mut self, id: Option<AssetId>, slots: &[PieceSlot], exits: &[PieceExit]) -> Step {
         for (node, reason) in &self.expanded.problems {
             if Some(*node) == self.node {
                 self.error(reason.clone());
@@ -760,7 +751,7 @@ impl<'a> Builder<'a> {
         for exit in exits {
             self.output(exit.to);
         }
-        if let Some(piece) = self.names.pieces.get(key).cloned() {
+        if let Some(piece) = id.and_then(|id| self.names.pieces.get(&id)).cloned() {
             let mut seen = BTreeSet::new();
             for (i, slot) in slots.iter().enumerate() {
                 let at = SlotAt::Piece(i);

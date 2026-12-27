@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "id": "40e2f83c-3727-41d6-b1bc-c9e69c0bd96d",
+  "kind": "map",
+  "name": "bunting",
+  "category": "market",
+  "model": "models/bunting.glb",
+  "mount": "hung"
+}

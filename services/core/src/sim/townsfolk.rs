@@ -147,7 +147,7 @@ impl Townsfolk {
     pub fn of(map: &MapDef, data: &GameData, collision: &CollisionWorld) -> Self {
         Self {
             persons: Vec::new(),
-            weather: Schedule::of(&map.key),
+            weather: Schedule::of(&map.scene.look.weather),
             streets: Streets::of(map, data.people.get(map.id), collision),
         }
     }

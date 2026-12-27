@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "id": "e6c893d9-4596-415a-8867-c2dccac832a2",
+  "kind": "map",
+  "name": "wall_lantern_wood",
+  "category": "market",
+  "model": "models/wall_lantern_wood.glb",
+  "mount": "wall"
+}

@@ -1,0 +1,228 @@
+//! Draws the grass that [`super::turf`] lets grow: how much of it, how far, and
+//! in which light.
+
+use engine::{Color, Context, Grass, GrassPatch, GrassStyle, GrassView, ModelError, Vec2};
+use gamedata::MapDef;
+
+use super::atmosphere::SkyTuning;
+use super::clock::WorldTime;
+use super::ground::{self, Floor};
+use super::layout::Layout;
+use super::plan::Object;
+use super::props::Textures;
+use super::scene_options::SceneOptions;
+use super::turf::{Sward, Turf, PLANT_RADIUS};
+use crate::weather::Shown;
+use assets::Maker;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GrassLevel {
+    /// Single tufts on the textured ground.
+    Off,
+    Low,
+    Medium,
+    #[default]
+    High,
+}
+
+impl GrassLevel {
+    /// Which part of all plants is drawn, and how far. `None`: no blades.
+    fn view(self, farther: f32) -> Option<(f32, GrassView)> {
+        let (density, full, fade_start, fade_end) = match self {
+            Self::Off => return None,
+            Self::Low => (0.35, 9.0, 18.0, 30.0),
+            Self::Medium => (0.65, 11.0, 27.0, 42.0),
+            Self::High => (1.0, 12.0, 35.0, 55.0),
+        };
+        let view = GrassView {
+            full,
+            fade_start: fade_start * farther,
+            fade_end: fade_end * farther,
+            ..GrassView::default()
+        };
+        Some((density, view))
+    }
+}
+
+/// How the grass, and with it the rest of the scenery, is to be drawn now.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GrassOptions {
+    pub level: GrassLevel,
+    /// Where the wind and the clouds stand still, in seconds. A script sets it,
+    /// so that its pictures are the same every time.
+    pub wind_time: Option<f64>,
+    pub scene: SceneOptions,
+    pub sky: SkyTuning,
+    pub weather: Shown,
+    /// `None` where no server has a time.
+    pub world_time: Option<WorldTime>,
+}
+
+/// The grass of one map.
+pub struct Field {
+    /// By the corner of their square.
+    patches: Vec<(Vec2, GrassPatch)>,
+    /// The ground around the playable area.
+    near: Option<Floor>,
+    /// Middle and radius of what stands in the grass by the rules of the scenery.
+    rooted: Vec<(Vec2, f32)>,
+}
+
+/// The one kind of grass, in the colours of the ground texture.
+pub fn style(textures: &Textures) -> GrassStyle {
+    let ground = ground::mean_color(&textures.grass);
+    GrassStyle {
+        blades: 3,
+        radius: PLANT_RADIUS,
+        root: ground.scaled(0.5),
+        tip: ground.scaled(1.95),
+        // Straw: as light, but the green is gone out of it.
+        dry: Color::linear(ground.g * 2.3, ground.g * 2.3, ground.g * 0.95),
+        ground,
+        bend: 0.4,
+    }
+}
+
+impl Field {
+    pub fn new(
+        gpu: &dyn Maker,
+        grass: &Grass,
+        map: &MapDef,
+        layout: &Layout,
+        floors: &[Floor],
+        objects: &[Object],
+    ) -> Result<Self, ModelError> {
+        let start = std::time::Instant::now();
+        let Some(near) = floors.first() else {
+            return Ok(Self {
+                patches: Vec::new(),
+                near: None,
+                rooted: Vec::new(),
+            });
+        };
+        let rooted = super::turf::rooted(objects);
+        let turf = Turf::among(map, layout, near, rooted.clone());
+        let swards = grow_all(&turf, &turf.squares());
+        let grown = start.elapsed();
+        let patches = planted(gpu, grass, &swards)?;
+        let plants: usize = swards.iter().map(|(_, s)| s.plants.len()).sum();
+        tracing::info!(map = map.key, plants, patches = patches.len(), ?grown, took = ?start.elapsed(), "planted the grass");
+        Ok(Self {
+            patches,
+            near: Some(near.clone()),
+            rooted,
+        })
+    }
+
+    /// Lets it grow again where something was changed between these corners.
+    pub fn regrow(
+        &mut self,
+        gpu: &dyn Maker,
+        grass: &Grass,
+        map: &MapDef,
+        layout: &Layout,
+        areas: &[(Vec2, Vec2)],
+    ) -> Result<(), ModelError> {
+        let Some(near) = &self.near else {
+            return Ok(());
+        };
+        let turf = Turf::among(map, layout, near, self.rooted.clone());
+        let mut squares = turf.squares();
+        squares.retain(|corner| {
+            areas.iter().any(|(low, high)| {
+                corner.cmplt(*high).all() && (*corner + super::turf::SQUARE).cmpgt(*low).all()
+            })
+        });
+        let swards = grow_all(&turf, &squares);
+        self.patches.retain(|(corner, _)| !squares.contains(corner));
+        self.patches.extend(planted(gpu, grass, &swards)?);
+        Ok(())
+    }
+
+    /// The objects of the scenery are these now. Where that makes a difference.
+    pub fn root(&mut self, objects: &[Object]) -> Vec<(Vec2, Vec2)> {
+        let rooted = super::turf::rooted(objects);
+        let old = std::mem::replace(&mut self.rooted, rooted);
+        let key = |(at, radius): &(Vec2, f32)| [at.x, at.y, *radius].map(f32::to_bits);
+        let was: std::collections::HashSet<_> = old.iter().map(key).collect();
+        let is: std::collections::HashSet<_> = self.rooted.iter().map(key).collect();
+        let gone = old.iter().filter(|root| !is.contains(&key(root)));
+        let new = self.rooted.iter().filter(|root| !was.contains(&key(root)));
+        let differ = gone.chain(new);
+        differ
+            .map(|(at, radius)| (*at - *radius - 1.0, *at + *radius + 1.0))
+            .collect()
+    }
+
+    /// Whether there is grass at this level; otherwise something else has to
+    /// make the ground look like a meadow.
+    pub fn draw(&self, ctx: &mut Context, options: &GrassOptions) -> bool {
+        let farther = options.scene.view.plants();
+        let Some((density, view)) = options.level.view(farther) else {
+            return false;
+        };
+        ctx.set_grass_view(view);
+        for (_, patch) in &self.patches {
+            ctx.draw_grass(patch, density);
+        }
+        true
+    }
+}
+
+fn planted(
+    gpu: &dyn Maker,
+    grass: &Grass,
+    swards: &[(Vec2, Sward)],
+) -> Result<Vec<(Vec2, GrassPatch)>, ModelError> {
+    let patches = swards.iter();
+    patches
+        .map(|(corner, sward)| Ok((*corner, gpu.create_grass_patch(grass, &sward.plants)?)))
+        .collect()
+}
+
+/// On all processor cores: there are millions of plants.
+fn grow_all(turf: &Turf, squares: &[Vec2]) -> Vec<(Vec2, Sward)> {
+    let threads = std::thread::available_parallelism().map_or(4, usize::from);
+    let threads = threads.min(squares.len());
+    // Many small shares: some squares are nearly empty.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || {
+        let mut grown = Vec::new();
+        loop {
+            let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(square) = squares.get(index) else {
+                return grown;
+            };
+            grown.push((index, turf.grow(*square)));
+        }
+    };
+    let mut grown = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
+        let finished = threads.into_iter().map(std::thread::ScopedJoinHandle::join);
+        // A panic goes on here.
+        finished
+            .flat_map(|r| r.unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+            .collect::<Vec<_>>()
+    });
+    grown.sort_unstable_by_key(|(index, _)| *index);
+    let grown = grown.into_iter();
+    grown
+        .flat_map(|(index, swards)| swards.into_iter().map(move |sward| (squares[index], sward)))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_level_has_more_than_the_one_before() {
+        let views = [GrassLevel::Low, GrassLevel::Medium, GrassLevel::High].map(|l| l.view(1.0));
+        assert!(GrassLevel::Off.view(1.0).is_none());
+        for pair in views.windows(2) {
+            let ((less, near), (more, far)) = (pair[0].unwrap(), pair[1].unwrap());
+            assert!(less < more && near.full <= far.full);
+            assert!(near.fade_end < far.fade_end && far.fade_start < far.fade_end);
+        }
+    }
+}

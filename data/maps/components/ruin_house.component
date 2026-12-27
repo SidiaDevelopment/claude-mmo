@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "a9644d3d-7306-4ba8-8ef8-12a195c017b0",
+  "kind": "map",
+  "name": "ruin_house",
+  "title": "Ruined house",
+  "category": "buildings",
+  "model": "models/ruin_house.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [2, 3], "height": 3 }
+  ]
+}

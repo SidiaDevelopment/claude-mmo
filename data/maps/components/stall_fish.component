@@ -1,0 +1,17 @@
+{
+  "component": 1,
+  "id": "ed24ab20-25f1-4008-9ff2-f916c321b0c0",
+  "kind": "map",
+  "name": "stall_fish",
+  "category": "market",
+  "model": "models/stall_fish.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0.025], "half": [1.45, 0.775], "height": 2.55 }
+  ],
+  "bare": [[-1.371, -0.786], [1.371, 0.942]],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [0, -1.25] }
+  ],
+  "behaviour": "stall"
+}

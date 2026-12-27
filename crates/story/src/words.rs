@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use ids::AssetId;
+
 use crate::file::{
     During, Key, Kind, MathOp, Node, Number, Objective, ObjectiveKind, Op, Question, Slot,
     StoryFile, Variable,
@@ -23,7 +25,7 @@ pub struct Titles {
     pub spots: HashMap<String, String>,
     pub areas: HashMap<String, String>,
     pub objects: HashMap<String, String>,
-    pub pieces: HashMap<String, PieceTitle>,
+    pub pieces: HashMap<AssetId, PieceTitle>,
     pub stories: HashMap<String, StoryTitle>,
 }
 
@@ -185,27 +187,32 @@ impl<'a> Words<'a> {
         }
     }
 
-    pub fn piece(&self, key: &str) -> String {
-        match self.titles.pieces.get(key) {
+    /// `label`: what the box says that it is called, for one that is missing.
+    fn piece(&self, id: Option<AssetId>, label: &str) -> String {
+        match id.and_then(|id| self.titles.pieces.get(&id)) {
             Some(piece) => piece.name.clone(),
-            None => title(&HashMap::new(), key),
+            None => title(&HashMap::new(), label),
         }
     }
 
     /// What a `piece` box does, with what it gets: "Pay (gold: 40, thing: Wolf
     /// Pelt)". None for other boxes.
     pub fn piece_box(&self, kind: &Kind) -> Option<String> {
-        let Kind::Piece { piece, slots, .. } = kind else {
+        let Kind::Piece {
+            piece, name, slots, ..
+        } = kind
+        else {
             return None;
         };
-        let names = self.titles.pieces.get(piece).map(|piece| &piece.inputs);
+        let title = piece.and_then(|id| self.titles.pieces.get(&id));
+        let names = title.map(|piece| &piece.inputs);
         let gets = kind.slots().into_iter().zip(slots).map(|(slot, input)| {
             let name = names.and_then(|names| names.get(&input.input));
             let name = name.map_or_else(|| format!("input {}", input.input), Clone::clone);
             format!("{name}: {}", self.slot(&slot))
         });
         let gets: Vec<String> = gets.collect();
-        let name = self.piece(piece);
+        let name = self.piece(*piece, name);
         Some(if gets.is_empty() {
             name
         } else {
@@ -256,7 +263,8 @@ impl<'a> Words<'a> {
 
     /// The input of the piece that these boxes are in.
     fn input(&self, id: u16) -> String {
-        let piece = self.titles.pieces.get(&self.story.key);
+        let piece = self.story.piece;
+        let piece = piece.and_then(|id| self.titles.pieces.get(&id));
         match piece.and_then(|piece| piece.inputs.get(&id)) {
             Some(name) => format!("[{name}]"),
             None => format!("[input {id}]"),

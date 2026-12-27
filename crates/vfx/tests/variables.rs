@@ -2,7 +2,13 @@
 
 use std::path::PathBuf;
 
-use vfx::{read_variants, write_variants, Effect, LayerKind, Library, Setting, Settings, Variants};
+use std::sync::Arc;
+
+use ids::AssetId;
+use vfx::{
+    read_variants, write_variants, Effect, EffectRef, LayerKind, Library, Setting, Settings,
+    Variants,
+};
 
 const FIRE: &str = r#"{
   "description": "a light",
@@ -110,7 +116,13 @@ fn variants_are_written_and_read() {
     blue.insert("power".into(), Setting::Number(3.0));
     variants.insert("blue".into(), blue);
     variants.insert("plain".into(), Settings::new());
-    assert_eq!(read_variants(&write_variants(&variants)), Ok(variants));
+    let read = read_variants(&write_variants(FIRE_ID, "fire", &variants)).unwrap();
+    assert_eq!((read.effect, read.name.as_str()), (FIRE_ID, "fire"));
+    assert_eq!(read.variants, variants);
+    let read_variants = |variants: &str| {
+        let head = format!(r#""version": 1, "effect": "{FIRE_ID}""#);
+        read_variants(&format!(r#"{{{head}, "variants": {variants}}}"#))
+    };
     assert!(read_variants("[]")
         .unwrap_err()
         .contains("expected an object of variants"));
@@ -122,6 +134,8 @@ fn variants_are_written_and_read() {
         .contains("variant \"blue\": \"glow\" must be a number or a colour"));
 }
 
+const FIRE_ID: AssetId = AssetId::known("f19e0000-0000-4000-8000-000000000001");
+
 fn scratch(name: &str) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("mmo-vfx-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
@@ -129,44 +143,69 @@ fn scratch(name: &str) -> PathBuf {
     folder
 }
 
+/// What is played for somebody who types this.
+fn get<'a>(library: &'a Library, name: &str) -> Option<&'a Arc<Effect>> {
+    library.get(&library.find(name).ok()?)
+}
+
 #[test]
 fn a_library_plays_variants_by_name_and_saves_them() {
     let folder = scratch("variants");
-    std::fs::write(folder.join("fire.vfx"), FIRE).unwrap();
-    std::fs::write(
-        folder.join("fire.variants"),
-        r#"{"strong": {"power": 4}, "odd": {"pwer": 1}}"#,
-    )
-    .unwrap();
+    let head = format!(r#"{{"id": "{FIRE_ID}", "name": "fire","#);
+    std::fs::write(folder.join("fire.vfx"), FIRE.replacen('{', &head, 1)).unwrap();
+    // They go by the id in them, wherever the file is.
+    let own = folder.join("of_fire/any name.variants");
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    let text = format!(
+        r#"{{"version": 1, "effect": "{FIRE_ID}", "name": "old name",
+            "variants": {{"strong": {{"power": 4}}, "odd": {{"pwer": 1}}}}}}"#
+    );
+    std::fs::write(&own, &text).unwrap();
     let mut library = Library::open(&folder);
     assert_eq!(library.errors(), Vec::<String>::new());
     assert_eq!(library.names().collect::<Vec<_>>(), ["fire"]);
-    assert_eq!(light(library.get("fire").unwrap()).2, 2.0);
-    assert_eq!(light(library.get("fire:strong").unwrap()).2, 4.0);
-    assert!(library.get("fire:weak").is_none());
+    assert_eq!(light(get(&library, "fire").unwrap()).2, 2.0);
+    assert_eq!(light(get(&library, "fire:strong").unwrap()).2, 4.0);
+    assert!(get(&library, "fire:weak").is_none());
     // A setting for a variable that is not there is said, with its variant.
     let warnings = library.warnings();
     assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(warnings[0].starts_with("fire.variants: variant \"odd\": "));
+    assert!(warnings[0].starts_with("of_fire/any name.variants: variant \"odd\": "));
 
     // Something that is tried out is played instead, until it is taken back.
     let mut settings = Settings::new();
     settings.insert("power".into(), Setting::Number(3.0));
-    let tried = library.with_settings("fire", &settings).unwrap();
-    library.try_out("fire", Some(tried));
-    assert_eq!(light(library.get("fire").unwrap()).2, 3.0);
-    library.try_out("fire", None);
-    assert_eq!(light(library.get("fire").unwrap()).2, 2.0);
+    let tried = library.with_settings(FIRE_ID, &settings).unwrap();
+    library.try_out(&FIRE_ID.into(), Some(tried));
+    assert_eq!(light(get(&library, "fire").unwrap()).2, 3.0);
+    library.try_out(&FIRE_ID.into(), None);
+    assert_eq!(light(get(&library, "fire").unwrap()).2, 2.0);
 
-    let mut variants = library.variants("fire").unwrap().clone();
+    let mut variants = library.variants(FIRE_ID).unwrap().clone();
     variants.remove("odd");
     variants.insert("mild".into(), settings);
-    library.save_variants("fire", &variants).unwrap();
-    assert_eq!(light(library.get("fire:mild").unwrap()).2, 3.0);
-    assert!(library.get("fire:odd").is_none() && library.warnings().is_empty());
+    library.save_variants(FIRE_ID, &variants).unwrap();
+    assert_eq!(light(get(&library, "fire:mild").unwrap()).2, 3.0);
+    assert!(get(&library, "fire:odd").is_none() && library.warnings().is_empty());
+    let written = std::fs::read_to_string(&own).unwrap();
+    assert!(written.contains("\"name\": \"fire\""), "{written}");
+    // One file for each effect, and none for an effect that is not there.
+    std::fs::write(folder.join("more.variants"), &text).unwrap();
+    let other = text.replace(&FIRE_ID.to_string(), &AssetId::new_random().to_string());
+    std::fs::write(folder.join("none.variants"), other).unwrap();
+    library.refresh_now();
+    assert!(!library.refresh_now());
+    let errors = library.errors();
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(errors[1].contains("has its variants in more.variants already"));
+    assert!(errors[0].starts_with("none.variants: the effect \"old name\" ("));
+    for file in ["more.variants", "none.variants"] {
+        std::fs::remove_file(folder.join(file)).unwrap();
+    }
+    library.refresh_now();
     // Without any, there is no file.
-    library.save_variants("fire", &Variants::new()).unwrap();
-    assert!(!folder.join("fire.variants").exists() && library.get("fire:mild").is_none());
+    library.save_variants(FIRE_ID, &Variants::new()).unwrap();
+    assert!(!own.exists() && get(&library, "fire:mild").is_none());
     let _ = std::fs::remove_dir_all(&folder);
 }
 
@@ -179,12 +218,13 @@ fn the_effects_of_the_game_are_sound_at_the_bounds_of_their_variables() {
     let library = Library::open(&folder);
     assert_eq!(library.errors(), Vec::<String>::new());
     assert_eq!(library.warnings(), Vec::<String>::new());
-    let names: Vec<String> = library.names().map(str::to_owned).collect();
-    assert!(names.len() >= 6, "{names:?}");
-    for name in &names {
-        let effect = library.get(name).unwrap();
-        for variant in library.variants(name).unwrap().keys() {
-            assert!(library.get(&format!("{name}:{variant}")).is_some());
+    let effects: Vec<(AssetId, &str)> = library.playable().collect();
+    assert!(effects.len() >= 6, "{effects:?}");
+    for (id, name) in effects {
+        let effect = library.get(&id.into()).unwrap();
+        for variant in library.variants(id).unwrap().keys() {
+            let variant = Some(variant.clone());
+            assert!(library.get(&EffectRef { id, variant }).is_some());
         }
         for variable in &effect.variables {
             for bound in [variable.least, variable.most] {
@@ -195,7 +235,7 @@ fn the_effects_of_the_game_are_sound_at_the_bounds_of_their_variables() {
                 let mut settings = Settings::new();
                 settings.insert(variable.name.clone(), setting);
                 assert!(
-                    library.with_settings(name, &settings).is_some(),
+                    library.with_settings(id, &settings).is_some(),
                     "{name}: \"{}\" set to {bound} gives no effect",
                     variable.name
                 );

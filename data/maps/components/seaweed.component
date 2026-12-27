@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "79ea996e-048b-4f52-adae-399e21bf8297",
+  "kind": "map",
+  "name": "seaweed",
+  "category": "plants",
+  "model": "models/seaweed.glb",
+  "mount": "ground",
+  "sway": [0.3, 0, 0]
+}

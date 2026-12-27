@@ -1,0 +1,17 @@
+{
+  "component": 1,
+  "id": "b1bd081f-c6cd-472d-af98-6d1e8d6dc863",
+  "kind": "map",
+  "name": "fish_rack",
+  "category": "harbour",
+  "model": "models/fish_rack.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [1.2, 0.5], "height": 1.963 }
+  ],
+  "bare": [[-1.22, -0.457], [1.22, 0.454]],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [0, 1.1], "yaw": 180 }
+  ],
+  "behaviour": "stall"
+}

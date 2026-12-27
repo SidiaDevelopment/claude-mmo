@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "69fb9dd7-e8b5-4b0d-976a-be6aed8ec734",
+  "kind": "map",
+  "name": "hay_sheaves",
+  "category": "market",
+  "model": "models/hay_sheaves.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.42, "height": 1.193, "soft": true }
+  ],
+  "bare": [[-0.393, -0.463], [0.47, 0.435]]
+}

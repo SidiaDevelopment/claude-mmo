@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "f3f2bfc6-f953-44d1-940f-26f94400c2eb",
+  "kind": "map",
+  "name": "town_wall",
+  "category": "fences",
+  "model": "models/town_wall.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [2, 0.6], "height": 3.65, "rigid": true }
+  ],
+  "bare": [[-2, -0.6], [2, 0.6]]
+}

@@ -4,7 +4,7 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{from, names, node, quest, read};
+use common::{from, names, node, piece_id, quest, read};
 use serde_json::{json, Value};
 use story::file::StoryFile;
 use story::{
@@ -21,7 +21,7 @@ fn titles() -> Titles {
 
 /// Gives gold that the story says, and 1 flour that it says itself.
 fn piece() -> PieceFile {
-    let text = json!({ "id": 1, "key": "pay", "name": "Pay", "last_input": 1, "last_node": 9,
+    let text = json!({ "id": piece_id("pay"), "key": "pay", "name": "Pay", "last_input": 1, "last_node": 9,
         "inputs": [{ "id": 1, "name": "gold", "type": "number", "default": 1 }],
         "nodes": [
             node(1, "piece_in", json!({ "next": 5 })),
@@ -34,7 +34,7 @@ fn piece() -> PieceFile {
 
 fn known() -> Names {
     let mut names = names();
-    names.pieces.insert("pay".into(), Arc::new(piece()));
+    names.pieces.insert(piece_id("pay"), Arc::new(piece()));
     names
 }
 
@@ -80,7 +80,7 @@ fn files() -> Vec<StoryFile> {
     let second = json!([node(
         5,
         "piece",
-        json!({ "piece": "pay", "slots": [{ "input": 1, "takes": "number", "value": 25 }],
+        json!({ "piece": piece_id("pay"), "name": "Pay", "slots": [{ "input": 1, "takes": "number", "value": 25 }],
             "exits": [{ "exit": "ok", "to": 8 }] })
     )]);
     vec![
@@ -103,7 +103,10 @@ fn words_are_found_everywhere() {
         let at = hits.into_iter().map(|hit| {
             let key = match hit.file {
                 In::Story(key) => key,
-                In::Piece(key) => format!("pieces/{key}"),
+                In::Piece(id) => {
+                    assert_eq!(id, piece_id("pay"));
+                    "pieces/pay".to_owned()
+                }
             };
             (key, hit.at)
         });
@@ -153,12 +156,16 @@ fn where_things_are_used() {
     let flour = used(Sought::Thing(SlotType::Item, "flour".into()));
     assert_eq!(
         flour,
-        [(In::Piece("pay".into()), Some(5), Some(SlotAt::GiveItem(0)))]
+        [(
+            In::Piece(piece_id("pay")),
+            Some(5),
+            Some(SlotAt::GiveItem(0))
+        )]
     );
     let var = used(Sought::Var("first".into(), VarId(1)));
     assert_eq!(var, [(story("first"), Some(22), Some(SlotAt::Variable))]);
     assert_eq!(
-        used(Sought::Piece("pay".into())),
+        used(Sought::Piece(piece_id("pay"))),
         [(story("second"), Some(5), None)]
     );
     assert_eq!(

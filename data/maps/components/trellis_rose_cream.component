@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "a1d198d2-08bc-411c-9609-67378cf25a7c",
+  "kind": "map",
+  "name": "trellis_rose_cream",
+  "category": "plants",
+  "model": "models/trellis_rose_cream.glb",
+  "mount": "wall",
+  "sway": [0, 0.01, 0]
+}

@@ -1,4 +1,6 @@
 {
+  "id": "c6ce8226-f43d-4666-9551-e7b099c1d116",
+  "name": "explosion_atomic",
   "description": "Explosion magic with the blast of a bomb: the same build-up as explosion (a ring flies up and wakes the rune circles, the caster charges, the ring falls), then a blinding flash, a ball of fire that lifts off, and a mushroom of smoke with a wall of dust along the ground",
   "note": "origin is the caster, target the place on the ground that is hit. The moments: the ring flies from 1.55 to 3.65, the ring falls at 5.75, lands at 6.25, the flash at 6.35.",
   "length": 18.77,

@@ -4,13 +4,15 @@
 use std::sync::Arc;
 
 use engine::Vec3;
+use ids::AssetId;
 use vfx::{Effect, EffectId, LayerKind, Library, Player, Shake, Stage};
 
 use super::swing;
 
-/// The name under which the shown effect is played: a copy of the chosen one,
-/// with only one layer left on if that is wanted. No file can have this name.
-pub const PREVIEW: &str = "<preview>";
+/// What the shown effect is played as: a copy of the chosen one, with only one layer left on
+/// if that is wanted. No file has this id, and none can have this name.
+pub const PREVIEW: AssetId = AssetId::known("9d1f5b36-7c0e-4b8a-8f27-3a6f1c2e9b40");
+const PREVIEW_NAME: &str = "<preview>";
 
 pub const SPEEDS: [f64; 4] = [0.1, 0.25, 0.5, 1.0];
 
@@ -21,8 +23,7 @@ const LONGEST_TAIL: f64 = 4.0;
 pub struct Playback {
     player: Player,
     id: Option<EffectId>,
-    /// The chosen effect, by the name of its file.
-    chosen: Option<String>,
+    chosen: Option<AssetId>,
     /// What is playing was made from this.
     source: Option<Arc<Effect>>,
     /// Only this layer is shown.
@@ -84,8 +85,8 @@ pub fn tail(effect: &Effect) -> f64 {
 }
 
 impl Playback {
-    pub fn chosen(&self) -> Option<&str> {
-        self.chosen.as_deref()
+    pub fn chosen(&self) -> Option<AssetId> {
+        self.chosen
     }
 
     /// The effect as its file has it, if it is sound.
@@ -114,9 +115,9 @@ impl Playback {
     }
 
     /// Shows another effect from its beginning.
-    pub fn choose(&mut self, name: &str) {
-        if self.chosen.as_deref() != Some(name) {
-            self.chosen = Some(name.to_owned());
+    pub fn choose(&mut self, id: AssetId) {
+        if self.chosen != Some(id) {
+            self.chosen = Some(id);
             self.source = None;
             self.solo = None;
             self.warnings.clear();
@@ -147,10 +148,10 @@ impl Playback {
     /// Makes the copy that is played, when the file was read again or another
     /// layer is alone. `true` if there is something to play.
     fn prepare(&mut self, library: &mut Library) -> bool {
-        let Some(name) = &self.chosen else {
+        let Some(chosen) = self.chosen else {
             return false;
         };
-        let Some(now) = library.get(name).cloned() else {
+        let Some(now) = library.get(&chosen.into()).cloned() else {
             // The file is gone or was never sound.
             if self.source.take().is_some() {
                 self.player.cut_all();
@@ -171,7 +172,7 @@ impl Playback {
                 layer.enabled &= number == alone;
             }
         }
-        library.insert(PREVIEW, copy);
+        library.insert(PREVIEW, PREVIEW_NAME, copy);
         if self.source.is_none() {
             // Newly chosen: from its beginning, unless a time was asked for.
             self.wanted = self.wanted.or(Some(0.0));
@@ -248,7 +249,9 @@ impl Playback {
             .set_points(id, swing::points(&effect, self.time));
         let shake = self.player.update(stage, library, self.clock, camera);
         for warning in self.player.take_warnings() {
-            let warning = warning.replace(PREVIEW, self.chosen.as_deref().unwrap_or(PREVIEW));
+            let chosen = self.chosen.and_then(|id| library.name(&id.into()));
+            let chosen = chosen.as_deref().unwrap_or(PREVIEW_NAME);
+            let warning = warning.replace(PREVIEW_NAME, chosen);
             if !self.warnings.contains(&warning) {
                 self.warnings.push(warning);
             }
@@ -267,6 +270,8 @@ mod tests {
         effect.unwrap_or_else(|| panic!("{:?}", problems.errors))
     }
 
+    const SHOWN: AssetId = AssetId::known("00000000-0000-4000-8000-000000000001");
+
     const GLOW: &str = r#"{"description": "a test", "length": 1.0, "layers": [
         {"name": "glow", "kind": "surface", "shape": "quad", "size": [[0, 1], [1, 3]]},
         {"name": "lamp", "kind": "light", "start": 0.5, "length": 0.5},
@@ -275,9 +280,9 @@ mod tests {
 
     fn run() -> (Playback, Library) {
         let mut library = Library::empty();
-        library.insert("glow", effect(GLOW));
+        library.insert(SHOWN, "glow", effect(GLOW));
         let mut playback = Playback::default();
-        playback.choose("glow");
+        playback.choose(SHOWN);
         (playback, library)
     }
 
@@ -369,7 +374,7 @@ mod tests {
         let calls = frame(&mut playback, &mut library, 0.0);
         assert_eq!((surfaces(&calls), lights(&calls)), (1, 1));
         // The file itself is as it was.
-        let kept = library.get("glow").expect("still there");
+        let kept = library.get(&SHOWN.into()).expect("still there");
         assert!(kept.layers.iter().all(|layer| layer.enabled));
     }
 
@@ -379,7 +384,7 @@ mod tests {
         frame(&mut playback, &mut library, 0.0);
         frame(&mut playback, &mut library, 0.6);
         playback.playing = false;
-        library.insert("glow", effect(&GLOW.replace("1.0", "2.0")));
+        library.insert(SHOWN, "glow", effect(&GLOW.replace("1.0", "2.0")));
         frame(&mut playback, &mut library, 0.0);
         assert_eq!(playback.time(), 0.0);
         assert!(playback.playing);
@@ -391,7 +396,7 @@ mod tests {
         let mut library = Library::empty();
         let mut playback = Playback::default();
         assert!(frame(&mut playback, &mut library, 0.016).len() <= 1);
-        playback.choose("nothing");
+        playback.choose(SHOWN);
         let calls = frame(&mut playback, &mut library, 0.016);
         assert_eq!(surfaces(&calls), 0);
         assert!(playback.effect().is_none());
@@ -404,9 +409,9 @@ mod tests {
             {"name": "trail", "kind": "ribbon", "from": "blade_base", "to": "blade_tip",
              "trail": 0.25}]}"#;
         let mut library = Library::empty();
-        library.insert("trail", effect(text));
+        library.insert(SHOWN, "trail", effect(text));
         let mut playback = Playback::default();
-        playback.choose("trail");
+        playback.choose(SHOWN);
         playback.playing = false;
         playback.seek(0.2);
         let calls = frame(&mut playback, &mut library, 0.0);

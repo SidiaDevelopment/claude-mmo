@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "5d769ddf-c1b5-4c08-9b52-03c77eb86b1e",
+  "kind": "map",
+  "name": "firewood_roofed",
+  "category": "market",
+  "model": "models/firewood_roofed.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0.01], "half": [1.134, 0.453], "height": 1.389 }
+  ],
+  "bare": [[-1.074, -0.383], [1.074, 0.403]]
+}

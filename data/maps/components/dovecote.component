@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "47edb06e-60d0-4bfc-a6e0-cee12e694e77",
+  "kind": "map",
+  "name": "dovecote",
+  "category": "market",
+  "model": "models/dovecote.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.16, "height": 3.94 }
+  ],
+  "bare": [[-0.6, -0.6], [0.6, 0.6]]
+}

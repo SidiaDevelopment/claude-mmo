@@ -1,0 +1,18 @@
+{
+  "component": 1,
+  "id": "68960e60-35a7-4a70-b80a-f1d8baff70a2",
+  "kind": "map",
+  "name": "maypole",
+  "category": "market",
+  "model": "models/maypole.glb",
+  "mount": "ground",
+  "sway": [0, 0.01, 0],
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.62, "height": 6.58 }
+  ],
+  "bare": [[-2.14, -2.077], [2.14, 2.059]],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [1.5, 1.1], "yaw": -140 },
+    { "key": "work_2", "kind": "work", "at": [-1.2, -1.4], "yaw": 40 }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "172455c0-63e9-40e3-b003-fc8575456873",
+  "kind": "map",
+  "name": "buoys",
+  "category": "harbour",
+  "model": "models/buoys.glb",
+  "mount": "ground",
+  "bare": [[-0.159, -0.255], [0.554, 0.521]]
+}

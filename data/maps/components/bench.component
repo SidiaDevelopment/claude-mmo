@@ -1,0 +1,17 @@
+{
+  "component": 1,
+  "id": "fa0d9dc9-aaed-494d-a6dc-112432afb868",
+  "kind": "map",
+  "name": "bench",
+  "category": "market",
+  "model": "models/bench.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [0.8, 0.213], "height": 0.445, "soft": true }
+  ],
+  "bare": [[-0.74, -0.153], [0.74, 0.153]],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [-0.19, 0.868] },
+    { "key": "seat", "kind": "seat", "at": [-0.583, 0], "beside": [[-0.163, 0]] }
+  ]
+}

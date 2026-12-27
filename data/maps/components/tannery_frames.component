@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "307d96df-f276-4e5f-95ee-ff8d2590ccc7",
+  "kind": "map",
+  "name": "tannery_frames",
+  "category": "buildings",
+  "model": "models/tannery_frames.glb",
+  "mount": "ground",
+  "bare": [[-2.6, -0.6], [2.6, 0.6]],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [0, 0.9] }
+  ]
+}

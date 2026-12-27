@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "id": "3b2afc67-6207-45a6-bee3-229a1ceba425",
+  "kind": "map",
+  "name": "wall_lantern_iron",
+  "category": "market",
+  "model": "models/wall_lantern_iron.glb",
+  "mount": "wall"
+}

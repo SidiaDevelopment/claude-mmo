@@ -1,9 +1,8 @@
 # Who of the townsfolk looks how, and which clip shows which activity.
 #
-# The ids are those of `people.cast` and `people.animals` in
-# tools/blender/town_layout.json; the activities are those of
-# `people.activities`. Made by hand; tools/blender/humanoids/check.py compares
-# it with the models (`-- folk`).
+# The names are the keys of `people` in the files data/maps/*.map, the activities
+# what they are `doing` there. Made by hand; tools/blender/humanoids/check.py
+# compares it with the models and the maps (`-- folk`).
 #
 # Every person has a model of their own. Draw it at `scale` (times the
 # position's own scale); its `tint` stays white. All people have the same clips:
@@ -100,7 +99,7 @@ work_bellows = { clip = "saw" }
 [own_loads]
 # What somebody carries on their ways, and in activities with `own = true`. Whoever
 # is not here has the load of `carry`. Who carries something on their ways at all is
-# in assets/townsfolk.toml (`walk`) and data/maps/town.people.toml (`carries`).
+# in assets/townsfolk.toml (`walk`) and data/maps/town.map (`carries`).
 baker       = "load_bread"
 greengrocer = "load_vegetables"
 fisher      = "load_fish"

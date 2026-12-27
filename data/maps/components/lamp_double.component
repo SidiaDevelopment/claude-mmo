@@ -1,0 +1,16 @@
+{
+  "component": 1,
+  "id": "c9f7f94a-6e5d-4387-a0fd-6d21801b30f1",
+  "kind": "map",
+  "name": "lamp_double",
+  "category": "market",
+  "model": "models/lamp_double.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.28, "height": 3.17 }
+  ],
+  "bare": [[-0.765, -0.2], [0.765, 0.2]],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [0, -0.75] }
+  ]
+}

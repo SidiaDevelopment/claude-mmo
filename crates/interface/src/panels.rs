@@ -406,6 +406,8 @@ pub struct Library {
     folder: Option<PathBuf>,
     /// With the frame in which each was last shown.
     open: HashMap<&'static str, (ScreenFile, u64)>,
+    /// What [`Self::news`] has said about each.
+    said: HashMap<&'static str, String>,
 }
 
 impl Library {
@@ -415,6 +417,7 @@ impl Library {
         Self {
             folder,
             open: HashMap::new(),
+            said: HashMap::new(),
         }
     }
 
@@ -439,6 +442,18 @@ impl Library {
         *shown = frame;
         file.refresh();
         Some(file.screen())
+    }
+
+    /// What is wrong with a panel that is open, such as a component that is missing. Said
+    /// once, and again when it is something else.
+    pub fn news(&mut self, name: &str) -> Option<String> {
+        let (name, (file, _)) = self.open.get_key_value(name)?;
+        let Some(problem) = &file.problem else {
+            self.said.remove(name);
+            return None;
+        };
+        let known = self.said.insert(name, problem.clone());
+        (known.as_ref() != Some(problem)).then(|| problem.clone())
     }
 
     /// Forgets the panels that were not shown in the frame before this one.

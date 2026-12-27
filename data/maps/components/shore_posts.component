@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "0a224142-6fb7-4e4f-a554-a742be782555",
+  "kind": "map",
+  "name": "shore_posts",
+  "category": "harbour",
+  "model": "models/shore_posts.glb",
+  "mount": "ground",
+  "behaviour": "posts"
+}

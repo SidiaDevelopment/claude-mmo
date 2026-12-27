@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "5d45ef17-05b4-4b76-b0b7-bf29a0744240",
+  "kind": "map",
+  "name": "gear_rack",
+  "category": "harbour",
+  "model": "models/gear_rack.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0.02], "half": [1.15, 0.38], "height": 2.164 }
+  ],
+  "bare": [[-1.09, -0.337], [1.09, 0.568]]
+}

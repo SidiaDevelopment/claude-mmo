@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "f98da5d0-efc2-4e5d-b935-e409973daaa9",
+  "kind": "map",
+  "name": "ivy_small",
+  "category": "plants",
+  "model": "models/ivy_small.glb",
+  "mount": "wall",
+  "sway": [0, 0.01, 0]
+}

@@ -1,0 +1,11 @@
+{
+  "component": 1,
+  "id": "db5dacfe-21b9-4133-950f-f57fc3d43cfd",
+  "kind": "map",
+  "name": "pot_lavender",
+  "category": "vessels",
+  "model": "models/pot_lavender.glb",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.246],
+  "bare": [[-0.212, -0.214], [0.17, 0.244]]
+}

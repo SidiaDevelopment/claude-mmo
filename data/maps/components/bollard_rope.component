@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "7cd12253-51f0-47b5-9449-814ca0cf2db2",
+  "kind": "map",
+  "name": "bollard_rope",
+  "category": "harbour",
+  "model": "models/bollard_rope.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.24, "height": 0.67, "soft": true }
+  ],
+  "bare": [[-0.18, -0.18], [0.669, 0.306]]
+}

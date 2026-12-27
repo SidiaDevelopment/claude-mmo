@@ -444,12 +444,13 @@ server ignores it; the format keeps it stable like the rest.
 
 ### B. Pieces: reusable parts
 
-`data/stories/pieces/<key>.json`, with a permanent number (`PieceId`). A
+A file anywhere under `data/stories/pieces`, with a random `id` (decision 24)
+that never changes; its `key` and the name of the file are only for people. A
 piece has `name`, `inputs` (`id`, `name`, type, default; types as the slots
 plus `variable`), one flow entrance, named flow exits, and boxes like a
 story, among them `piece_in`, `piece_out { name }` and value boxes
-`piece_input { input }`. A story uses it with a box `piece` { `piece`,
-`slots` per input, one output per exit }.
+`piece_input { input }`. A story uses it with a box `piece` { `piece` (the id),
+`name` (for people), `slots` per input, one output per exit }.
 
 Pieces are built in when stories are loaded, so the server never sees them.
 They may contain other pieces (4 deep, no circles) but no entries and no

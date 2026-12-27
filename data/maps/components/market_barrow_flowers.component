@@ -1,0 +1,15 @@
+{
+  "component": 1,
+  "id": "2300ba3a-bf22-420c-b21b-ea4ffa432911",
+  "kind": "map",
+  "name": "market_barrow_flowers",
+  "category": "carts",
+  "model": "models/market_barrow_flowers.glb",
+  "mount": "ground",
+  "sway": [0, 0.01, 0.9],
+  "solid": [
+    { "shape": "box", "center": [0, -0.025], "half": [0.95, 0.775], "height": 2.06 }
+  ],
+  "bare": [[-0.889, -1.191], [0.889, 0.672]],
+  "behaviour": "market_stall"
+}

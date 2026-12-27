@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "52306e39-738c-4823-a8ba-6fc41606d8c2",
+  "kind": "map",
+  "name": "harbour_goods",
+  "category": "harbour",
+  "model": "models/harbour_goods.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0.195, 0.212], "half": [1.004, 0.759], "height": 0.914 }
+  ],
+  "bare": [[-0.749, -0.487], [1.14, 0.911]]
+}

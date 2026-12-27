@@ -204,7 +204,7 @@ fn what_is_not_json_says_where() {
     assert!(effect.is_none());
     let error = &problems.errors[0];
     assert!(error.starts_with("is not sound JSON: "), "{error}");
-    assert!(error.contains("line 5"), "{error}");
+    assert!(error.contains("line 7"), "{error}");
     let (_, problems) = parse("[1, 2]");
     assert_eq!(
         problems.errors,

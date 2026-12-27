@@ -1,0 +1,14 @@
+{
+  "component": 1,
+  "id": "4130fb14-18f4-4c7d-9fb9-24f428e89891",
+  "kind": "map",
+  "name": "stairs_2",
+  "category": "buildings",
+  "model": "models/stairs_2.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [-1.425, 0], "half": [0.175, 1], "height": 1.399 },
+    { "shape": "box", "center": [1.425, 0], "half": [0.175, 1], "height": 1.399 }
+  ],
+  "bare": [[-1.6, -1], [1.6, 1]]
+}

@@ -1,0 +1,11 @@
+{
+  "component": 1,
+  "id": "3669cc2a-1e61-4794-b67b-8d58a5d97991",
+  "kind": "map",
+  "name": "bed_blue",
+  "category": "plants",
+  "model": "models/bed_blue.glb",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.1],
+  "bare": [[-0.975, -0.504], [0.975, 0.463]]
+}

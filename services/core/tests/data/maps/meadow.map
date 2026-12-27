@@ -1,0 +1,30 @@
+{
+  "map": 1,
+  "id": 2,
+  "key": "meadow",
+  "name": "Meadow",
+  "safe": false,
+  "min": [-64, -64],
+  "max": [64, 64],
+  "spawn": { "at": [0, 0], "radius": 3 },
+  "look": { "seed": 1, "weather": "", "sky": "#87b5d9", "sky_light": [0.4, 0.49, 0.62], "ground_light": [0.18, 0.22, 0.12], "fog": "#b0cfe2", "fog_start": 50, "exposure": 1, "haze": 0.8, "clouds": 0.35, "thick_clouds": 0.3, "cloud_wind": [9, 4], "wind": 0.3, "border": "fence", "beyond": "forest" },
+  "next": 1,
+  "things": [],
+  "walls": [
+    { "shape": "box", "center": [8, -6], "half": [2, 3], "height": 3 },
+    { "shape": "box", "center": [-12, 10], "half": [4, 1], "height": 2 },
+    { "shape": "cylinder", "center": [-6, -14], "radius": 1.5, "height": 6 },
+    { "shape": "cylinder", "center": [18, 14], "radius": 1.2, "height": 5 },
+    { "shape": "cylinder", "center": [30, -8], "radius": 1.4, "height": 6 }
+  ],
+  "spawners": [],
+  "portals": [],
+  "npcs": [],
+  "areas": [],
+  "objects": [],
+  "spots": [],
+  "people": [],
+  "waters": [],
+  "bridges": [],
+  "retired": { "things": [], "spots": [], "people": [] }
+}

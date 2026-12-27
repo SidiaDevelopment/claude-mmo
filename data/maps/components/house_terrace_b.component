@@ -1,0 +1,19 @@
+{
+  "component": 1,
+  "id": "0537e553-5ee7-491d-8ebd-4054376eca2b",
+  "kind": "map",
+  "name": "house_terrace_b",
+  "category": "buildings",
+  "model": "models/house_terrace_b.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [3, 4], "height": 9.6 }
+  ],
+  "bare": [[-3, -4], [3, 4]],
+  "marks": [
+    { "key": "door", "kind": "door", "at": [-1.55, 4.77] },
+    { "key": "door_2", "kind": "door", "at": [-1.5, -4.77], "yaw": 180 },
+    { "key": "school", "kind": "work", "at": [-1.55, 4.9], "yaw": 180 }
+  ],
+  "behaviour": "house"
+}

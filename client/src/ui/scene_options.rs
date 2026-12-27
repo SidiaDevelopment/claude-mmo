@@ -4,10 +4,10 @@ use engine::egui::scroll_area::ScrollBarVisibility;
 use engine::egui::style::ScrollStyle;
 use engine::egui::{Button, ScrollArea, Slider, Ui};
 use engine::{CloudQuality, Lighting, WaterQuality};
+use scenery::clock::TimeOfDay;
+use scenery::scene_options::{SceneOptions, ShadowLevel, TextureLevel, ViewDistance};
 
 use super::{theme, weather};
-use crate::view::clock::TimeOfDay;
-use crate::view::scene_options::{SceneOptions, ShadowLevel, TextureLevel, ViewDistance};
 
 /// For a page that can be higher than the window.
 pub fn scrolling(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {

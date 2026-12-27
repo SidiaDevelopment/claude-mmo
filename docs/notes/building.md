@@ -45,9 +45,12 @@ handed to the function that draws.
 
 Seen with a dozen target directories of agents on `D:` (2 to 38 GB each).
 The compiler then also dies with `STATUS_ACCESS_VIOLATION` or "IO failure
-on output stream"; those are the same thing.
+on output stream"; those are the same thing. A target directory with
+everything in it (client, editor, core, bots, their tests) is 15 to 20 GB.
 **Fix:** `df -h /d`. Delete your own target directory if it is half
 written and build again; never somebody else's. Tell the lead.
+`CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0` and
+`CARGO_PROFILE_TEST_DEBUG=0` from the start make one much smaller.
 
 ### A build says "Finished" and the program is the old one
 

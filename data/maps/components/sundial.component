@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "0fff5ada-aaa3-4d74-b58f-1ad7debd31a7",
+  "kind": "map",
+  "name": "sundial",
+  "category": "market",
+  "model": "models/sundial.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.28, "height": 1.14, "soft": true }
+  ],
+  "bare": [[-0.21, -0.203], [0.21, 0.203]]
+}

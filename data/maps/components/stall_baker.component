@@ -1,0 +1,17 @@
+{
+  "component": 1,
+  "id": "61494cec-ef1e-4d0c-92fb-a2d889f25bdf",
+  "kind": "map",
+  "name": "stall_baker",
+  "category": "market",
+  "model": "models/stall_baker.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0.025], "half": [1.45, 0.775], "height": 2.55 }
+  ],
+  "bare": [[-1.27, -0.786], [1.27, 0.942]],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [0.044, -1.249], "yaw": -2 }
+  ],
+  "behaviour": "stall"
+}

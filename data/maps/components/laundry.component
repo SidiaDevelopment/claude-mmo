@@ -1,0 +1,16 @@
+{
+  "component": 1,
+  "id": "4777a18a-927d-479a-9779-278e5c54dcbb",
+  "kind": "map",
+  "name": "laundry",
+  "category": "market",
+  "model": "models/laundry.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [-2, 0], "half": [0.06, 0.06], "height": 2.15 },
+    { "shape": "box", "center": [2, 0], "half": [0.06, 0.06], "height": 2.15 }
+  ],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [0, 0.9], "yaw": 180 }
+  ]
+}

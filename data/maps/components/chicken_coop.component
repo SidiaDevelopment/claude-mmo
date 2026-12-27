@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "d84d11ae-bb36-4931-8664-f277cbdb42a0",
+  "kind": "map",
+  "name": "chicken_coop",
+  "category": "market",
+  "model": "models/chicken_coop.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [0.7, 0.6], "height": 1.716 }
+  ],
+  "bare": [[-0.716, -0.565], [1.002, 1.364]]
+}

@@ -1,5 +1,10 @@
 {
-  "moon": {
-    "glow": [0.45, 0.65, 1.0]
+  "version": 1,
+  "effect": "cf042b89-b5b7-4ee1-b48a-29b5a7046bfa",
+  "name": "holy_wave",
+  "variants": {
+    "moon": {
+      "glow": [0.45, 0.65, 1.0]
+    }
   }
 }

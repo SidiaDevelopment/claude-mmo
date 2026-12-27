@@ -3,7 +3,7 @@ ground. See "The town's buildings" in README.md.
 
 Height 0 is the floor. Everything has a foundation that goes on to FOUND below
 it, so on a slope the floor belongs at the height of the ground at the door.
-Footprints, doors and marked places are written to town_buildings.json.
+Building them prints footprints and doors, for their components (data/maps/components).
 """
 
 import json
@@ -16,7 +16,7 @@ from mathutils.geometry import tessellate_polygon
 import buildings
 from buildings import (BOARDS, BRASS, DARK_IRON, IRON, OLD_TIMBER, RED_TILES, SHUTTER_BLUE, SHUTTER_GREEN, SLATE, STONE, TIMBER,
                        Gable, gable_wall, rafters, stone, tiled_roof, timber)
-from kit import Model, move, turn
+from kit import MODELS, Model, move, turn
 from nature import BLUE_YELLOW, RED_WHITE
 from shore import lantern_glass
 
@@ -41,7 +41,7 @@ def model(limit):
             low = min(p.z for p in m.points)
             m.triangles = [t for t in m.triangles if not all(m.points[i].z < low + 0.01 for i in t[0])]
             assert m.foot, m.name
-            _note(m)
+            _tell(m)
             return m
         made.__name__ = make.__name__
         LIMITS[make.__name__] = limit
@@ -51,34 +51,30 @@ def model(limit):
 
 
 ALL = []
-JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "town_buildings.json")
 
 
 def notes():
-    with open(JSON, encoding="utf-8") as f:
-        return json.load(f)["models"]
+    """What there is to say about the exported buildings, in the game's axes: {name:
+    `outline` (with roof and everything that juts out), `height`, `below` and `marks`}."""
+    return {make.__name__: _measure(make.__name__) for make in ALL if os.path.exists(os.path.join(MODELS, make.__name__ + ".gltf"))}
 
 
-def _note(m):
-    """Writes the footprint, in the game's axes (Z is the front)."""
-    data = {"version": 1, "models": {}}
-    if os.path.exists(JSON):
-        with open(JSON, encoding="utf-8") as f:
-            data = json.load(f)
+def _measure(name):
+    with open(os.path.join(MODELS, name + ".gltf"), encoding="utf-8") as f:
+        data = json.load(f)
+    corners = [data["accessors"][p["attributes"]["POSITION"]] for p in data["meshes"][0]["primitives"]]
+    low = [min(a["min"][i] for a in corners) for i in range(3)]
+    high = [max(a["max"][i] for a in corners) for i in range(3)]
+    return {"outline": {"min": [low[0], low[2]], "max": [high[0], high[2]]}, "height": high[1], "below": low[1],
+            "marks": {n["name"]: n["translation"] for n in data["nodes"] if "mesh" not in n}}
+
+
+def _tell(m):
+    """What a new component (data/maps/components) needs to know, in the game's axes."""
     x0, y0, x1, y1 = m.foot
     r = lambda v: round(float(v), 2) + 0.0
-    low, high = m.bounds()
-    data["models"][m.name] = {
-        "footprint": {"min": [r(x0), r(-y1)], "max": [r(x1), r(-y0)]}, "size": [r(x1 - x0), r(y1 - y0)],
-        "height": r(high[2]), "below": r(low[2]),
-        "outline": {"min": [r(low[0]), r(-high[1])], "max": [r(high[0]), r(-low[1])]},
-        "doors": [{"x": r(x), "y": r(z), "z": r(-y), "yaw": r(yaw)} for x, y, z, yaw in m.doors],
-        "marks": {n: [r(x), r(z), r(-y)] for n, (x, y, z) in sorted(m.marks.items())}, "note": m.note}
-    data["models"] = dict(sorted(data["models"].items()))
-    data["axes"] = "metres; x to the right, z out of the front, y up from the floor; yaw 0 looks along +z, 90 along +x"
-    with open(JSON, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(data, f, indent=1)
-        f.write("\n")
+    doors = [{"at": [r(x), r(-y)], "floor": r(z), "yaw": r(yaw)} for x, y, z, yaw in m.doors]
+    print(f"MADE {m.name}: solid x {r(x0)}..{r(x1)}, z {r(-y1)}..{r(-y0)}; doors {json.dumps(doors)}; {m.note}", flush=True)
 
 
 def mark(m, kind, x, y, z, number=True):

@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "id": "2c37f428-b55d-4275-a442-3ad47d39aff0",
+  "kind": "map",
+  "name": "fence_rail_post",
+  "category": "fences",
+  "model": "models/fence_rail_post.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.12, "height": 1.22 }
+  ]
+}

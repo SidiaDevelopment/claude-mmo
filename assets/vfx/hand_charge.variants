@@ -1,8 +1,13 @@
 {
-  "fire": {
-    "glow": [1.0, 0.35, 0.1]
-  },
-  "violet": {
-    "glow": [0.7, 0.3, 1.0]
+  "version": 1,
+  "effect": "28724b0c-4eaa-4cd7-bf21-8bc34d77a7f5",
+  "name": "hand_charge",
+  "variants": {
+    "fire": {
+      "glow": [1.0, 0.35, 0.1]
+    },
+    "violet": {
+      "glow": [0.7, 0.3, 1.0]
+    }
   }
 }

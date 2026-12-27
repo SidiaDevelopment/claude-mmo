@@ -68,7 +68,7 @@ window is too large: halve it first (`view/backdrop.rs` of the client does).
 Meshes, grass and animated models can only be made with the `Context`, on
 the thread of the window, but `Mesh`, `Grass`, `GrassPatch` and `MeshData`
 are `Send`. `client/src/assets/gpu.rs` lets a thread ask the window for
-them; see `client/ASSETS.md`.
+them; see `crates/assets/ASSETS.md`.
 
 ### egui 0.38, as it is used here
 

@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "9e416554-d5c3-4bd1-b9bf-05d25ac4ee10",
+  "kind": "map",
+  "name": "sledge",
+  "category": "carts",
+  "model": "models/sledge.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0.075], "half": [0.42, 0.875], "height": 0.472, "soft": true }
+  ],
+  "bare": [[-0.356, -0.74], [0.356, 1.325]]
+}

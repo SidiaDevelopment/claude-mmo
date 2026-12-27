@@ -83,7 +83,8 @@
           ],
           "visible": "login.idle",
           "type": "instance",
-          "component": "main_button",
+          "component": "b07c965e-eec6-406d-a8d2-eb6f03212df9",
+          "component_name": "main_button",
           "set": {
             "button/label.text": "Create an account"
           }
@@ -101,7 +102,8 @@
           ],
           "visible": "login.idle",
           "type": "instance",
-          "component": "button",
+          "component": "6da1f273-6101-473b-a98d-0932b1168a1c",
+          "component_name": "button",
           "set": {
             "button/label.text": "I have an account"
           }
@@ -139,7 +141,8 @@
           ],
           "visible": "login.busy",
           "type": "instance",
-          "component": "button",
+          "component": "6da1f273-6101-473b-a98d-0932b1168a1c",
+          "component_name": "button",
           "set": {
             "button/label.text": "Cancel"
           }

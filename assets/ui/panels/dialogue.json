@@ -53,7 +53,8 @@
             28.0
           ],
           "type": "instance",
-          "component": "close_button",
+          "component": "d443de53-4f5b-44d8-971c-c03030f506ef",
+          "component_name": "close_button",
           "set": {
             "button.hint": "Leave (Esc)"
           }
@@ -100,7 +101,8 @@
           ],
           "visible": "talk.listening",
           "type": "instance",
-          "component": "main_button",
+          "component": "b07c965e-eec6-406d-a8d2-eb6f03212df9",
+          "component_name": "main_button",
           "set": {
             "button.enabled": "talk.ready",
             "button/label.text": "Continue (E)"

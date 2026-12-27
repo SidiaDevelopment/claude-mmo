@@ -1,0 +1,14 @@
+{
+  "component": 1,
+  "id": "1ab58932-f295-4722-b888-8f8d9a83725f",
+  "kind": "map",
+  "name": "tree_apple_young",
+  "category": "plants",
+  "model": "models/tree_apple_young.glb",
+  "mount": "ground",
+  "sway": [0.12, 0.02, 0],
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.12, "height": 2.509 }
+  ],
+  "behaviour": "tree"
+}

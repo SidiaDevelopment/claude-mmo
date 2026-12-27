@@ -43,7 +43,7 @@ combat_seconds = 5
 share_range = 40.0
 bonus_per_member = 0.10
 
-[townsfolk]                  # the people of maps/<map>.people.toml
+[townsfolk]                  # the people of maps/<map>.map
 walking = "walk"             # activity on the way to somewhere
 indoors = "inside"           # activity in a building, not to be seen
 talking = "chat"             # activity while a player speaks to them

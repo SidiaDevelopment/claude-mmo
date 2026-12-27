@@ -288,6 +288,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "assets"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bundle",
+ "engine",
+ "png",
+ "tracing",
+]
+
+[[package]]
 name = "async-trait"
 version = "0.1.92"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -762,17 +773,18 @@ name = "client"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bundle",
+ "assets",
  "clap",
  "collision",
  "cpu-time",
  "engine",
  "gamedata",
+ "ids",
  "interface",
  "netclient",
- "png",
  "protocol",
  "rules",
+ "scenery",
  "serde",
  "serde_json",
  "story",
@@ -781,7 +793,6 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "vfx",
- "worldclock",
 ]
 
 [[package]]
@@ -824,6 +835,7 @@ name = "collision"
 version = "0.1.0"
 dependencies = [
  "gamedata",
+ "ids",
  "parry2d",
  "proptest",
  "protocol",
@@ -927,6 +939,7 @@ dependencies = [
  "collision",
  "fastrand",
  "gamedata",
+ "ids",
  "memory-stats",
  "proptest",
  "protocol",
@@ -1247,11 +1260,15 @@ name = "editor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "assets",
  "clap",
+ "collision",
  "engine",
  "gamedata",
  "ids",
  "interface",
+ "png",
+ "scenery",
  "serde_json",
  "story",
  "toml_edit 0.22.27",
@@ -1720,6 +1737,7 @@ dependencies = [
  "ids",
  "png",
  "serde",
+ "serde_json",
  "story",
  "thiserror 2.0.21",
  "toml",
@@ -2301,6 +2319,7 @@ name = "ids"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "uuid",
 ]
 
 [[package]]
@@ -2349,6 +2368,7 @@ name = "interface"
 version = "0.1.0"
 dependencies = [
  "engine",
+ "ids",
  "png",
  "serde",
  "serde_json",
@@ -2679,6 +2699,15 @@ name = "mach2"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
+
+[[package]]
+name = "maptool"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "collision",
+ "gamedata",
+]
 
 [[package]]
 name = "matchers"
@@ -4325,6 +4354,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "scenery"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "assets",
+ "collision",
+ "engine",
+ "gamedata",
+ "ids",
+ "protocol",
+ "serde",
+ "serde_json",
+ "tracing",
+ "worldclock",
+]
+
+[[package]]
 name = "schannel"
 version = "0.1.31"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5098,15 +5144,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "terraingen"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "gamedata",
- "png",
-]
-
-[[package]]
 name = "thiserror"
 version = "1.0.69"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5778,6 +5815,7 @@ name = "vfx"
 version = "0.1.0"
 dependencies = [
  "engine",
+ "ids",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

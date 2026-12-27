@@ -9,6 +9,7 @@ use engine::egui::{
     self, pos2, vec2, Align2, Color32, CursorIcon, FontId, Key, Painter, PointerButton, Pos2, Rect,
     Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
 };
+use ids::AssetId;
 use story::file::{Kind, StoryFile};
 use story::{Held, NodeId, Problem, SlotAt, SlotType};
 
@@ -302,7 +303,7 @@ pub struct Canvas {
     /// The small map is shown.
     pub map: bool,
     /// A piece whose box was clicked twice.
-    pub open_piece: Option<String>,
+    pub open_piece: Option<AssetId>,
     /// The words of what is chosen want the keyboard.
     pub write: bool,
     /// Why something was not possible, where on the canvas, and since when.
@@ -698,7 +699,7 @@ impl Canvas {
                     let node = on.id().and_then(|id| graph::node(&history.story, id));
                     let kind = node.map(|node| &node.kind);
                     if let (Some(Kind::Piece { piece, .. }), Under::Box(_)) = (kind, on) {
-                        self.open_piece = Some(piece.clone());
+                        self.open_piece = *piece;
                     }
                 }
             }

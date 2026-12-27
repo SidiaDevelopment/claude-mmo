@@ -120,7 +120,7 @@ command above with `--replace`; `tools/blender/README.md` has it.
 ### A changed file is not shown by the running client
 
 **Cause:** the client only watches its assets if it is asked to.
-**Fix:** start it with `--watch` (or `MMO_WATCH=1`); `client/ASSETS.md`,
+**Fix:** start it with `--watch` (or `MMO_WATCH=1`); `crates/assets/ASSETS.md`,
 "A file changes", says what is loaded again. The editor always rereads the
 file that is open in the viewer. A changed file of a scenery (a prop, the
 ground, a house) builds the whole scenery of the map again, which takes 2
@@ -219,3 +219,19 @@ it twice: the first run shows the pictures as they are. Without
 `normalize` and `trim` are off everywhere: the volumes in the game were
 set for the files as they are. The Inspector shows how loud a sound is, to
 compare two before changing anything.
+
+### `Rc::get_mut` gives `None` although nobody else holds the `Rc`
+
+Seen in `Sceneries::reload` (`crates/scenery/src/scene.rs`): a changed model
+was to be put into the scenery where it is, and the whole scenery was built
+again instead.
+**Cause:** `get_mut` also refuses while a `Weak` exists, and one taken out of
+a map into a local variable is still alive.
+**Fix:** drop every `Weak` before, make new ones after. Log
+`Rc::strong_count` and `Rc::weak_count` to see which it is.
+
+### Tip: see what a reload did
+
+`RUST_LOG=warn,mmo_client=info,scenery=info,assets=info` with `--watch`:
+`assets: changed: ...` names the files, then either `followed the files`
+(put in where it stands) or `built the scenery` (the whole map again).

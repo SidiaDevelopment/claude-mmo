@@ -1,0 +1,28 @@
+{
+  "component": 1,
+  "id": "f65027c4-a3ff-4544-a84e-a7d8a75be9c4",
+  "kind": "map",
+  "name": "market_hall",
+  "category": "buildings",
+  "model": "models/market_hall.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [-5.3, -3.3], "half": [0.32, 0.32], "height": 10.422 },
+    { "shape": "box", "center": [-5.3, 3.3], "half": [0.32, 0.32], "height": 10.422 },
+    { "shape": "box", "center": [-1.77, -3.3], "half": [0.32, 0.32], "height": 10.422 },
+    { "shape": "box", "center": [-1.77, 3.3], "half": [0.32, 0.32], "height": 10.422 },
+    { "shape": "box", "center": [1.77, -3.3], "half": [0.32, 0.32], "height": 10.422 },
+    { "shape": "box", "center": [1.77, 3.3], "half": [0.32, 0.32], "height": 10.422 },
+    { "shape": "box", "center": [5.3, -3.3], "half": [0.32, 0.32], "height": 10.422 },
+    { "shape": "box", "center": [5.3, 3.3], "half": [0.32, 0.32], "height": 10.422 },
+    { "shape": "box", "center": [0, -2.6], "half": [1.3, 0.2], "height": 0.45, "soft": true }
+  ],
+  "bare": [[-6, -4], [6, 4]],
+  "marks": [
+    { "key": "hall_bench_n", "kind": "seat", "at": [-0.4, -2.6], "beside": [[0.4, -2.6]] },
+    { "key": "hall_bench_s", "kind": "seat", "at": [1, 2.6], "yaw": 180, "beside": [[0.2, 2.6]] },
+    { "key": "hall_east", "kind": "work", "at": [3.4, 0], "yaw": -90 },
+    { "key": "hall_play", "kind": "work", "at": [-0.4, 0.4], "yaw": 45, "beside": [[-1.178, 1.178]] }
+  ],
+  "behaviour": "market"
+}

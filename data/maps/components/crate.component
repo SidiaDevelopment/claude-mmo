@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "5b20fccc-251d-47ee-9e56-076e95d14e1b",
+  "kind": "map",
+  "name": "crate",
+  "category": "vessels",
+  "model": "models/crate.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.42, "height": 0.8, "soft": true }
+  ],
+  "bare": [[-0.34, -0.34], [0.34, 0.34]]
+}

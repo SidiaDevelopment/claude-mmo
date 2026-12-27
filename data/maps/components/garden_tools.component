@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "b1720807-836e-465b-b0f5-d596b21ef3dd",
+  "kind": "map",
+  "name": "garden_tools",
+  "category": "market",
+  "model": "models/garden_tools.glb",
+  "mount": "ground",
+  "bare": [[-0.54, -0.257], [0.45, 0.08]]
+}

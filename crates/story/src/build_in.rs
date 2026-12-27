@@ -7,6 +7,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use ids::asset::missing;
+use ids::AssetId;
+
 use crate::file::{Kind, Node, PieceExit, PieceSlot, StoryFile};
 use crate::piece::PieceFile;
 use crate::{text, Held, Names, NodeId, SlotType};
@@ -19,9 +22,9 @@ pub const MAX_NESTING: usize = 4;
 pub struct Inside {
     /// The `piece` box in the story.
     pub at: NodeId,
-    /// From the outermost piece on: its key, and the box in it. The last one
+    /// From the outermost piece on: its id, and the box in it. The last one
     /// is the box itself, those before it are `piece` boxes.
-    pub path: Vec<(String, NodeId)>,
+    pub path: Vec<(AssetId, NodeId)>,
 }
 
 /// `22/5`: the box 5 of the piece that box 22 uses.
@@ -67,13 +70,14 @@ impl StoryFile {
         let mut story = expanded.story;
         for node in &mut story.nodes {
             if let Some(to) = expanded.passes.get(&node.id) {
-                let (piece, exit) = match &node.kind {
-                    Kind::Piece { piece, .. } => (piece.clone(), "in".to_owned()),
-                    Kind::PieceOut { name } => (String::new(), name.clone()),
+                let (piece, name, exit) = match &node.kind {
+                    Kind::Piece { piece, name, .. } => (*piece, name.clone(), "in".to_owned()),
+                    Kind::PieceOut { name } => (None, String::new(), name.clone()),
                     _ => continue,
                 };
                 node.kind = Kind::Piece {
                     piece,
+                    name,
                     slots: Vec::new(),
                     exits: vec![PieceExit { exit, to: *to }],
                 };
@@ -114,6 +118,7 @@ pub(crate) fn expand(story: &StoryFile, names: &Names, above: NodeId) -> Expande
     for node in &story.nodes {
         if let Kind::Piece {
             piece,
+            name,
             slots,
             exits,
         } = &node.kind
@@ -126,7 +131,7 @@ pub(crate) fn expand(story: &StoryFile, names: &Names, above: NodeId) -> Expande
                 slots,
                 exits,
             };
-            if let Err(reason) = builder.build_in(piece, &use_) {
+            if let Err(reason) = builder.build_in((*piece, name), &use_) {
                 builder.out.problems.push((node.id, reason));
             }
         }
@@ -141,7 +146,7 @@ struct Builder<'a> {
     /// None: there are no numbers left.
     next: Option<u16>,
     /// Whether a piece has no mistakes of its own.
-    sound: HashMap<String, bool>,
+    sound: HashMap<AssetId, bool>,
     out: Expanded,
 }
 
@@ -150,7 +155,7 @@ struct Use<'a> {
     id: NodeId,
     /// The box in the file of the story.
     at: NodeId,
-    path: Vec<(String, NodeId)>,
+    path: Vec<(AssetId, NodeId)>,
     place: [i32; 2],
     slots: &'a [PieceSlot],
     exits: &'a [PieceExit],
@@ -165,28 +170,29 @@ impl Builder<'_> {
         Ok(NodeId(id))
     }
 
-    fn build_in(&mut self, key: &str, of: &Use) -> Result<(), String> {
+    /// `piece`: its id, and what the box says it is called.
+    fn build_in(&mut self, piece: (Option<AssetId>, &str), of: &Use) -> Result<(), String> {
         let names = self.names;
-        if key.is_empty() {
+        let (Some(id), label) = piece else {
             return Err("no piece is chosen".into());
-        }
-        let Some(piece) = names.pieces.get(key) else {
-            return Err(format!("there is no piece {key:?}"));
+        };
+        let Some(piece) = names.pieces.get(&id) else {
+            return Err(missing("piece", id, label));
         };
         // Only its own mistakes: whether it goes round in a circle is among
         // them, so this ends.
-        let is_sound = match self.sound.get(key) {
+        let is_sound = match self.sound.get(&id) {
             Some(is_sound) => *is_sound,
             None => {
                 let is_sound = !crate::check_piece(piece, names)
                     .iter()
                     .any(|p| p.is_error());
-                self.sound.insert(key.to_owned(), is_sound);
+                self.sound.insert(id, is_sound);
                 is_sound
             }
         };
         if !is_sound {
-            return Err(format!("the piece {key:?} has mistakes of its own"));
+            return Err(format!("the piece {:?} has mistakes of its own", piece.key));
         }
         self.copy(piece, of)
     }
@@ -257,11 +263,12 @@ impl Builder<'_> {
                 }
                 Kind::Piece {
                     piece: inner,
+                    name,
                     slots,
                     exits,
                 } => {
                     let mut path = of.path.clone();
-                    path.push((piece.key.clone(), node.id));
+                    path.push((piece.id, node.id));
                     let use_ = Use {
                         id,
                         at: of.at,
@@ -270,7 +277,7 @@ impl Builder<'_> {
                         slots,
                         exits,
                     };
-                    self.build_in(inner, &use_)?;
+                    self.build_in((*inner, name), &use_)?;
                 }
                 _ => {}
             }
@@ -280,7 +287,7 @@ impl Builder<'_> {
 
     fn add(&mut self, piece: &PieceFile, of: &Use, node: &Node, id: NodeId, kind: Kind) {
         let mut path = of.path.clone();
-        path.push((piece.key.clone(), node.id));
+        path.push((piece.id, node.id));
         self.out.inside.insert(id, Inside { at: of.at, path });
         let at = of.place;
         self.out.story.nodes.push(Node { id, at, kind });
@@ -288,48 +295,41 @@ impl Builder<'_> {
 }
 
 /// How deep the pieces are that a piece uses, itself included, or the way by
-/// which it leads back to itself.
+/// which it leads back to itself, by their keys.
 pub(crate) fn nesting(piece: &PieceFile, names: &Names) -> Result<usize, Vec<String>> {
-    fn used(piece: &PieceFile) -> impl Iterator<Item = &str> {
+    fn used(piece: &PieceFile) -> impl Iterator<Item = AssetId> + '_ {
         piece.nodes.iter().filter_map(|node| match &node.kind {
-            Kind::Piece { piece, .. } => Some(piece.as_str()),
+            Kind::Piece { piece, .. } => *piece,
             _ => None,
         })
     }
     fn deep<'a>(
-        key: &'a str,
         piece: &'a PieceFile,
         names: &'a Names,
-        way: &mut Vec<&'a str>,
-        known: &mut HashMap<&'a str, usize>,
+        way: &mut Vec<&'a PieceFile>,
+        known: &mut HashMap<AssetId, usize>,
     ) -> Result<usize, Vec<String>> {
-        way.push(key);
+        way.push(piece);
         let mut most = 0;
         for next in used(piece) {
-            if let Some(start) = way.iter().position(|key| *key == next) {
+            if let Some(start) = way.iter().position(|piece| piece.id == next) {
                 // Another piece's circle is that piece's mistake, but then
                 // this one cannot be built in either.
-                let mut circle: Vec<String> = way[start..].iter().map(|k| (*k).into()).collect();
-                circle.push(next.to_owned());
+                let mut circle: Vec<String> = way[start..].iter().map(|p| p.key.clone()).collect();
+                circle.push(way[start].key.clone());
                 return Err(circle);
             }
-            let depth = match (known.get(next), names.pieces.get(next)) {
+            let depth = match (known.get(&next), names.pieces.get(&next)) {
                 (Some(depth), _) => *depth,
-                (None, Some(piece)) => deep(next, piece, names, way, known)?,
+                (None, Some(piece)) => deep(piece, names, way, known)?,
                 // Reported as missing.
                 (None, None) => 0,
             };
             most = most.max(depth);
         }
         way.pop();
-        known.insert(key, most + 1);
+        known.insert(piece.id, most + 1);
         Ok(most + 1)
     }
-    deep(
-        &piece.key,
-        piece,
-        names,
-        &mut Vec::new(),
-        &mut HashMap::new(),
-    )
+    deep(piece, names, &mut Vec::new(), &mut HashMap::new())
 }

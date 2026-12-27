@@ -1,0 +1,14 @@
+{
+  "component": 1,
+  "id": "8befc142-e93d-4f01-a18a-ba731f6270dc",
+  "kind": "map",
+  "name": "herb_planter_long",
+  "category": "plants",
+  "model": "models/herb_planter_long.glb",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.64],
+  "solid": [
+    { "shape": "box", "center": [-0.004, 0], "half": [1.039, 0.285], "height": 1.084 }
+  ],
+  "bare": [[-0.983, -0.225], [0.975, 0.225]]
+}

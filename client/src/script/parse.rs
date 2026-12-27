@@ -10,6 +10,11 @@ use engine::{
     AmbientOcclusion, CloudQuality, Effects, GraphicsInterface, KeyCode, Lighting, RainQuality,
     SurfaceDetail, WaterQuality,
 };
+use scenery::clock::TimeOfDay;
+use scenery::grass::GrassLevel;
+use scenery::scene_options::{SceneOptions, ShadowLevel, TextureLevel, ViewDistance};
+use scenery::weather::schedule::Strike;
+use scenery::weather::{Choice, Flashes, State};
 
 use super::condition::{Condition, Number, QuestIs, TradeState};
 use super::film::Pose;
@@ -23,11 +28,6 @@ use crate::ui::menu::{Graphics, Section};
 use crate::ui::social::Tab;
 use crate::ui::Dock;
 use crate::view::camera::{CameraOptions, Stage};
-use crate::view::clock::TimeOfDay;
-use crate::view::grass::GrassLevel;
-use crate::view::scene_options::{SceneOptions, ShadowLevel, TextureLevel, ViewDistance};
-use crate::weather::schedule::Strike;
-use crate::weather::{Choice, Flashes, State};
 use protocol::{ChatChannel, SocialRequest};
 
 const DEFAULT_STEP_TIMEOUT: Duration = Duration::from_secs(20);
@@ -1135,13 +1135,12 @@ fn vfx(args: &mut Args) -> Result<VfxStep> {
     if name == "stop" {
         return Ok(VfxStep::Stop);
     }
-    // The name of a file without its ending, and nothing that leaves the folder.
-    // After a colon comes one of its variants.
+    // Its name as its file says, or its id. After a colon comes one of its variants.
     let plain = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
-    let (file, variant) = name.split_once(':').unwrap_or((name, "x"));
+    let (effect, variant) = name.split_once(':').unwrap_or((name, "x"));
     ensure!(
-        !file.is_empty() && !variant.is_empty() && file.chars().chain(variant.chars()).all(plain),
-        "{name:?} is not the name of an effect: the name of a file in assets/vfx without .vfx, and :VARIANT for one of its variants"
+        !effect.is_empty() && !variant.is_empty() && effect.chars().chain(variant.chars()).all(plain),
+        "{name:?} is not the name of an effect: what a file in assets/vfx has as its \"name\", and :VARIANT for one of its variants"
     );
     let (mut at, mut target, mut carried) = (None, None, false);
     while let Some(word) = args.next() {

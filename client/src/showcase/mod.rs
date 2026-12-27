@@ -291,7 +291,7 @@ impl FakeServer {
         self.merchants.clear();
         for npc in self.map.npc.clone() {
             let kind = EntityKind::Npc { npc: npc.npc };
-            let merchant = self.spawn(kind, npc.position, npc.yaw);
+            let merchant = self.spawn(kind, npc.position, npc.yaw_degrees.to_radians());
             self.merchants.push((merchant, npc.npc));
         }
         for portal in self.map.portal.clone() {

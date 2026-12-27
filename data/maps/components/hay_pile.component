@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "9f27f014-84d5-4226-8eb8-d4391a097177",
+  "kind": "map",
+  "name": "hay_pile",
+  "category": "market",
+  "model": "models/hay_pile.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.7, "height": 1.628 }
+  ],
+  "bare": [[-0.884, -0.726], [1.083, 0.875]]
+}

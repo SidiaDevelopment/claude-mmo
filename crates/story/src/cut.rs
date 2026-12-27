@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ids::PieceId;
+use ids::AssetId;
 
 use crate::canvas::Canvas;
 use crate::file::{Kind, Node, PieceExit, PieceSlot, Question, Slot, StoryFile};
@@ -57,7 +57,7 @@ impl StoryFile {
     pub fn cut_out(
         &self,
         nodes: &[NodeId],
-        id: PieceId,
+        id: AssetId,
         key: &str,
         name: &str,
     ) -> Result<Cut, Uncut> {
@@ -184,7 +184,8 @@ impl StoryFile {
             id: new_box,
             at: [left, top],
             kind: Kind::Piece {
-                piece: key.to_owned(),
+                piece: Some(id),
+                name: name.to_owned(),
                 slots: maker.slots,
                 exits: exits.collect(),
             },

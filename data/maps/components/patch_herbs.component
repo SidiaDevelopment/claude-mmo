@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "5130ec57-4d99-49fb-ad69-597db7cc9f4c",
+  "kind": "map",
+  "name": "patch_herbs",
+  "category": "plants",
+  "model": "models/patch_herbs.glb",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0]
+}

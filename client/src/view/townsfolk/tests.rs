@@ -253,7 +253,7 @@ fn they_turn_smoothly_and_walk_on_bridges() {
     stage.spawn([8.5, 68.8], "fish");
     stage.frames(1);
     let height = stage.world.collision.height_at(8.5, 68.8);
-    let layout = testing::layout(&testing::designed());
+    let layout = scenery::layout::Layout::of(&testing::lands().maps["town"]);
     let bottom = layout.land.height(Vec2::new(8.5, 68.8));
     assert!(height > bottom + 0.5, "{height} over {bottom}");
     assert_eq!(stage.smith().at.y, height);

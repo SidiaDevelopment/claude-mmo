@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "b2fdd71f-3025-49b4-8bef-9e90630ea4bc",
+  "kind": "map",
+  "name": "barrels_a",
+  "category": "market",
+  "model": "models/barrels_a.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0.316, -0.037], "half": [0.78, 0.972], "height": 0.95 }
+  ],
+  "bare": [[-0.404, -0.949], [1.036, 0.874]]
+}

@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "9b0afcf2-ca71-4b18-a836-160fd1e5957c",
+  "kind": "map",
+  "name": "anchor",
+  "category": "harbour",
+  "model": "models/anchor.glb",
+  "mount": "ground",
+  "bare": [[-0.611, -1.488], [0.824, -0.005]]
+}

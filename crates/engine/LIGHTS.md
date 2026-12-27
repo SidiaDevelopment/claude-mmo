@@ -186,7 +186,7 @@ day of 20 minutes that is a few frames about every second.
 
 # For the weather
 
-Two calls each frame. In the game both are in `client/src/view/weather.rs`:
+Two calls each frame. In the game both are in `crates/scenery/src/skies.rs`:
 `change_light`, and `Ground::show` for the flash.
 
 ```rust

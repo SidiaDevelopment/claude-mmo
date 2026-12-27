@@ -1,0 +1,16 @@
+{
+  "component": 1,
+  "id": "c6a2472e-222c-4027-8c3f-c25568ce453d",
+  "kind": "map",
+  "name": "bench_back",
+  "category": "market",
+  "model": "models/bench_back.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, -0.046], "half": [0.8, 0.259], "height": 0.926 }
+  ],
+  "bare": [[-0.74, -0.245], [0.74, 0.153]],
+  "marks": [
+    { "key": "seat", "kind": "seat", "at": [-0.4, 0], "beside": [[0.4, 0]] }
+  ]
+}

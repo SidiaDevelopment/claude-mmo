@@ -3,21 +3,27 @@
 //! through [`Client::perform`], whether it comes from a button, a key or a
 //! script.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
+use assets::Assets;
 use engine::{egui, CloudQuality, Context, KeyCode, Vec2, Vec3};
 use gamedata::GameData;
 use netclient::Event;
 use protocol::{
-    ChatChannel, ClientMsg, EnteredWorld, EntityId, LeaveReason, ServerMsg, TALK_RANGE,
+    ChatChannel, ClientMsg, EnteredWorld, EntityId, LeaveReason, MapId, ServerMsg, TALK_RANGE,
 };
+use scenery::atmosphere::{Look, SkyTuning};
+use scenery::clock::WorldTime;
+use scenery::grass::GrassOptions;
+use scenery::scene::{Sceneries, Scenery};
+use scenery::weather::{Control, Place, Shown};
 
 use crate::account::SavedAccount;
-use crate::assets::Assets;
 use crate::controls::{Controls, Injected, IN_MENU, WHILE_LEAVING};
 use crate::fps::FpsCounter;
 use crate::game::cues::{Cue, Sound};
@@ -26,6 +32,7 @@ use crate::game::inventory::Potion;
 use crate::game::log::Tone;
 use crate::game::talk::Conversation;
 use crate::game::{Destination, World};
+use crate::hearing::{self, Hearing};
 use crate::net::{Mode, NetEvent, Network};
 use crate::performance::Performance;
 use crate::preferences::{Preferences, PreferencesFile};
@@ -39,16 +46,12 @@ use crate::ui::menu::{Display, Graphics, GraphicsInUse, Settings};
 use crate::ui::performance::{PerformanceWindow, Sources};
 use crate::ui::{self, theme, Action, Dock, Panels};
 use crate::view::actors::{Actors, Models};
-use crate::view::atmosphere::{Look, SkyTuning};
 use crate::view::backdrop::{self, Backdrop};
 use crate::view::camera::{Around as CameraAround, CameraOptions, OrbitCamera, Stage};
-use crate::view::clock::WorldTime;
-use crate::view::grass::GrassOptions;
 use crate::view::nameplates::Nameplates;
 use crate::view::picking;
-use crate::view::scenery::{Sceneries, Scenery, Shared};
+use crate::view::townsfolk;
 use crate::view::vfx::Vfx;
-use crate::weather::{Control, Place, Shown};
 
 /// Seconds after a conversation in which its keys do nothing else.
 const KEYS_AFTER_TALK: f64 = 0.4;
@@ -71,6 +74,7 @@ pub struct InGame {
     pub camera: OrbitCamera,
     pub panels: Panels,
     scenery: Rc<Scenery>,
+    hearing: Rc<Hearing>,
     actors: Actors,
     nameplates: Nameplates,
     /// Nameplates are not drawn.
@@ -141,6 +145,8 @@ pub struct Client {
     /// While a map is loaded behind the forms: when the last frame began, and
     /// the longest time from one to the next.
     pace: Option<(Instant, Duration)>,
+    /// What is heard on each of the maps.
+    hearing: HashMap<MapId, Rc<Hearing>>,
     /// Effects from `assets/vfx`, and what of them is playing.
     pub vfx: Vfx,
     /// How often changed files were taken up, see [`Client::reloaded`].
@@ -158,7 +164,7 @@ impl Client {
         preferences: PreferencesFile,
         scripted: bool,
     ) -> anyhow::Result<Self> {
-        let mut laps = crate::laps::Laps::of("client");
+        let mut laps = assets::laps::Laps::of("client");
         theme::apply(&ctx.egui());
         let chosen = preferences.preferences();
         let mut sounds = Sounds::load(&assets).context("loading the sounds")?;
@@ -169,7 +175,9 @@ impl Client {
         // To try out with a script what a player gets.
         let background = std::env::var_os("MMO_LOADING").is_some_and(|v| v == "background");
         let waits = scripted && !background;
-        let mut sceneries = Sceneries::new(&assets, &data);
+        let people = data.people.iter();
+        let sitting = people.map(|people| (people.id, townsfolk::sitting(people)));
+        let mut sceneries = Sceneries::new(assets.files(), sitting.collect());
         let mut backdrop = Backdrop::new(&ctx.egui(), &data, !waits);
         if let Some(map) = backdrop.wanted() {
             sceneries.begin(map);
@@ -196,6 +204,7 @@ impl Client {
             models,
             sounds,
             backdrop,
+            hearing: HashMap::new(),
             data,
             data_dir,
             network,
@@ -319,13 +328,13 @@ impl Client {
         let mut ears = None;
         match &mut self.screen {
             Screen::Login => {
-                self.backdrop.show(ctx, &self.sceneries.shared, grass);
+                self.backdrop.show(ctx, grass);
                 self.vfx.outside_the_world(ctx, now);
                 ui_began = Instant::now();
                 actions.extend(self.login.show(&egui, self.network.progress()));
             }
             Screen::Characters => {
-                self.backdrop.show(ctx, &self.sceneries.shared, grass);
+                self.backdrop.show(ctx, grass);
                 self.vfx.outside_the_world(ctx, now);
                 ui_began = Instant::now();
                 actions.extend(self.characters.show(&egui, &self.data));
@@ -358,7 +367,7 @@ impl Client {
                 self.models.need(ctx, &game.world);
                 game.frame(
                     ctx,
-                    (&self.models, &mut self.vfx, &self.sceneries.shared),
+                    (&self.models, &mut self.vfx),
                     &self.camera_options,
                     grass,
                     &controls,
@@ -416,11 +425,12 @@ impl Client {
         }
         self.show_performance(ctx, now);
         if self.sky_window {
-            let map = self
-                .in_game()
-                .map_or("", |game| game.world.map.key.as_str());
             let thick = self.graphics.scene.clouds != CloudQuality::Off;
-            let own = Look::of(map).cloud_cover(thick);
+            let look = self
+                .in_game()
+                .map(|game| Look::of(&game.world.map.scene.look));
+            let look = look.unwrap_or_else(|| Look::of(&Default::default()));
+            let own = look.cloud_cover(thick);
             let weather = &mut self.weather.window;
             ui::sky::show(&egui, &mut self.sky_window, &mut self.sky, own, weather);
         }
@@ -445,15 +455,16 @@ impl Client {
         let around = match &self.screen {
             Screen::InGame(game) => {
                 let ears = game.world.own_drawn;
-                let sea = game.scenery.at_sea(ears, &shown);
+                let scenery = &game.scenery;
+                let sea = game.hearing.at_sea(scenery, ears, &shown);
                 Some(Around {
                     ears,
                     sea,
-                    weather: game.scenery.weather_at(ears, &shown),
+                    weather: hearing::weather_at(scenery, ears, &shown),
                     thunder: self.weather.thunder(),
                     effects: self.vfx.heard(),
-                    sources: game.scenery.sources(),
-                    now: game.scenery.now(&shown, sea.as_ref()),
+                    sources: game.hearing.sources(),
+                    now: hearing::now(scenery, &shown, sea.as_ref()),
                     blows: &blows,
                 })
             }
@@ -757,7 +768,7 @@ impl Client {
     }
 
     /// If the assets are watched and files have changed: what was made of
-    /// them is made again. See `client/ASSETS.md`.
+    /// them is made again. See `crates/assets/ASSETS.md`.
     fn reload(&mut self, ctx: &Context) {
         let Some(changed) = self.assets.changed(ctx) else {
             return;
@@ -769,7 +780,18 @@ impl Client {
                 game.actors.forget();
             }
         }
-        self.sceneries.reload(&changed);
+        let shown = match &mut self.screen {
+            Screen::InGame(game) => Some(&mut game.scenery),
+            _ => None,
+        };
+        let behind = self.backdrop.scenery_mut();
+        self.sceneries
+            .reload(ctx, &self.data, &changed, shown, behind);
+        // What is heard follows from where things are.
+        self.hearing.clear();
+        if let Screen::InGame(game) = &mut self.screen {
+            game.hearing = Rc::new(Hearing::new(&game.world.map, &game.scenery));
+        }
         self.reloads += 1;
     }
 
@@ -833,6 +855,7 @@ impl Client {
                     self.backdrop.replace(map, &scenery);
                     if let Screen::InGame(game) = &mut self.screen {
                         if game.world.map.id == map {
+                            game.hearing = Rc::new(Hearing::new(&game.world.map, &scenery));
                             game.scenery = scenery;
                         }
                     }
@@ -874,7 +897,7 @@ impl Client {
         // The last moment in which the town is seen without anything in front
         // of it: a picture for the next start.
         if let Some(file) = self.backdrop.picture_wanted() {
-            self.backdrop.show_alone(ctx, &self.sceneries.shared, grass);
+            self.backdrop.show_alone(ctx, grass);
             ctx.save_screenshot(file);
             return true;
         }
@@ -926,10 +949,14 @@ impl Client {
         };
         self.reached.push("in the world");
         world.estimate_time(wall_clock(), now);
+        let hearing = self.hearing.entry(world.map.id);
+        let hearing = hearing.or_insert_with(|| Rc::new(Hearing::new(&world.map, &scenery)));
+        let hearing = hearing.clone();
         if let Screen::InGame(game) = &mut self.screen {
             let before = std::mem::replace(&mut game.world, world);
             game.world.follow(before, now);
             game.scenery = scenery;
+            game.hearing = hearing;
             game.actors = Actors::default();
             game.nameplates = Nameplates::default();
             game.camera.yaw = yaw;
@@ -939,6 +966,7 @@ impl Client {
         self.social.begin(&world.name);
         let mut game = InGame {
             scenery,
+            hearing,
             camera: OrbitCamera::new(yaw),
             panels: Panels::new(),
             actors: Actors::default(),
@@ -1049,7 +1077,7 @@ impl InGame {
     fn frame(
         &mut self,
         ctx: &mut Context,
-        (models, vfx, shared): (&Models, &mut Vfx, &Shared),
+        (models, vfx): (&Models, &mut Vfx),
         options: &CameraOptions,
         grass: GrassOptions,
         controls: &Controls,
@@ -1092,7 +1120,7 @@ impl InGame {
         let time = self.world.server_time(now);
         // Nothing gives way to somebody whom the camera does not follow.
         let subject = self.camera.fixed.as_ref().map_or(position, |c| c.position);
-        self.scenery.draw(ctx, shared, subject, grass, time);
+        self.scenery.draw(ctx, subject, grass, time);
         let world = &self.world;
         self.actors
             .draw(ctx, models, &self.scenery, world, position, (vfx, now));
@@ -1117,7 +1145,7 @@ impl InGame {
     fn place(&self, now: f64) -> Place<'_> {
         Place {
             map: self.world.map.id,
-            sky: &self.world.map.key,
+            sky: &self.world.map.scene.look.weather,
             time: self.world.server_time(now),
         }
     }

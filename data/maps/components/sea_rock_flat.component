@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "7e4dece2-f82b-4aa4-9492-21220e962d47",
+  "kind": "map",
+  "name": "sea_rock_flat",
+  "category": "nature",
+  "model": "models/sea_rock_flat.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0.13, -0.112], "half": [1.164, 0.735], "height": 0.287 }
+  ],
+  "behaviour": "rock"
+}

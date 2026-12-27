@@ -10,13 +10,13 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use engine::{Camera, Cloudscape, Context, FilmFrame, Ray, Vec3};
+use scenery::clock::TimeOfDay;
+use scenery::weather::schedule::{blended, soaked};
+use scenery::weather::{lerp, Look, Numbers, State};
 
 use crate::client::Client;
 use crate::game::World;
-use crate::view::clock::TimeOfDay;
 use crate::view::raycast;
-use crate::weather::schedule::{blended, soaked};
-use crate::weather::{lerp, Look, Numbers, State};
 
 /// Frames that wait for ffmpeg. One at 2560x1440 has 15 MB.
 const WAITING: usize = 8;

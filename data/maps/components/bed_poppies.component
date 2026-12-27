@@ -1,0 +1,11 @@
+{
+  "component": 1,
+  "id": "46f4a731-b2d7-494f-a597-e25a3ca440c5",
+  "kind": "map",
+  "name": "bed_poppies",
+  "category": "plants",
+  "model": "models/bed_poppies.glb",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.1],
+  "bare": [[-1.02, -0.403], [1.019, 0.4]]
+}

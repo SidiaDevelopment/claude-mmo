@@ -12,22 +12,22 @@ use engine::{
 };
 use gamedata::{GameData, MapDef};
 use protocol::{EntityId, MapId};
+use scenery::land::{self, Land};
+use scenery::scene::Scenery;
 
 use super::animation::{Clip, Moment, Playing};
 use super::camera::{visible_part, Build};
 use super::fading::{self, Shown};
-use super::land::{self, Land};
 use super::raycast;
-use super::scenery::Scenery;
 use super::sparks::{Sparks, CHEST};
 use super::spell_light::SpellLights;
 use super::townsfolk::{self, Townsfolk, Villagers};
 use super::vfx::{Blade, Carrier, Swing, Vfx};
-use crate::assets::{Assets, Changed, Handle, Reader};
 use crate::game::effects::{Flare, CORPSE_SECONDS};
 use crate::game::entities::Kind;
 use crate::game::interpolation::lerp_angle;
 use crate::game::{ground_distance, World};
+use assets::{Assets, Changed, Handle, Reader};
 
 /// How fast a character's body follows its facing.
 const TURN_RATE: f32 = 14.0;
@@ -162,7 +162,7 @@ impl Models {
     /// Call when a map is entered, before it is shown: loads who lives there
     /// and what the player wears, and drops what only the last map needed.
     pub fn prepare(&mut self, ctx: &Context, world: &World) -> Result<(), ModelError> {
-        let mut laps = crate::laps::Laps::of("models");
+        let mut laps = assets::laps::Laps::of("models");
         let (data, map) = (&world.data, &world.map);
         self.basics(ctx)?;
         laps.done("player");

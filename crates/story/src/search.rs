@@ -2,14 +2,16 @@
 
 use std::collections::BTreeSet;
 
+use ids::AssetId;
+
 use crate::file::{Kind, Node, StoryFile};
 use crate::{Held, NodeId, PieceFile, SlotAt, SlotType, Titles, VarId, Words};
 
-/// Which file, by its key.
+/// Which file: a story by its key, a piece by its id.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum In {
     Story(String),
-    Piece(String),
+    Piece(AssetId),
 }
 
 /// Where in the file.
@@ -72,7 +74,7 @@ pub fn search<'a>(
         finder.boxes(&file, story);
     }
     for piece in pieces {
-        let file = In::Piece(piece.key.clone());
+        let file = In::Piece(piece.id);
         finder.look(&file, HitAt::Name, [&piece.name, &piece.key]);
         for input in &piece.inputs {
             finder.look(&file, HitAt::Input(input.id), [&input.name]);
@@ -135,8 +137,11 @@ fn texts(node: &Node, words: &Words) -> Vec<String> {
         }
     }
     texts.extend(kind.key().map(str::to_owned));
-    if let Kind::Piece { piece, .. } = kind {
-        texts.push(piece.clone());
+    if let Kind::Piece {
+        piece: Some(id), ..
+    } = kind
+    {
+        texts.push(id.to_string());
     }
     if let Kind::PieceOut { name } = kind {
         texts.push(name.clone());
@@ -146,7 +151,7 @@ fn texts(node: &Node, words: &Words) -> Vec<String> {
     texts
 }
 
-/// What [`where_used`] looks for. By key, as in the files.
+/// What [`where_used`] looks for, as the files name it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Sought {
     /// Of any type but a number or yes and no. A spot is a [`SlotType::Place`].
@@ -155,7 +160,7 @@ pub enum Sought {
     Thing(SlotType, String),
     /// A variable of the story with this key.
     Var(String, VarId),
-    Piece(String),
+    Piece(AssetId),
 }
 
 /// One place where something is used.
@@ -200,7 +205,7 @@ pub fn where_used<'a>(
     }
     for piece in pieces {
         let usage = Usage {
-            file: In::Piece(piece.key.clone()),
+            file: In::Piece(piece.id),
             node: None,
             at: None,
             input: None,
@@ -241,7 +246,7 @@ fn in_boxes(used: &mut Vec<Usage>, usage: &Usage, nodes: &[Node], sought: &Sough
                 kind.gives() == Some(*takes) && kind.key() == Some(key.as_str())
             }
             (Sought::Var(_, id), kind) => kind.texts().iter().any(|text| shows(text, *id)),
-            (Sought::Piece(key), Kind::Piece { piece, .. }) => piece == key,
+            (Sought::Piece(id), Kind::Piece { piece, .. }) => *piece == Some(*id),
             (Sought::Piece(_), _) => false,
         };
         if is_box {

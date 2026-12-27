@@ -10,6 +10,7 @@ mod effects;
 mod fields;
 mod files;
 mod icons;
+mod maps;
 mod play;
 mod preview;
 mod project;
@@ -33,6 +34,7 @@ use interface::style::Sort;
 use interface::{file, skin};
 
 use effects::{Effects, Orbit, Preset, Start};
+use maps::Maps;
 use project::Project;
 use shell::{Answer, Ask, Can, Command, Shell};
 use shots::Shots;
@@ -70,8 +72,8 @@ struct Options {
     /// showing a window. For automated checks.
     #[arg(long, value_name = "FILE")]
     picture: Option<PathBuf>,
-    /// Start in the effects workspace with this effect: the name of its
-    /// file without .vfx
+    /// Start in the effects workspace with this effect: what it is called,
+    /// or its id, and :VARIANT behind it for one of its variants
     #[arg(long, value_name = "NAME")]
     effect: Option<String>,
     /// Set a variable of the effect, as the panel would: size=1.5, or
@@ -126,6 +128,8 @@ struct Options {
     look_at: Option<[f32; 3]>,
     #[command(flatten)]
     stories: stories::StoryOptions,
+    #[command(flatten)]
+    maps: maps::MapOptions,
     /// Start with this file open, as a click on it in the Project panel
     /// opens it: a picture, a model, a sound, or any file with a workspace.
     /// From the folder above the assets, or a whole path
@@ -195,6 +199,8 @@ enum Active {
     Effects,
     /// A story or a piece of stories.
     Stories,
+    /// A map.
+    Maps,
     /// A picture, a model or a sound, to look at.
     Viewer,
 }
@@ -206,7 +212,9 @@ struct Editor {
     play: play::Play,
     /// Made when a story is first opened: only then is the game data read.
     stories: Option<Stories>,
-    /// The folder of the game data, with the stories.
+    /// Made when a map is first opened.
+    maps: Option<Maps>,
+    /// The folder of the game data, with the stories and the maps.
     data: PathBuf,
     /// Where the open files and the layout are kept for the next run, and
     /// what was last written there. None: this run is not remembered.
@@ -223,6 +231,8 @@ struct Editor {
     note: String,
     /// The effects were shown in the last frame.
     was_effects: bool,
+    /// The same for the maps.
+    was_maps: bool,
     styled: bool,
     shots: Shots,
     frames: u32,
@@ -237,6 +247,7 @@ impl Editor {
             Active::Interface => Some(self.workspace.current_path()),
             Active::Effects => self.effects.current_path(),
             Active::Stories => self.stories.as_ref().and_then(Stories::current_path),
+            Active::Maps => self.maps.as_ref().and_then(Maps::current_path),
             Active::Viewer => self.viewer.current_path(),
         }
     }
@@ -244,6 +255,27 @@ impl Editor {
     /// The file is a story or a piece.
     fn is_story(&self, path: &Path) -> bool {
         path.starts_with(self.data.join("stories")) && path.extension().is_some_and(|e| e == "json")
+    }
+
+    /// A map, or a component of maps.
+    fn is_map(&self, path: &Path) -> bool {
+        let components = self.data.join("maps").join("components");
+        if path.starts_with(components) {
+            return path.extension().is_some_and(|e| e == "component");
+        }
+        path.parent() == Some(self.data.join("maps").as_path())
+            && path.extension().is_some_and(|e| e == "map")
+    }
+
+    /// The workspace of the maps. None: they cannot be read, which is said.
+    fn maps(&mut self) -> Option<&mut Maps> {
+        if self.maps.is_none() {
+            match Maps::new(&self.data, self.shell.project.assets()) {
+                Ok(maps) => self.maps = Some(maps),
+                Err(problem) => self.say(format!("The maps cannot be read: {problem}")),
+            }
+        }
+        self.maps.as_mut()
     }
 
     fn stories(&mut self) -> &mut Stories {
@@ -256,12 +288,16 @@ impl Editor {
     fn changed_paths(&self) -> Vec<PathBuf> {
         let mut changed = self.workspace.changed_paths();
         changed.extend(self.stories.iter().flat_map(Stories::changed_paths));
+        changed.extend(self.maps.iter().flat_map(Maps::changed_paths));
         changed
     }
 
     fn save_path(&mut self, path: &Path) -> bool {
         if self.is_story(path) {
             return self.stories().save_path(path);
+        }
+        if self.is_map(path) {
+            return self.maps().is_some_and(|maps| maps.save_path(path));
         }
         self.workspace.save_path(path)
     }
@@ -271,6 +307,9 @@ impl Editor {
         self.note.clone_from(&self.workspace.shared.note);
         if let Some(stories) = &mut self.stories {
             stories.run(&Command::SaveAll);
+        }
+        if let Some(maps) = &mut self.maps {
+            maps.save_all_now();
         }
     }
 
@@ -288,6 +327,13 @@ impl Editor {
                 let short = self.shell.project.short(path);
                 self.say(format!("{short} cannot be opened here."));
             }
+        } else if self.is_map(path) {
+            let short = self.shell.project.short(path);
+            match self.maps().map(|maps| maps.open_path(path)) {
+                Some(true) => self.active = Active::Maps,
+                Some(false) => self.say(format!("{short} cannot be opened here.")),
+                None => {}
+            }
         } else if self.viewer.open_path(path) {
             self.active = Active::Viewer;
             self.note = format!("Opened {}.", self.shell.project.short(path));
@@ -298,7 +344,11 @@ impl Editor {
             self.note = format!("Opened {}.", self.shell.project.short(path));
         } else {
             let short = self.shell.project.short(path);
-            self.say(format!("{short} cannot be opened here."));
+            let refusal = self.workspace.refusal(path);
+            let refusal = refusal.or_else(|| self.effects.refusal(path));
+            let why =
+                refusal.map_or_else(|| format!("{short} cannot be opened here."), str::to_owned);
+            self.say(why);
         }
     }
 
@@ -308,35 +358,56 @@ impl Editor {
         path.starts_with(&self.shell.project.places.ui)
     }
 
-    /// The effect that goes with a file of variants, and the other way.
-    fn variants_of(path: &Path) -> Option<PathBuf> {
-        let is_effect = path.extension().is_some_and(|e| e == "vfx");
-        let variants = path.with_extension("variants");
-        (is_effect && variants.exists()).then_some(variants)
+    /// What uses this file: screens and components for a component; for an effect, the
+    /// files of the game and its code that name its id. None: nobody can tell.
+    fn users_of(&self, path: &Path) -> Option<Vec<String>> {
+        match self.shell.project.places.sort(path) {
+            icons::File::Component => {
+                if let Some(component) = files::map_component(path) {
+                    let users = files::naming(component.ok()?.id, &[&self.data]);
+                    let others = users.into_iter().filter(|file| file != path);
+                    return Some(others.map(|file| self.shell.project.short(&file)).collect());
+                }
+                let id = self.workspace.component_at(path)?;
+                Some(self.workspace.users_of(id))
+            }
+            icons::File::Effect => {
+                let id = self.effects.effect_at(path)?;
+                let assets = self.base.join("assets");
+                let code = self.base.join("client/src");
+                let own = [Some(path.to_owned()), self.effects.variants_file(path)];
+                let users = files::naming(id, &[&self.data, &assets, &code]);
+                let others = users.into_iter().filter(|file| {
+                    let file = Some(file);
+                    own.iter().all(|own| own.as_ref() != file)
+                });
+                Some(others.map(|file| self.shell.project.short(&file)).collect())
+            }
+            _ => None,
+        }
     }
 
     /// What the menu of a file in the Project panel asks for.
     fn ask_file(&mut self, path: &Path, what: project::FileAsk) {
         let sort = self.shell.project.places.sort(path);
-        let name = files::stem(path);
         if self.in_ui(path) && !self.workspace.changed_paths().is_empty() {
             self.say("Save the screens first: their files are read again after this.".to_owned());
             return;
         }
-        let is_component = sort == icons::File::Component;
         match what {
             project::FileAsk::Rename => {
                 let note = match sort {
                     icons::File::Component => {
-                        let users = self.workspace.users_of(&name).len();
-                        format!("The {users} screens and components that use it follow.")
+                        let users = self.users_of(path).unwrap_or_default().len();
+                        format!("{users} files use it, and go on doing so.")
                     }
                     icons::File::Screen => {
                         "The game opens a panel by its name: code that names it has to follow."
                             .to_owned()
                     }
                     icons::File::Effect => {
-                        "Its variants go with it. What plays it by its name has to follow."
+                        "What plays it goes on doing so. Only a script that calls it by its \
+                         name has to follow."
                             .to_owned()
                     }
                     _ => "Files that name it are not changed.".to_owned(),
@@ -348,18 +419,15 @@ impl Editor {
                 self.say(done.unwrap_or_else(|problem| format!("Not copied. {problem}")));
             }
             project::FileAsk::Delete => {
-                let users = if is_component {
-                    self.workspace.users_of(&name)
-                } else {
-                    Vec::new()
-                };
+                let known = self.users_of(path);
                 let mut notes = Vec::new();
-                if Self::variants_of(path).is_some() {
+                if self.effects.variants_file(path).is_some() {
                     notes.push("Its variants go with it.".to_owned());
                 }
-                if !is_component {
+                if known.is_none() {
                     notes.push("Whether something still names it is not checked.".to_owned());
                 }
+                let users = known.unwrap_or_default();
                 self.shell.files = Some(files::Dialog::Delete {
                     path: path.to_owned(),
                     users,
@@ -372,16 +440,17 @@ impl Editor {
     fn duplicate(&mut self, path: &Path) -> Result<String, String> {
         let copy = files::free_copy(path);
         let failed = |error: std::io::Error| format!("{}: {error}", copy.display());
-        if self.shell.project.places.sort(path) == icons::File::Component {
-            // A component says its name in its file.
-            let mut component = interface::component::load(path)?;
-            component.name = files::stem(&copy);
-            std::fs::write(&copy, component.to_text()).map_err(failed)?;
-        } else {
-            std::fs::copy(path, &copy).map_err(failed)?;
-        }
-        if let Some(variants) = Self::variants_of(path) {
-            std::fs::copy(variants, copy.with_extension("variants")).map_err(failed)?;
+        match self.shell.project.places.sort(path) {
+            icons::File::Component => {
+                // It is another component: with an id of its own.
+                let id = ids::AssetId::new_random();
+                let text = files::named_component(path, &files::stem(&copy), Some(id))?;
+                std::fs::write(&copy, text).map_err(failed)?;
+            }
+            icons::File::Effect => self.effects.duplicate(path, &copy)?,
+            _ => {
+                std::fs::copy(path, &copy).map_err(failed)?;
+            }
         }
         if self.in_ui(path) {
             self.workspace.reload(None);
@@ -401,28 +470,21 @@ impl Editor {
             }
             files::Wanted::Rename { from, to } => {
                 let was_current = self.current().as_deref() == Some(from.as_path());
-                let variants = Self::variants_of(&from);
-                let mut note = format!("Renamed to {}.", self.shell.project.short(&to));
-                if self.shell.project.places.sort(&from) == icons::File::Component {
-                    let (old, new) = (files::stem(&from), files::stem(&to));
-                    let users = self.workspace.rename_component(&old, &new)?;
-                    note = format!("{note} {users} files that use it were written again.");
-                } else {
-                    std::fs::rename(&from, &to).map_err(|e| failed(&from, e))?;
-                    // How it is imported goes with it.
-                    let meta = engine::import::meta_path(&from);
-                    if meta.is_file() {
-                        std::fs::rename(&meta, engine::import::meta_path(&to))
-                            .map_err(|e| failed(&meta, e))?;
+                match self.shell.project.places.sort(&from) {
+                    icons::File::Component => files::rename_component(&from, &to)?,
+                    icons::File::Effect => self.effects.rename(&from, &to)?,
+                    _ => {
+                        std::fs::rename(&from, &to).map_err(|e| failed(&from, e))?;
+                        // How it is imported goes with it.
+                        let meta = engine::import::meta_path(&from);
+                        if meta.is_file() {
+                            std::fs::rename(&meta, engine::import::meta_path(&to))
+                                .map_err(|e| failed(&meta, e))?;
+                        }
                     }
-                    if let Some(variants) = variants {
-                        std::fs::rename(&variants, to.with_extension("variants"))
-                            .map_err(|e| failed(&variants, e))?;
-                    }
-                    if self.in_ui(&from) {
-                        let open = was_current.then(|| files::stem(&to));
-                        self.workspace.reload(open.as_deref());
-                    }
+                }
+                if self.in_ui(&from) {
+                    self.workspace.reload(was_current.then_some(to.as_path()));
                 }
                 for tab in &mut self.shell.tabs {
                     if *tab == from {
@@ -433,10 +495,10 @@ impl Editor {
                     self.open(&to, None);
                 }
                 self.shell.project.reveal(&to);
-                Ok(note)
+                Ok(format!("Renamed to {}.", self.shell.project.short(&to)))
             }
             files::Wanted::Delete(path) => {
-                let variants = Self::variants_of(&path);
+                let variants = self.effects.variants_file(&path);
                 let was_current = self.current().as_deref() == Some(path.as_path());
                 trash::delete(&path).map_err(|e| format!("{}: {e}", path.display()))?;
                 let meta = engine::import::meta_path(&path);
@@ -480,6 +542,10 @@ impl Editor {
         let was_current = self.current().as_deref() == Some(path);
         if self.is_story(path) {
             self.stories().discard(path);
+        } else if self.is_map(path) {
+            if let Some(maps) = &mut self.maps {
+                maps.discard(path);
+            }
         } else {
             self.workspace.close_path(path);
         }
@@ -509,6 +575,19 @@ impl Editor {
                 .tabs
                 .retain(|tab| !tab.starts_with(&folder) || stories.knows(tab));
         }
+        // Neither has one whose file was renamed or moved, but the same thing goes on being
+        // open under its new name.
+        let mut moved = self.workspace.take_moved();
+        moved.extend(self.effects.take_moved());
+        for (from, to) in moved {
+            for tab in self.shell.tabs.iter_mut().filter(|tab| **tab == from) {
+                tab.clone_from(&to);
+            }
+        }
+        // A map that was made, or gone to through a portal.
+        if let Some(path) = self.maps.as_mut().and_then(Maps::take_opened) {
+            self.open(&path, None);
+        }
         let current = self.current();
         if let Some(path) = &current {
             if !self.shell.tabs.contains(path) {
@@ -528,6 +607,9 @@ impl Editor {
         if let Some(stories) = &self.stories {
             stories.marks(&mut marks);
         }
+        if let Some(maps) = &self.maps {
+            maps.marks(&mut marks);
+        }
         let save_all = !self.changed_paths().is_empty();
 
         let active = self.active;
@@ -542,6 +624,7 @@ impl Editor {
                 ..self.effects.can()
             },
             Active::Stories => self.stories.as_ref().map(Stories::can).unwrap_or_default(),
+            Active::Maps => self.maps.as_ref().map(Maps::can).unwrap_or_default(),
             Active::Viewer => Can {
                 file: true,
                 new_panel: true,
@@ -556,6 +639,7 @@ impl Editor {
             self.shell.maps = play::maps(&self.base);
         }
         self.shell.play_failure(root.ctx());
+        let maps = &mut self.maps;
         let mut commands = self.shell.menu(&mut root, can, |ui| match active {
             Active::Nothing => {}
             Active::Viewer => viewer.view_menu(ui),
@@ -564,6 +648,11 @@ impl Editor {
             Active::Stories => {
                 if let Some(stories) = stories {
                     stories.view_menu(ui);
+                }
+            }
+            Active::Maps => {
+                if let Some(maps) = maps {
+                    maps.view_menu(ui);
                 }
             }
         });
@@ -584,6 +673,17 @@ impl Editor {
                     stories.toolbar(&mut root);
                 }
             }
+            Active::Maps => {
+                if let Some(maps) = &mut self.maps {
+                    maps.begin(egui);
+                    maps.toolbar(&mut root);
+                }
+            }
+        }
+        if let (Some(maps), Some(stories)) = (&mut self.maps, &mut self.stories) {
+            if maps.take_saved() {
+                stories.maps_changed();
+            }
         }
         let (note, right) = match (active, &self.stories) {
             (Active::Interface, _) => {
@@ -592,6 +692,10 @@ impl Editor {
             (Active::Effects, _) => (self.note.as_str(), self.effects.status()),
             (Active::Stories, Some(stories)) => (stories.note(), stories.status()),
             (Active::Viewer, _) => (self.note.as_str(), self.viewer.status()),
+            (Active::Maps, _) => match &self.maps {
+                Some(maps) => (maps.told(), maps.status()),
+                None => (self.note.as_str(), Vec::new()),
+            },
             _ => (self.note.as_str(), Vec::new()),
         };
         let mut right = right;
@@ -608,14 +712,19 @@ impl Editor {
         let shown = current.as_deref().map(|path| (path, variant.as_deref()));
         let mut asked = project::Asked::default();
         // What a workspace has below the files.
-        let has_lower = matches!(active, Active::Interface | Active::Stories);
+        let has_lower = matches!(active, Active::Interface | Active::Stories | Active::Maps);
         let wide = active == Active::Stories && self.stories.as_ref().is_some_and(Stories::wide);
         if (self.shell.show_project || has_lower) && !wide {
             let (shell, workspace) = (&mut self.shell, &mut self.workspace);
-            let stories = &mut self.stories;
+            let (stories, maps) = (&mut self.stories, &mut self.maps);
             let mut lower = |ui: &mut egui::Ui| match (active, stories.as_mut()) {
                 (Active::Stories, Some(stories)) => stories.lower(ui),
                 (Active::Interface, _) => workspace.hierarchy(ui),
+                (Active::Maps, _) => {
+                    if let Some(maps) = maps {
+                        maps.lower(ui);
+                    }
+                }
                 _ => {}
             };
             let left = egui::Panel::left("left")
@@ -651,6 +760,11 @@ impl Editor {
                 }
             }
             Active::Viewer => self.viewer.sides(&mut root, self.shell.show_inspector),
+            Active::Maps => {
+                if let Some(maps) = &mut self.maps {
+                    maps.sides(&mut root, self.shell.show_inspector);
+                }
+            }
         }
         commands.extend(self.shell.tab_strip(&mut root, current.as_deref(), &marks));
         // What the menus ask of the open file, before its frame ends.
@@ -659,6 +773,11 @@ impl Editor {
                 (_, Command::SaveAll, _) => self.save_all(),
                 (Active::Interface, _, _) => self.workspace.run(command),
                 (Active::Stories, _, Some(stories)) => stories.run(command),
+                (Active::Maps, ..) => {
+                    if let Some(maps) = &mut self.maps {
+                        maps.run(command);
+                    }
+                }
                 _ => {}
             }
         }
@@ -667,6 +786,11 @@ impl Editor {
             (Active::Effects, _) => self.effects.center(&mut root),
             (Active::Stories, Some(stories)) => stories.center(&mut root),
             (Active::Viewer, _) => self.viewer.center(&mut root),
+            (Active::Maps, _) if self.maps.is_some() => {
+                if let Some(maps) = &mut self.maps {
+                    maps.center(&mut root);
+                }
+            }
             _ => Shell::empty(&mut root),
         }
         match active {
@@ -675,6 +799,7 @@ impl Editor {
             Active::Effects => self.shell.shortcuts(egui, "Effects", effects::KEYS),
             Active::Stories => self.shell.shortcuts(egui, "Stories", stories::KEYS),
             Active::Viewer => self.shell.shortcuts(egui, "Models", viewer::KEYS),
+            Active::Maps => self.shell.shortcuts(egui, "Maps", maps::KEYS),
         }
 
         if let Some((path, variant)) = asked.open {
@@ -714,6 +839,12 @@ impl Editor {
         if asked.new_story || asked.new_piece {
             self.active = Active::Stories;
             self.stories().ask_new(asked.new_piece);
+        }
+        if asked.new_map {
+            if let Some(maps) = self.maps() {
+                maps.ask_new();
+                self.active = Active::Maps;
+            }
         }
         if let Some(note) = asked.note {
             self.say(note);
@@ -878,6 +1009,14 @@ impl App for Editor {
         if in_viewer {
             self.viewer.prepare(ctx);
         }
+        let in_maps = self.active == Active::Maps;
+        if let Some(maps) = self.maps.as_mut().filter(|_| in_maps) {
+            maps.prepare(ctx);
+        }
+        if self.was_maps && !in_maps {
+            Maps::leave(ctx);
+        }
+        self.was_maps = in_maps;
         let quit = self.panels(&egui);
         // Now and then, so that a run that is killed is remembered too.
         if quit || self.frames.is_multiple_of(120) {
@@ -896,12 +1035,18 @@ impl App for Editor {
         if in_viewer && self.active == Active::Viewer {
             self.viewer.finish(ctx);
         }
+        if in_maps && self.active == Active::Maps {
+            if let Some(maps) = &mut self.maps {
+                maps.finish(ctx);
+            }
+        }
         let title = self.window_title();
         if title != self.title {
             ctx.set_window_title(&title);
             self.title = title;
         }
-        if let Some(path) = self.shots.due(self.frames) {
+        let ready = self.maps.as_ref().is_none_or(Maps::is_ready);
+        if let Some(path) = self.shots.due(self.frames, ready) {
             ctx.save_screenshot(path);
         }
     }
@@ -1069,17 +1214,15 @@ fn run(options: Options) -> anyhow::Result<()> {
             .unwrap_or_else(|| PathBuf::from("assets"))
             .join("vfx"),
     };
-    // NAME:VARIANT is the effect with the settings of one of its variants.
-    let named = options
-        .effect
-        .as_deref()
-        .map(|name| name.split_once(':').unwrap_or((name, "")));
-    let effect_name = named.map(|(name, _)| name.to_owned());
-    let variant = named
-        .map(|(_, variant)| variant.to_owned())
-        .filter(|v| !v.is_empty());
     let data = options.stories.folder();
     let shown_data = data.is_dir().then(|| data.clone());
+    // Over all kinds; within its own each workspace says it beside the file.
+    if let (Some(data), Some(assets)) = (&shown_data, &assets) {
+        if let Err(problem) = gamedata::assets::check(data, assets) {
+            eprintln!("{problem}");
+            workspace.shared.note = problem;
+        }
+    }
     let project = Project::new(
         assets.clone(),
         ui_folder,
@@ -1091,13 +1234,23 @@ fn run(options: Options) -> anyhow::Result<()> {
         !(in_effects && in_stories),
         "--effect cannot be used with --story"
     );
+    let in_maps = options.maps.wanted();
+    anyhow::ensure!(
+        !(in_maps && (in_effects || in_stories)),
+        "--map cannot be used with --effect or --story"
+    );
+    let maps = in_maps.then(|| -> Result<Maps, String> {
+        let mut maps = Maps::new(&data, assets.clone())?;
+        maps.start(&options.maps)?;
+        Ok(maps)
+    });
+    let maps = maps.transpose().map_err(anyhow::Error::msg)?;
     let stories = in_stories.then(|| Stories::new(&options.stories));
     let stories = stories.transpose().map_err(anyhow::Error::msg)?;
     let start = Start {
         folder: effects_folder,
         assets,
-        effect: effect_name.clone(),
-        variant,
+        effect: options.effect.clone(),
         settings: settings_of(&options.set)?,
         at: options.at,
         bare: options.bare,
@@ -1129,6 +1282,8 @@ fn run(options: Options) -> anyhow::Result<()> {
         Active::Effects
     } else if in_stories {
         Active::Stories
+    } else if in_maps {
+        Active::Maps
     } else {
         Active::Interface
     };
@@ -1171,6 +1326,7 @@ fn run(options: Options) -> anyhow::Result<()> {
             workspace,
             effects,
             stories,
+            maps,
             viewer: viewer::Viewer::new(),
             play: play::Play::default(),
             data,
@@ -1181,6 +1337,7 @@ fn run(options: Options) -> anyhow::Result<()> {
             active,
             note: String::new(),
             was_effects: false,
+            was_maps: false,
             styled: false,
             shots,
             frames: 0,
@@ -1251,7 +1408,6 @@ mod tests {
             folder: vfx.clone(),
             assets: None,
             effect: None,
-            variant: None,
             settings: vfx::Settings::new(),
             at: None,
             bare: false,
@@ -1264,6 +1420,7 @@ mod tests {
             workspace,
             effects: Effects::new(start).unwrap(),
             stories: None,
+            maps: None,
             viewer: viewer::Viewer::new(),
             play: play::Play::default(),
             data: data.clone(),
@@ -1274,6 +1431,7 @@ mod tests {
             active: Active::Interface,
             note: String::new(),
             was_effects: false,
+            was_maps: false,
             styled: false,
             shots: Shots::plan(None, None, &[], None, false).unwrap(),
             frames: 0,
@@ -1359,11 +1517,12 @@ mod tests {
     }
 
     #[test]
-    fn a_renamed_component_is_followed_by_every_screen_that_uses_it() {
+    fn a_renamed_component_is_still_the_one_that_every_screen_uses() {
         let (mut editor, folder) = editor_on_a_copy("rename");
         let ui = folder.join("assets").join("ui");
         let badge = ui.join("components").join("badge.component");
-        let users = editor.workspace.users_of("badge");
+        let id = editor.workspace.component_at(&badge).unwrap();
+        let users = editor.workspace.users_of(id);
         assert!(users.contains(&"hud".to_owned()), "{users:?}");
 
         // It is used, so it cannot be deleted.
@@ -1371,29 +1530,62 @@ mod tests {
         let asked = editor.shell.files.take();
         assert!(matches!(asked, Some(files::Dialog::Delete { users, .. }) if !users.is_empty()));
 
+        let hud = std::fs::read_to_string(ui.join("hud.json")).unwrap();
         let medal = files::renamed(&badge, "medal");
         let wanted = files::Wanted::Rename {
             from: badge.clone(),
             to: medal.clone(),
         };
-        let note = editor.do_file(wanted).unwrap();
-        assert!(note.contains("files that use it"), "{note}");
+        editor.do_file(wanted).unwrap();
         assert!(!badge.exists() && medal.exists());
-        assert_eq!(interface::component::load(&medal).unwrap().name, "medal");
-        assert!(editor.workspace.users_of("badge").is_empty());
-        assert_eq!(editor.workspace.users_of("medal"), users);
-        let hud = std::fs::read_to_string(ui.join("hud.json")).unwrap();
-        assert!(hud.contains("\"medal\"") && !hud.contains("\"badge\""));
+        let renamed = interface::component::load(&medal).unwrap();
+        assert_eq!((renamed.name.as_str(), renamed.id), ("medal", id));
+        assert_eq!(editor.workspace.component_at(&medal), Some(id));
+        assert_eq!(editor.workspace.users_of(id), users);
+        // No other file was written. The next one that is saved has the new name in it.
+        let read = || std::fs::read_to_string(ui.join("hud.json")).unwrap();
+        assert_eq!(read(), hud);
+        assert!(editor.workspace.open("hud"));
+        editor.workspace.save();
+        let label = |name: &str| format!("\"component_name\": \"{name}\"");
+        assert_eq!(read(), hud.replace(&label("badge"), &label("medal")));
+        assert_ne!(read(), hud);
 
-        // A copy has its own name in its file, and nothing uses it.
+        // A copy is another component, and nothing uses it.
         let note = editor.duplicate(&medal).unwrap();
         let copy = ui.join("components").join("medal_copy.component");
         assert!(copy.exists(), "{note}");
-        assert_eq!(
-            interface::component::load(&copy).unwrap().name,
-            "medal_copy"
-        );
-        assert!(editor.workspace.users_of("medal_copy").is_empty());
+        let copied = interface::component::load(&copy).unwrap();
+        assert_eq!(copied.name, "medal_copy");
+        assert_ne!(copied.id, id);
+        assert!(editor.workspace.users_of(copied.id).is_empty());
+
+        // Renamed and moved in Explorer, it is still the same, also in its tab.
+        editor.open(&medal, None);
+        let ctx = egui::Context::default();
+        frames(&mut editor, &ctx, 1);
+        assert!(editor.shell.tabs.contains(&medal));
+        let elsewhere = ui
+            .join("components")
+            .join("small")
+            .join("any name.component");
+        std::fs::create_dir(elsewhere.parent().unwrap()).unwrap();
+        std::fs::rename(&medal, &elsewhere).unwrap();
+        frames(&mut editor, &ctx, 62);
+        assert_eq!(editor.current(), Some(elsewhere.clone()));
+        assert!(editor.shell.tabs.contains(&elsewhere) && !editor.shell.tabs.contains(&medal));
+        assert_eq!(editor.workspace.users_of(id), users);
+
+        // A copy made there has the same id, which is told.
+        let twice = ui.join("components").join("twice.component");
+        std::fs::copy(&elsewhere, &twice).unwrap();
+        frames(&mut editor, &ctx, 62);
+        editor.open(&twice, None);
+        for part in ["small/any name.component and twice.component", "same id"] {
+            assert!(editor.note.contains(part), "{}", editor.note);
+        }
+        std::fs::remove_file(&twice).unwrap();
+        let medal = elsewhere;
 
         // With changes that are not saved, the files are left alone.
         editor.workspace.editing().doc.screen.elements.pop();
@@ -1404,6 +1596,70 @@ mod tests {
             "{}",
             editor.note
         );
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn an_effect_is_renamed_copied_and_kept_while_the_game_uses_it() {
+        let (mut editor, folder) = editor_on_a_copy("effects");
+        let vfx = folder.join("assets").join("vfx");
+        let game = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets/vfx");
+        for file in ["campfire.vfx", "campfire.variants", "sword_trail.vfx"] {
+            std::fs::copy(game.join(file), vfx.join(file)).unwrap();
+        }
+        std::fs::create_dir(vfx.join("pictures")).unwrap();
+        for picture in std::fs::read_dir(game.join("pictures")).unwrap().flatten() {
+            std::fs::write(vfx.join("pictures").join(picture.file_name()), "").unwrap();
+        }
+        let start = Start {
+            folder: vfx.clone(),
+            assets: None,
+            effect: Some("campfire:blue".to_owned()),
+            settings: vfx::Settings::new(),
+            at: None,
+            bare: false,
+            day: false,
+            shake: true,
+            orbit: Orbit::of(Preset::Near),
+            solo: None,
+        };
+        editor.effects = Effects::new(start).unwrap();
+        let (fire, blaze) = (vfx.join("campfire.vfx"), vfx.join("blaze.vfx"));
+        let id = editor.effects.effect_at(&fire).unwrap();
+        let before = std::fs::read_to_string(&fire).unwrap();
+        let wanted = |to: &str| files::Wanted::Rename {
+            from: fire.clone(),
+            to: vfx.join(to),
+        };
+        let error = editor.do_file(wanted("Not a name.vfx")).unwrap_err();
+        assert!(error.contains("small letters") && fire.exists(), "{error}");
+        editor.do_file(wanted("blaze.vfx")).unwrap();
+        assert!(!fire.exists() && editor.effects.effect_at(&blaze) == Some(id));
+        // Only its name is another one in the file, also beside the id of its variants.
+        let after = std::fs::read_to_string(&blaze).unwrap();
+        let (old, new) = ("\"name\": \"campfire\"", "\"name\": \"blaze\"");
+        assert_eq!(after, before.replacen(old, new, 1));
+        let variants = vfx.join("blaze.variants");
+        assert_eq!(editor.effects.variants_file(&blaze), Some(variants.clone()));
+        assert!(std::fs::read_to_string(&variants).unwrap().contains(new));
+
+        // A copy is another effect with variants of its own.
+        editor.duplicate(&blaze).unwrap();
+        let copy = vfx.join("blaze_copy.vfx");
+        let other = editor.effects.effect_at(&copy).unwrap();
+        assert_ne!(other, id);
+        let of_copy = Some(vfx.join("blaze_copy.variants"));
+        assert_eq!(editor.effects.variants_file(&copy), of_copy);
+        assert_eq!(editor.effects.problems().0, Vec::<String>::new());
+
+        // The code of the game plays the trail of a blade: it cannot be deleted.
+        editor.base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        let users = editor.users_of(&vfx.join("sword_trail.vfx")).unwrap();
+        assert!(
+            users.iter().any(|user| user.contains("client")),
+            "{users:?}"
+        );
+        assert_eq!(editor.users_of(&copy), Some(Vec::new()));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -1481,6 +1737,53 @@ mod tests {
     }
 
     #[test]
+    fn a_map_is_opened_saved_and_closed_like_any_file() {
+        fn copy(from: &Path, to: &Path) {
+            std::fs::create_dir_all(to).unwrap();
+            for entry in std::fs::read_dir(from).unwrap().flatten() {
+                let to = to.join(entry.file_name());
+                if entry.path().is_dir() {
+                    copy(&entry.path(), &to);
+                } else {
+                    std::fs::copy(entry.path(), to).unwrap();
+                }
+            }
+        }
+        let (mut editor, _) = editor();
+        let folder = std::env::temp_dir().join(format!("mmo-editor-map-{}", std::process::id()));
+        copy(&editor.data, &folder);
+        editor.data.clone_from(&folder);
+        let ctx = egui::Context::default();
+        frames(&mut editor, &ctx, 2);
+        editor.stories();
+        let meadow = folder.join("maps").join("meadow.map");
+        editor.open(&meadow, None);
+        frames(&mut editor, &ctx, 3);
+        assert!(editor.active == Active::Maps);
+        assert_eq!(editor.current(), Some(meadow.clone()));
+        assert!(editor.shell.tabs.contains(&meadow));
+        assert!(editor.changed_paths().is_empty());
+
+        editor.maps().unwrap().rename_for_test("The wide meadow");
+        frames(&mut editor, &ctx, 2);
+        assert_eq!(editor.changed_paths(), std::slice::from_ref(&meadow));
+        // Closing asks, and the question can be answered with saving.
+        editor.close(&meadow, false);
+        assert!(editor.shell.ask.is_some());
+        editor.shell.ask = None;
+        assert!(editor.save_path(&meadow));
+        assert!(editor.changed_paths().is_empty());
+        let text = std::fs::read_to_string(&meadow).unwrap();
+        assert!(text.contains("The wide meadow"));
+        // The stories have read the maps again after the next frame.
+        frames(&mut editor, &ctx, 1);
+        assert!(!editor.maps().unwrap().take_saved());
+        editor.close(&meadow, false);
+        assert!(!editor.shell.tabs.contains(&meadow));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
     fn clicks_in_the_project_panel_and_on_tabs_open_and_close_files() {
         let (mut editor, assets) = editor();
         let ctx = egui::Context::default();
@@ -1538,7 +1841,7 @@ mod tests {
             let screen = &editor.workspace.editing().doc.screen;
             let of_badge = |r: &String| {
                 let kind = &screen.find(r).unwrap().kind;
-                matches!(kind, interface::screen::Kind::Instance { component, .. } if component == "badge")
+                matches!(kind, interface::screen::Kind::Instance { component_name, .. } if component_name == "badge")
             };
             screen.references().iter().filter(|r| of_badge(r)).count()
         };

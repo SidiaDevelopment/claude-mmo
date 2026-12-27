@@ -1,13 +1,13 @@
 //! The numbers and keys in the data files, and what the loader makes of them.
 
-use std::path::{Path, PathBuf};
+mod common;
 
+use common::{repository_data, Folder};
 use gamedata::{GameData, ItemDef, MapDef, MonsterDef, NpcDef, Shape, SkillDef, Stay, Thing};
-use ids::{AreaId, ItemId, MapId, MonsterId, NpcId, ObjectId};
+use ids::{AreaId, AssetId, ItemId, MapId, MonsterId, NpcId, ObjectId};
 
-fn repository_data() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data")
-}
+/// The piece "Take it and pay".
+const PAY: AssetId = AssetId::known("e9e4d6ef-35d2-44a0-be73-a6f5500ab390");
 
 /// These numbers are in the database of every server: they must never change.
 /// Whoever deletes a thing moves its number from here to data/retired.toml.
@@ -116,44 +116,6 @@ fn holders_can_be_written_and_read() {
     data.activities.iter().for_each(same);
     data.people["town"].spots.iter().for_each(same);
     data.people["town"].persons.iter().for_each(same);
-}
-
-/// A copy of the repository's data in a folder that is deleted afterwards.
-struct Folder(PathBuf);
-
-impl Folder {
-    fn new(test: &str) -> Self {
-        let name = format!("mmo-{test}-{}", std::process::id());
-        let folder = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(folder.join("maps")).unwrap();
-        std::fs::create_dir_all(folder.join("stories/pieces")).unwrap();
-        for part in ["", "maps", "stories", "stories/pieces"] {
-            for entry in std::fs::read_dir(repository_data().join(part)).unwrap() {
-                let entry = entry.unwrap();
-                if entry.file_type().unwrap().is_file() {
-                    std::fs::copy(entry.path(), folder.join(part).join(entry.file_name())).unwrap();
-                }
-            }
-        }
-        Self(folder)
-    }
-
-    /// What the loader says if one text in a file were another.
-    fn error(&self, file: &str, old: &str, new: &str) -> String {
-        let path = self.0.join(file);
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains(old), "{file}: {old}");
-        std::fs::write(&path, text.replacen(old, new, 1)).unwrap();
-        let error = GameData::load(&self.0).expect_err(new).to_string();
-        std::fs::write(&path, text).unwrap();
-        error
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 #[test]
@@ -267,29 +229,34 @@ fn mistakes_are_refused_with_file_and_entry() {
             "walking = \"wlak\"",
             "no activity \"wlak\"",
         ),
-        ("maps/meadow.toml", "id = 2", "id = 1", "duplicate map id 1"),
         (
-            "maps/meadow.toml",
-            "key = \"meadow\"",
-            "key = \"moor\"",
-            "in a file named moor.toml",
+            "maps/meadow.map",
+            "\"id\": 2",
+            "\"id\": 1",
+            "duplicate map id 1",
         ),
         (
-            "maps/meadow.toml",
-            "monster = \"wolf\"",
-            "monster = \"wofl\"",
-            "meadow.toml: spawner.monster: there is no monster \"wofl\"",
+            "maps/meadow.map",
+            "\"key\": \"meadow\"",
+            "\"key\": \"moor\"",
+            "in a file named moor.map",
         ),
         (
-            "maps/meadow.toml",
-            "target_map = \"town\"",
-            "target_map = \"twon\"",
+            "maps/meadow.map",
+            "\"monster\": \"wolf\"",
+            "\"monster\": \"wofl\"",
+            "meadow.map: spawner number 1: there is no monster \"wofl\"",
+        ),
+        (
+            "maps/meadow.map",
+            "\"map\": \"town\"",
+            "\"map\": \"twon\"",
             "no map \"twon\"",
         ),
         (
-            "maps/town.toml",
-            "npc = \"merchant\"",
-            "npc = \"merchnat\"",
+            "maps/town.map",
+            "\"npc\": \"merchant\"",
+            "\"npc\": \"merchnat\"",
             "no npc \"merchnat\"",
         ),
         // Whatever is deleted: its number is not free again.
@@ -303,7 +270,7 @@ fn mistakes_are_refused_with_file_and_entry() {
             "retired.toml",
             "map = []",
             "map = [2]",
-            "meadow.toml: id 2 was that of a deleted map",
+            "meadow.map: id 2 was that of a deleted map",
         ),
         (
             "retired.toml",
@@ -356,40 +323,40 @@ fn mistakes_are_refused_with_file_and_entry() {
             "merchant_shop.json: the story \"baker_greetings\" has the same id 1",
         ),
         (
-            "maps/meadow.toml",
-            "id = 2\nkey = \"crew_camp\"",
-            "id = 1\nkey = \"crew_camp\"",
-            "area quay: duplicate area id 1, also of meadow.toml",
+            "maps/meadow.map",
+            "\"id\": 2, \"key\": \"crew_camp\"",
+            "\"id\": 1, \"key\": \"crew_camp\"",
+            "area quay: duplicate area id 1, also of crew_camp of meadow.map",
         ),
         (
-            "maps/meadow.toml",
+            "maps/meadow.map",
             "\"signal_fire\"",
             "\"notice_board\"",
             "duplicate object key \"notice_board\"",
         ),
         (
-            "maps/meadow.toml",
-            "radius = 13.0",
-            "radius = 0.0",
-            "area crew_camp needs",
+            "maps/meadow.map",
+            "\"radius\": 13 ",
+            "\"radius\": 0 ",
+            "area crew_camp: needs",
         ),
         (
-            "maps/town.toml",
-            "[24.0, 28.0], [24.0, 38.5], ",
+            "maps/town.map",
+            "[24, 28], [24, 38.5], ",
             "",
-            "area quay needs",
+            "area quay: needs",
         ),
         (
-            "maps/meadow.toml",
-            "name = \"the signal fire\"",
-            "name = \"\"",
-            "object signal_fire needs a name",
+            "maps/meadow.map",
+            "\"name\": \"the signal fire\"",
+            "\"name\": \"\"",
+            "object signal_fire: needs a name",
         ),
         (
-            "maps/meadow.toml",
-            "position = [9.0, -43.0]",
-            "position = [9.0, -430.0]",
-            "object signal_fire needs a name, a place inside",
+            "maps/meadow.map",
+            "\"at\": [9, -43]",
+            "\"at\": [9, -430]",
+            "object signal_fire: needs a name, a place inside",
         ),
         (
             "retired.toml",
@@ -404,18 +371,6 @@ fn mistakes_are_refused_with_file_and_entry() {
             "id 2 was that of a deleted object",
         ),
         (
-            "retired.toml",
-            "piece = []",
-            "piece = [1]",
-            "pieces/pay_for_it.json: id 1 was that of a deleted piece",
-        ),
-        (
-            "stories/pieces/pay_for_it.json",
-            "\"key\": \"pay_for_it\"",
-            "\"key\": \"pay\"",
-            "pieces/pay_for_it.json: this must be in a file named pay.json",
-        ),
-        (
             "stories/pieces/pay_for_it.json",
             "\"health_potion\"",
             "\"health_portion\"",
@@ -423,9 +378,9 @@ fn mistakes_are_refused_with_file_and_entry() {
         ),
         // Things that a story names.
         (
-            "maps/meadow.toml",
-            "key = \"greyfangs_den\"",
-            "key = \"den\"",
+            "maps/meadow.map",
+            "\"key\": \"greyfangs_den\"",
+            "\"key\": \"den\"",
             "the_men_behind_the_wolves.json: node 81: there is no area \"greyfangs_den\"",
         ),
         (
@@ -459,7 +414,7 @@ fn stories_are_loaded() {
     assert!(data.stories.get(ids::StoryId(999)).is_none());
     let (_, files) = GameData::load_with_story_files(repository_data()).unwrap();
     assert_eq!(files.problems(), []);
-    assert_eq!(files.names.pieces["pay_for_it"].id, ids::PieceId(1));
+    assert_eq!(files.names.pieces[&PAY].key, "pay_for_it");
     // Wolves drop it, the merchant sells it, and only a story gives it.
     let world = |item: &str| files.world.items.contains(&data.items[item].id);
     assert!(world("wolf_pelt") && world("mana_potion") && !world("flour_sack"));
@@ -553,7 +508,7 @@ fn all_errors_in_stories_are_listed() {
     assert_eq!(titles.spots["gate_post"], "the gate post");
     assert_eq!(titles.areas["quay"], "the quay");
     assert_eq!(titles.objects["signal_fire"], "the signal fire");
-    assert_eq!(titles.pieces["pay_for_it"].name, "Take it and pay");
+    assert_eq!(titles.pieces[&PAY].name, "Take it and pay");
     assert_eq!(titles.stories["merchant_shop"].name, "Marla's shop");
 
     std::fs::remove_dir_all(&stories).unwrap();

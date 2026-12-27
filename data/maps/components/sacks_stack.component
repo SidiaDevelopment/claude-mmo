@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "dbad700b-549a-4284-8d74-67e980ae5a11",
+  "kind": "map",
+  "name": "sacks_stack",
+  "category": "market",
+  "model": "models/sacks_stack.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [0.65, 0.45], "height": 0.846 }
+  ],
+  "bare": [[-0.59, -0.39], [0.59, 0.39]]
+}

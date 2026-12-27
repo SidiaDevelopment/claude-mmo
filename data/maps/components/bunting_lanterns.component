@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "id": "63e2f9b7-dc17-444e-9777-9870d11394e1",
+  "kind": "map",
+  "name": "bunting_lanterns",
+  "category": "market",
+  "model": "models/bunting_lanterns.glb",
+  "mount": "hung"
+}

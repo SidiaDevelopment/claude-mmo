@@ -1,0 +1,17 @@
+{
+  "component": 1,
+  "id": "268b895f-4b29-404d-acd1-49dc4039ebf7",
+  "kind": "map",
+  "name": "house_stone",
+  "category": "buildings",
+  "model": "models/house_stone.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [5, 4], "height": 6.32 }
+  ],
+  "bare": [[-5, -4], [5, 4]],
+  "marks": [
+    { "key": "door", "kind": "door", "at": [-2.2, 4.7] }
+  ],
+  "behaviour": "house"
+}

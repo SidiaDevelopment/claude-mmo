@@ -1,0 +1,14 @@
+{
+  "component": 1,
+  "id": "98a32453-0036-44c6-8210-78736e38671e",
+  "kind": "map",
+  "name": "urn_geranium",
+  "category": "vessels",
+  "model": "models/urn_geranium.glb",
+  "mount": "ground",
+  "sway": [0, 0.01, 0.7],
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.24, "height": 1.126, "soft": true }
+  ],
+  "bare": [[-0.37, -0.294], [0.374, 0.298]]
+}

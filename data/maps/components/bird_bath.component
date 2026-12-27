@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "0dd3903e-b785-4d4f-b869-a888a1f75b34",
+  "kind": "map",
+  "name": "bird_bath",
+  "category": "market",
+  "model": "models/bird_bath.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.4, "height": 1.01, "soft": true }
+  ],
+  "bare": [[-0.38, -0.369], [0.38, 0.369]]
+}

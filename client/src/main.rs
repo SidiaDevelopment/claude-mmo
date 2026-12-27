@@ -3,12 +3,11 @@
 
 mod account;
 mod ambience;
-mod assets;
 mod client;
 mod controls;
 mod fps;
 mod game;
-mod laps;
+mod hearing;
 mod net;
 mod performance;
 mod preferences;
@@ -20,7 +19,7 @@ mod sound;
 mod text;
 mod ui;
 mod view;
-mod weather;
+mod weather_sound;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -37,9 +36,9 @@ use account::SavedAccount;
 use client::Client;
 use net::{Network, Servers};
 use preferences::PreferencesFile;
+use scenery::clock::TimeOfDay;
+use scenery::weather::{Choice, State};
 use script::{Runner, Script};
-use view::clock::TimeOfDay;
-use weather::{Choice, State};
 
 #[derive(Parser)]
 #[command(about = "The game client")]
@@ -97,11 +96,6 @@ struct Options {
     /// map and at this place, or where the game begins. The editor's Play.
     #[arg(long, value_name = "MAP[@X,Z]", num_args = 0..=1, default_missing_value = "", conflicts_with_all = ["script", "account"])]
     play: Option<String>,
-    /// Write what stands on every map into this folder, for the light
-    /// computation in Blender, and end. Opens no window. The format is
-    /// described in `client/LAYOUT.md`.
-    #[arg(long, value_name = "FOLDER", conflicts_with_all = ["script", "showcase"])]
-    dump_layout: Option<PathBuf>,
     /// Sets a script variable.
     #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_variable)]
     variables: Vec<(String, String)>,
@@ -162,7 +156,7 @@ fn locate(relative: &str) -> Option<PathBuf> {
 struct Game {
     client: Client,
     runner: Option<Runner>,
-    laps: laps::Laps,
+    laps: assets::laps::Laps,
     /// Frames that were drawn.
     frames: u32,
 }
@@ -251,7 +245,7 @@ fn parse_start(text: &str) -> anyhow::Result<(String, Option<[f32; 2]>)> {
 }
 
 fn run(options: Options) -> anyhow::Result<()> {
-    let mut laps = laps::Laps::of("start");
+    let mut laps = assets::laps::Laps::of("start");
     let script = load_script(&options)?;
     let visible = options.window_visible();
     let script_logs_in = script.as_ref().is_some_and(Script::logs_in);
@@ -283,13 +277,12 @@ fn run(options: Options) -> anyhow::Result<()> {
     if let Some(folder) = &options.bundles {
         assets::Files::use_bundles(folder)?;
     }
-    if let Some(folder) = &options.dump_layout {
-        return view::dump::dump(&GameData::load(data)?, &assets, folder);
-    }
     let preferences = PreferencesFile::open(options.settings_file(&data));
     let graphics_interface = preferences.preferences().graphics.interface;
     let data_dir = data;
     let data = Arc::new(GameData::load(&data_dir)?);
+    // Of effects and of what the panels are made of the game says itself what is wrong.
+    gamedata::assets::check(&data_dir, &assets).map_err(anyhow::Error::msg)?;
     let network = if options.showcase {
         Network::showcase(data.clone())
     } else {

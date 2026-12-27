@@ -1,0 +1,11 @@
+{
+  "component": 1,
+  "id": "6f5412e3-2a47-4ef8-b61c-625d754a2118",
+  "kind": "map",
+  "name": "pot_herbs",
+  "category": "vessels",
+  "model": "models/pot_herbs.glb",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.213],
+  "bare": [[-0.186, -0.161], [0.144, 0.186]]
+}

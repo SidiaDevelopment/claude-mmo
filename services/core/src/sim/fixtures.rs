@@ -26,7 +26,7 @@ impl MapState {
         for npc in &def.npc {
             let kind = EntityKind::Npc { npc: npc.npc };
             let position = self.collision.ground_at(npc.position);
-            self.place_fixture(position, npc.yaw, kind);
+            self.place_fixture(position, npc.yaw_degrees.to_radians(), kind);
         }
         for portal in &def.portal {
             let kind = EntityKind::Portal {

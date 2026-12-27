@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "d06eb2f7-31d6-4537-b9e1-239af6f18800",
+  "kind": "map",
+  "name": "hedge_post",
+  "category": "fences",
+  "model": "models/hedge_post.glb",
+  "mount": "ground",
+  "sway": [0.25, 0.015, 0],
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.38, "height": 1.342 }
+  ]
+}

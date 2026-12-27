@@ -1,12 +1,15 @@
 //! The list of the elements of a screen, each under what it is in. Elements
 //! are chosen, renamed and dragged to another place here.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use engine::egui::{
     self, pos2, vec2, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
 };
 use interface::screen::{join, within, Element, Kind};
+
+use ids::AssetId;
+use interface::Component;
 
 use crate::edit::Drop;
 use crate::editing::{menu, Ask, Editing};
@@ -39,6 +42,7 @@ struct Rows<'a> {
     focus_name: &'a mut bool,
     can_paste: bool,
     catalogue: &'static interface::Catalogue,
+    components: &'a HashMap<AssetId, Component>,
 }
 
 impl Editing {
@@ -69,6 +73,7 @@ impl Editing {
             focus_name: &mut self.focus_name,
             can_paste: shared.clipboard.is_some(),
             catalogue: interface::catalogue::of(&self.doc.screen.name),
+            components: &shared.components,
         };
         egui::ScrollArea::vertical()
             .id_salt("elements")
@@ -212,7 +217,15 @@ impl Rows<'_> {
             let name = painter.text(at, Align2::LEFT_CENTER, &element.name, font, text_color);
             let kind = match &element.kind {
                 Kind::GamePart { part } => format!("game: {part}"),
-                Kind::Instance { component, .. } => format!("instance of {component}"),
+                Kind::Instance {
+                    component,
+                    component_name,
+                    ..
+                } => {
+                    let found = self.components.get(component);
+                    let name = found.map_or(component_name, |found| &found.name);
+                    format!("instance of {name}")
+                }
                 kind => kind.label().to_lowercase(),
             };
             let at = pos2(rect.right() - 8.0, rect.center().y);

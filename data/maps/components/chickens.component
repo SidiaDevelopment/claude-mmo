@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "id": "a5322d3a-950f-4780-8b21-06b5c7d85f97",
+  "kind": "map",
+  "name": "chickens",
+  "category": "market",
+  "model": "models/chickens.glb",
+  "mount": "ground",
+  "marks": [
+    { "key": "work", "kind": "work", "at": [-0.8, -1.2], "yaw": 40 }
+  ]
+}

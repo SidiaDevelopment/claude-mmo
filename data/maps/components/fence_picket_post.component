@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "id": "0b266107-7d81-4736-9674-7d6a34bc2ff5",
+  "kind": "map",
+  "name": "fence_picket_post",
+  "category": "fences",
+  "model": "models/fence_picket_post.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.1, "height": 1.11 }
+  ]
+}

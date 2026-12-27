@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "3b0e796e-df7a-4729-9fef-7f868999ce64",
+  "kind": "map",
+  "name": "banner_red",
+  "category": "market",
+  "model": "models/banner_red.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.22, "height": 3.89 }
+  ],
+  "bare": [[-0.14, -0.14], [0.82, 0.14]]
+}

@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "1e36bf27-5381-4cec-8c4d-dc7c3ac27397",
+  "kind": "map",
+  "name": "hay_bale",
+  "category": "farm",
+  "model": "models/hay_bale.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.65, "height": 1.321 }
+  ],
+  "bare": [[-0.59, -0.59], [0.59, 0.59]]
+}

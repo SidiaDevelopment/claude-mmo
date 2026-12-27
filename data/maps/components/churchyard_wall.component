@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "13b7d405-3a78-4b21-8470-85021ef13aaa",
+  "kind": "map",
+  "name": "churchyard_wall",
+  "category": "buildings",
+  "model": "models/churchyard_wall.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [2, 0.22], "height": 1.109, "rigid": true }
+  ],
+  "bare": [[-2, -0.22], [2, 0.22]]
+}

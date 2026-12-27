@@ -1,0 +1,16 @@
+{
+  "component": 1,
+  "id": "35c4d73d-6b14-4e62-a71b-5c45a928e33a",
+  "kind": "map",
+  "name": "table_round",
+  "category": "market",
+  "model": "models/table_round.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.55, "height": 0.86, "soft": true }
+  ],
+  "bare": [[-0.788, -0.632], [0.889, 0.951]],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [-0.85, 0.65], "yaw": 130 }
+  ]
+}

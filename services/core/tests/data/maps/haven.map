@@ -1,0 +1,29 @@
+{
+  "map": 1,
+  "id": 1002,
+  "key": "haven",
+  "name": "Haven",
+  "safe": true,
+  "min": [-40, -40],
+  "max": [40, 40],
+  "spawn": { "at": [0, 0], "radius": 2 },
+  "look": { "seed": 1, "weather": "", "sky": "#87b5d9", "sky_light": [0.4, 0.49, 0.62], "ground_light": [0.18, 0.22, 0.12], "fog": "#b0cfe2", "fog_start": 50, "exposure": 1, "haze": 0.8, "clouds": 0.35, "thick_clouds": 0.3, "cloud_wind": [9, 4], "wind": 0.3, "border": "fence", "beyond": "forest" },
+  "next": 1,
+  "things": [],
+  "walls": [],
+  "spawners": [],
+  "portals": [
+    { "name": "To the arena", "at": [0, 10], "radius": 2, "map": "arena", "to": [-60, 75] },
+    { "name": "To the crowd", "at": [0, -10], "radius": 2, "map": "crowd", "to": [30, 0] }
+  ],
+  "npcs": [
+    { "npc": "merchant", "at": [-8, 0] }
+  ],
+  "areas": [],
+  "objects": [],
+  "spots": [],
+  "people": [],
+  "waters": [],
+  "bridges": [],
+  "retired": { "things": [], "spots": [], "people": [] }
+}

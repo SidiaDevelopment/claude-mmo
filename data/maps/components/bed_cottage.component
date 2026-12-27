@@ -1,0 +1,11 @@
+{
+  "component": 1,
+  "id": "3de8c9c6-d591-41b1-b7de-168f74d2138f",
+  "kind": "map",
+  "name": "bed_cottage",
+  "category": "plants",
+  "model": "models/bed_cottage.glb",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.1],
+  "bare": [[-1.244, -0.743], [1.26, 0.607]]
+}

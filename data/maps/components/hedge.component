@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "95cc39cf-de27-4898-9d63-95c18d477896",
+  "kind": "map",
+  "name": "hedge",
+  "category": "fences",
+  "model": "models/hedge.glb",
+  "mount": "ground",
+  "sway": [0.25, 0.015, 0],
+  "solid": [
+    { "shape": "box", "center": [1, 0], "half": [1.36, 0.36], "height": 1.375 }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "ef535301-3da2-4006-945c-8fb129b9fddc",
+  "kind": "map",
+  "name": "row_pumpkins",
+  "category": "plants",
+  "model": "models/row_pumpkins.glb",
+  "mount": "ground",
+  "sway": [0, 0.01, 0],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [1.5, 1.6], "yaw": 180 }
+  ]
+}

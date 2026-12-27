@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "3f908b35-84d8-45fa-ad8f-f126b917ca34",
+  "kind": "map",
+  "name": "hedge_corner",
+  "category": "fences",
+  "model": "models/hedge_corner.glb",
+  "mount": "ground",
+  "sway": [0.25, 0.015, 0],
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.44, "height": 2.086 }
+  ]
+}

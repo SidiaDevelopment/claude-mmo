@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "ea58d229-5222-4328-b441-712c8efe2db1",
+  "kind": "map",
+  "name": "hand_cart_barrels",
+  "category": "carts",
+  "model": "models/hand_cart_barrels.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [0.65, 0.7], "height": 1.209 }
+  ],
+  "bare": [[-0.621, -0.62], [0.621, 1.492]]
+}

@@ -1,0 +1,16 @@
+{
+  "component": 1,
+  "id": "d7bd31dc-11cf-4830-9d52-07248fa3dacd",
+  "kind": "map",
+  "name": "tub_water",
+  "category": "vessels",
+  "model": "models/tub_water.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.42, "height": 0.4, "soft": true }
+  ],
+  "bare": [[-0.365, -0.354], [0.36, 0.354]],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [-0.47, 0.999], "yaw": 150 }
+  ]
+}

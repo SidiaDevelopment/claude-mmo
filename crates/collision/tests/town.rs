@@ -1,11 +1,12 @@
-//! The real town, as the game loads it, against its design
-//! (`tools/blender/town_layout.json`): one can stand and walk where one should.
+//! The real town, as the game loads it: one can stand and walk where one should.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use collision::path::Region;
 use collision::{distance, CollisionWorld};
+use gamedata::map::component::MarkKind;
+use gamedata::map::file::Water;
 use gamedata::{GameData, Heightfield, MapDef};
 use protocol::Vec3;
 use serde_json::Value;
@@ -26,17 +27,12 @@ fn json(path: &str) -> Value {
     serde_json::from_slice(&std::fs::read(repository().join(path)).unwrap()).unwrap()
 }
 
-fn layout() -> &'static Value {
-    static LAYOUT: OnceLock<Value> = OnceLock::new();
-    LAYOUT.get_or_init(|| json("tools/blender/town_layout.json"))
+fn town() -> &'static MapDef {
+    &data().maps["town"]
 }
 
 fn pair(v: &Value) -> [f32; 2] {
     [0, 1].map(|i| v[i].as_f64().unwrap() as f32)
-}
-
-fn list(v: &Value) -> &[Value] {
-    v.as_array().unwrap()
 }
 
 /// Every place where a player fits, and whether one can walk there from the
@@ -84,7 +80,7 @@ impl Walk {
 
     fn town() -> &'static Self {
         static TOWN: OnceLock<Walk> = OnceLock::new();
-        TOWN.get_or_init(|| Self::new(&data().maps["town"]))
+        TOWN.get_or_init(|| Self::new(self::town()))
     }
 
     fn index(&self, at: [f32; 2]) -> usize {
@@ -138,12 +134,9 @@ fn in_polygon(points: &[[f32; 2]], [x, z]: [f32; 2]) -> bool {
 
 /// Inside the town wall, which is open towards the sea.
 fn inside_the_walls(at: [f32; 2]) -> bool {
-    let wall = list(&layout()["things"])
-        .iter()
-        .filter(|t| t[0] == "town_wall");
-    let mut wall: Vec<[f32; 2]> = wall
-        .map(|t| [&t[1], &t[3]].map(|v| v.as_f64().unwrap() as f32))
-        .collect();
+    let things = town().scene.things.iter();
+    let wall = things.filter(|t| t.component.name == "town_wall");
+    let mut wall: Vec<[f32; 2]> = wall.map(|t| [t.at[0], t.at[2]]).collect();
     // Around the middle of the town, starting where the sea is.
     let angle = |p: &[f32; 2]| (p[0]).atan2(p[1] + 30.0);
     wall.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
@@ -151,20 +144,18 @@ fn inside_the_walls(at: [f32; 2]) -> bool {
 }
 
 #[test]
-fn every_place_of_the_design_can_be_reached() {
-    let (walk, map) = (Walk::town(), &data().maps["town"]);
+fn every_place_can_be_reached() {
+    let (walk, map) = (Walk::town(), town());
     let mut wrong = vec![];
     let mut check = |what: String, at: [f32; 2]| {
         if !stands(walk, at) {
             wrong.push(format!("{what} at {at:?}: {:.2} m away", walk.way_to(at)));
         }
     };
-    assert_eq!(map.spawn, pair(&layout()["spawn"]["at"]));
     check("the spawn".into(), map.spawn);
     for portal in &map.portal {
         check(portal.name.clone(), portal.center);
     }
-    assert_eq!(map.npc.len(), list(&layout()["npcs"]).len());
     for npc in &map.npc {
         check(data().npcs.label(npc.npc).to_string(), npc.position);
     }
@@ -173,26 +164,50 @@ fn every_place_of_the_design_can_be_reached() {
     check("the beach in the east".into(), [30.0, 55.0]);
     // The stream and the pond are shallow: one wades through them. Under the
     // bridges the ground for feet is the deck.
-    let stream = &layout()["stream"];
-    let pond = &stream["pond"];
-    let middle = [&pond["x"], &pond["z"]].map(|v| v.as_f64().unwrap() as f32);
-    check("the pond".into(), middle);
-    let bed = list(&stream["line"]).iter().map(pair);
-    for at in bed.filter(|[_, z]| (z + 73.5).abs() > 3.0 && (z + 16.0).abs() > 2.0) {
-        check("the stream".into(), at);
+    let on_bridge = |[x, z]: [f32; 2]| {
+        let mut bridges = map.scene.bridges.iter();
+        bridges.any(|b| {
+            x > b.min[0] - 2.0 && x < b.max[0] + 2.0 && z > b.min[1] - 2.0 && z < b.max[1] + 2.0
+        })
+    };
+    for water in &map.scene.waters {
+        match water {
+            Water::Stream { line, .. } => {
+                for at in line
+                    .iter()
+                    .map(|[x, z, _]| [*x, *z])
+                    .filter(|at| !on_bridge(*at))
+                {
+                    check("the stream".into(), at);
+                }
+            }
+            Water::Pond { at, .. } => check("the pond".into(), *at),
+        }
     }
-    let doors = list(&layout()["doors"]);
-    assert!(doors.len() > 40);
+    // The light stands on a rock in the sea.
+    let things = map.scene.things.iter();
+    let things = things.filter(|t| t.component.name != "harbour_light");
+    let doors = things.flat_map(|thing| {
+        let doors = thing
+            .component
+            .marks
+            .iter()
+            .filter(|m| m.kind == MarkKind::Door);
+        doors.flat_map(move |mark| {
+            thing
+                .spots(mark)
+                .into_iter()
+                .map(move |spot| (thing, spot.at))
+        })
+    });
+    let doors: Vec<_> = doors.collect();
+    assert!(doors.len() > 40, "{}", doors.len());
     let ground = map.terrain.as_ref().unwrap();
-    for door in doors {
+    for (thing, at) in doors {
         // Things may lean beside a door: a step from the middle is near enough.
-        let at = pair(&door["at"]);
         if !ground.is_walkable(at[0], at[1]) || walk.way_to(at) > 0.5 {
-            let far = walk.way_to(at);
-            wrong.push(format!(
-                "the door of {} at {at:?}: {far:.2} m away",
-                door["building"]
-            ));
+            let (is, far) = (&thing.component.name, walk.way_to(at));
+            wrong.push(format!("the door of {is} at {at:?}: {far:.2} m away"));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -226,7 +241,7 @@ fn no_place_inside_the_walls_is_cut_off_and_nobody_gets_behind_them() {
     }
     assert!(pockets.is_empty(), "{pockets:#?}");
 
-    let gate = pair(&layout()["portal"]["at"]);
+    let gate = town().portal[0].center;
     let behind = (0..seen.len())
         .filter(|i| walk.reached[*i])
         .map(|i| walk.place(i))
@@ -241,7 +256,7 @@ fn no_place_inside_the_walls_is_cut_off_and_nobody_gets_behind_them() {
 /// spawn, so it has to be everything that one can get to.
 #[test]
 fn the_region_around_the_spawn_is_what_one_can_reach() {
-    let (walk, map) = (Walk::town(), &data().maps["town"]);
+    let (walk, map) = (Walk::town(), town());
     let radius = data().game.player.radius;
     let start = walk.world.ground_at(map.spawn);
     let region = Region::around(map, &walk.world, radius, start);
@@ -260,48 +275,33 @@ fn the_region_around_the_spawn_is_what_one_can_reach() {
 /// A single steep square would be a post that nobody sees.
 #[test]
 fn nothing_steep_lies_on_a_street() {
-    let terrain = data().maps["town"].terrain.as_ref().unwrap();
-    let streets: Vec<(f32, Vec<[f32; 2]>)> = layout()["streets"]
-        .as_object()
-        .unwrap()
-        .values()
-        .map(|s| {
-            let line = list(&s["line"]).iter().map(pair).collect();
-            (s["width"].as_f64().unwrap() as f32 / 2.0, line)
-        })
-        .collect();
-    let areas: Vec<Vec<[f32; 2]>> = layout()["areas"]
-        .as_object()
-        .unwrap()
-        .values()
-        .filter(|a| a["surface"] != "grass")
-        .map(|a| list(&a["points"]).iter().map(pair).collect())
-        .collect();
-    let on_street = |at: [f32; 2]| {
-        areas.iter().any(|a| in_polygon(a, at))
-            || streets
-                .iter()
-                .any(|(half, line)| line.windows(2).any(|w| from_line(at, w[0], w[1]) < *half))
-    };
+    let terrain = town().terrain.as_ref().unwrap();
+    let painted = town().scene.painted.as_ref().unwrap();
+    // Not the frayed edges, and not bare earth, which is also on slopes that nobody walks.
+    let on_street = |at: [f32; 2]| painted.depths(at).0 > 0.3;
     let [columns, rows] = terrain.cells();
     // Beside a bridge is its railing, and under a wall nobody walks.
-    let mut open = data().maps["town"].clone();
+    let mut open = town().clone();
     open.terrain = None;
     let open = CollisionWorld::new(&open);
     let on_bridge = |[x, z]: [f32; 2]| {
-        list(&layout()["buildings"])
-            .iter()
-            .filter(|b| b["model"].as_str().unwrap().starts_with("bridge"))
-            .any(|b| {
-                let [bx, bz] = [&b["x"], &b["z"]].map(|v| v.as_f64().unwrap() as f32);
-                (x - bx).abs() < 7.0 && (z - bz).abs() < 3.0
-            })
+        let mut bridges = town().scene.bridges.iter();
+        bridges.any(|b| {
+            x > b.min[0] - 2.0 && x < b.max[0] + 2.0 && z > b.min[1] - 2.0 && z < b.max[1] + 2.0
+        })
+    };
+    // Between two flights of stairs one sees the slope of the terrace.
+    let by_stairs = |[x, z]: [f32; 2]| {
+        let mut things = town().scene.things.iter();
+        things.any(|t| {
+            t.component.name.starts_with("stairs") && (x - t.at[0]).hypot(z - t.at[2]) < 3.0
+        })
     };
     let steep: Vec<[f32; 2]> = (0..columns * rows)
         .map(|n| (n % columns, n / columns))
         .filter(|(i, j)| !terrain.is_cell_walkable(*i, *j))
         .map(|(i, j)| terrain.heights().position(i, j).map(|v| v + STEP / 2.0))
-        .filter(|at| at[1] < 41.0 && on_street(*at) && !on_bridge(*at))
+        .filter(|at| at[1] < 41.0 && on_street(*at) && !on_bridge(*at) && !by_stairs(*at))
         .filter(|[x, z]| open.is_free(Vec3::new(*x, 0.0, *z), 0.2))
         .collect();
     assert!(steep.is_empty(), "{} squares: {steep:?}", steep.len());
@@ -358,42 +358,20 @@ fn samples(line: &[[f32; 2]]) -> Vec<[f32; 2]> {
 }
 
 /// Whether there is water at a place: stream, pond or sea, but not under a bridge.
-fn water() -> impl Fn([f32; 2]) -> bool {
-    let stream: Vec<[f32; 2]> = list(&layout()["stream"]["line"]).iter().map(pair).collect();
-    let half = layout()["stream"]["width"].as_f64().unwrap() as f32 / 2.0;
-    let of_pond = |key: &str| layout()["stream"]["pond"][key].as_f64().unwrap() as f32;
-    let bridges: Vec<[f32; 2]> = list(&layout()["buildings"])
-        .iter()
-        .filter(|b| b["model"].as_str().unwrap().starts_with("bridge"))
-        .map(|b| [&b["x"], &b["z"]].map(|v| v.as_f64().unwrap() as f32))
-        .collect();
-    assert_eq!(bridges.len(), 2);
-    let ground = data().maps["town"].terrain.as_ref().unwrap();
-    let sea = layout()["terrain"]["water_level"].as_f64().unwrap() as f32;
-    move |[x, z]| {
-        let in_stream = stream
-            .windows(2)
-            .any(|w| from_line([x, z], w[0], w[1]) < half);
-        let on_bridge = bridges
-            .iter()
-            .any(|b| (x - b[0]).abs() < 7.0 && (z - b[1]).abs() < 1.7);
-        let across =
-            [("x", "rx", x), ("z", "rz", z)].map(|(k, r, v)| (v - of_pond(k)) / of_pond(r));
-        let in_pond = across[0].hypot(across[1]) < 0.96;
-        let in_sea = z > 40.0 && ground.heights().height_at(x, z) < sea;
-        in_stream && !on_bridge || in_pond || in_sea
-    }
+fn is_wet(at: [f32; 2]) -> bool {
+    let ground = town().terrain.as_ref().unwrap();
+    let sea = ground.water_level().unwrap();
+    data().people["town"].is_in_water(at) || ground.heights().height_at(at[0], at[1]) < sea
 }
 
 /// Players may wade, the townsfolk have more sense.
 #[test]
 fn the_townsfolk_keep_their_feet_dry() {
-    let wet = water();
     let mut wrong = vec![];
     let people = &data().people["town"];
     for person in &people.persons {
         for route in &person.routes {
-            if let Some(at) = samples(&route.line).into_iter().find(|at| wet(*at)) {
+            if let Some(at) = samples(&route.line).into_iter().find(|at| is_wet(*at)) {
                 wrong.push(format!(
                     "{}, {} to {}: {at:?}",
                     person.key,
@@ -407,7 +385,7 @@ fn the_townsfolk_keep_their_feet_dry() {
 }
 
 /// The shortest line over some of the points of a way that a player could walk with dry feet.
-fn taut(world: &CollisionWorld, line: &[[f32; 2]], wet: impl Fn([f32; 2]) -> bool) -> f32 {
+fn taut(world: &CollisionWorld, line: &[[f32; 2]]) -> f32 {
     let radius = data().game.player.radius;
     let points: Vec<Vec3> = line.iter().map(|at| world.ground_at(*at)).collect();
     let mut best = vec![f32::MAX; points.len()];
@@ -417,7 +395,7 @@ fn taut(world: &CollisionWorld, line: &[[f32; 2]], wet: impl Fn([f32; 2]) -> boo
             let long = best[from] + distance(points[from], points[to]);
             if long < best[to]
                 && world.is_path_free(points[from], points[to], radius)
-                && !samples(&[line[from], line[to]]).into_iter().any(&wet)
+                && !samples(&[line[from], line[to]]).into_iter().any(is_wet)
             {
                 best[to] = long;
             }
@@ -429,7 +407,7 @@ fn taut(world: &CollisionWorld, line: &[[f32; 2]], wet: impl Fn([f32; 2]) -> boo
 /// They go round things with some room and stay on the streets, but make no detours.
 #[test]
 fn the_ways_of_the_townsfolk_are_hardly_longer_than_a_taut_string() {
-    let (world, wet) = (&Walk::town().world, water());
+    let world = &Walk::town().world;
     let (mut all, mut least) = (0.0, 0.0);
     let people = &data().people["town"];
     for person in &people.persons {
@@ -438,7 +416,7 @@ fn the_ways_of_the_townsfolk_are_hardly_longer_than_a_taut_string() {
             let long: f32 = pieces
                 .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
                 .sum();
-            let short = taut(world, &route.line, &wet);
+            let short = taut(world, &route.line);
             let name = format!(
                 "{}, {} to {}",
                 person.key,
@@ -451,13 +429,6 @@ fn the_ways_of_the_townsfolk_are_hardly_longer_than_a_taut_string() {
         }
     }
     assert!(all < least * 1.05, "{all} m, not {least} m");
-}
-
-fn from_line(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
-    let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
-    let t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / (dx * dx + dz * dz).max(1e-9);
-    let t = t.clamp(0.0, 1.0);
-    (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dz)
 }
 
 #[test]
@@ -486,8 +457,8 @@ fn the_beach_is_the_one_that_is_drawn() {
     let range = ["height_min", "height_max"].map(|k| about[k].as_f64().unwrap() as f32);
     let beach =
         Heightfield::from_png(&png, pair(&about["min"]), pair(&about["max"]), range).unwrap();
-    let ground = data().maps["town"].terrain.as_ref().unwrap().heights();
-    let edge = layout()["sea_edge"].as_f64().unwrap() as f32;
+    let ground = town().terrain.as_ref().unwrap().heights();
+    let edge = town().scene.look.coast.as_ref().unwrap().edge;
     for i in 0..=240 {
         for j in 0..=64 {
             let (x, z) = (i as f32 * 0.5 - 60.0, j as f32 * 0.5);

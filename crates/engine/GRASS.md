@@ -78,7 +78,7 @@ The same list always gives the same patch.
   fewer of them: they cover more, and the cost stays the same. The engine looks at
   the height in metres, not at the other plants of the patch: from 0.1 to 0.5 m
   blades lean and sway more and more (0.7 to 1.25 times), and up to 0.35 m their
-  tips get lighter. The game does all this in `client/src/view/turf/length.rs`,
+  tips get lighter. The game does all this in `crates/scenery/src/turf/length.rs`,
   where `PATH_EDGE` says how much taller the grass is along paths.
 - **Height**: a root is 3 cm below `position`, so put plants on the undisplaced
   ground. Slopes are fine; blades always grow straight up.

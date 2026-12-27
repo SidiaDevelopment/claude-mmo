@@ -3,16 +3,26 @@
 //! shake, the darkening of the world and seeking.
 
 use engine::{Camera, EffectShape, Mat4, Quat, Vec2, Vec3};
+use ids::AssetId;
 use vfx::{Call, Effect, Library, PlayError, Player, Point, Points, Recording, Shake, Stage};
 
 const FAR: Vec3 = Vec3::new(0.0, 0.0, 1000.0);
+
+/// An id for a test, always the same for the same name.
+fn known(name: &str) -> AssetId {
+    let number = name.bytes().fold(7_u64, |n, byte| {
+        n.wrapping_mul(131).wrapping_add(u64::from(byte)) & 0xffff_ffff_ffff
+    });
+    let text = format!("00000000-0000-4000-8000-{number:012x}");
+    text.parse().unwrap()
+}
 
 fn library(effects: &[(&str, &str)]) -> Library {
     let mut library = Library::empty();
     for (name, text) in effects {
         let (effect, problems) = Effect::parse(text, None);
         let effect = effect.unwrap_or_else(|| panic!("{name}: {:#?}", problems.errors));
-        library.insert(name, effect);
+        library.insert(known(name), name, effect);
     }
     library
 }
@@ -51,8 +61,11 @@ fn each_layer_is_shown_while_it_lasts_and_as_its_curves_say() {
     let points =
         Points::at(Vec3::new(1.0, 0.0, 0.0)).with("target", Point::at(Vec3::new(10.0, 0.0, 5.0)));
     // The clock of the game is anywhere when the effect begins.
-    let id = player.play(&library, "show", points, 100.0).unwrap();
-    assert_eq!(player.playing().collect::<Vec<_>>(), [(id, "show")]);
+    let id = player.play(&library, known("show"), points, 100.0).unwrap();
+    assert_eq!(
+        player.playing().collect::<Vec<_>>(),
+        [(id, &known("show").into())]
+    );
 
     let (stage, shake) = frame(&mut player, &library, 100.5, FAR);
     assert_eq!(shake, Shake::NONE);
@@ -131,10 +144,12 @@ fn an_effect_that_is_not_there_cannot_be_played() {
     let library = library(&[("show", SHOW)]);
     let mut player = Player::new();
     let error = player
-        .play(&library, "shwo", Points::default(), 0.0)
+        .play(&library, known("shwo"), Points::default(), 0.0)
         .unwrap_err();
-    assert_eq!(error, PlayError::Unknown("shwo".to_owned()));
-    assert!(error.to_string().starts_with("there is no effect \"shwo\""));
+    assert_eq!(error, PlayError::Unknown(known("shwo").into()));
+    assert!(error
+        .to_string()
+        .starts_with("there is no effect 00000000-"));
     // Nothing playing: the stage is only told the time.
     let (stage, shake) = frame(&mut player, &library, 3.0, FAR);
     assert_eq!(
@@ -167,7 +182,7 @@ fn surfaces_are_placed_at_their_points_and_turned_with_them() {
     let turned = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
     let points = Points::new(Point::new(Vec3::new(0.0, 1.0, 0.0), turned))
         .with("target", Point::at(Vec3::new(0.0, 1.0, 8.0)));
-    player.play(&library, "shapes", points, 0.0).unwrap();
+    player.play(&library, known("shapes"), points, 0.0).unwrap();
     let (stage, _) = frame(&mut player, &library, 0.5, FAR);
     let surfaces = stage.surfaces();
     assert_eq!(surfaces.len(), 7, "one has no size");
@@ -242,7 +257,9 @@ const PARTICLES: &str = r#"{
 /// which layer (by its count or life), how many, and when.
 fn bursts(library: &Library, name: &str, step: f64, until: f64) -> Vec<(u32, f64, Mat4)> {
     let mut player = Player::new();
-    player.play(library, name, Points::default(), 0.0).unwrap();
+    player
+        .play(library, known(name), Points::default(), 0.0)
+        .unwrap();
     let mut all = Vec::new();
     let mut frame_number = 0.0;
     loop {
@@ -322,7 +339,7 @@ fn a_burst_begins_at_its_own_time_on_the_clock_of_the_game() {
     let library = library(&[("particles", PARTICLES)]);
     let mut player = Player::new();
     player
-        .play(&library, "particles", Points::default(), 50.0)
+        .play(&library, known("particles"), Points::default(), 50.0)
         .unwrap();
     frame(&mut player, &library, 50.0, FAR);
     let (stage, _) = frame(&mut player, &library, 50.7, FAR);
@@ -340,7 +357,7 @@ fn an_emitter_moves_with_its_point_also_between_two_frames() {
     let id = player
         .play(
             &library,
-            "particles",
+            known("particles"),
             Points::default().with("hand", at(0.0)),
             0.0,
         )
@@ -381,7 +398,7 @@ fn a_loop_begins_again_until_it_is_stopped() {
     let library = library(&[("aura", AURA)]);
     let mut player = Player::new();
     let id = player
-        .play(&library, "aura", Points::default(), 0.0)
+        .play(&library, known("aura"), Points::default(), 0.0)
         .unwrap();
     let mut pulses = Vec::new();
     let mut motes = 0;
@@ -406,12 +423,12 @@ fn a_loop_begins_again_until_it_is_stopped() {
     // The surface is the same in every round: three seconds in is as one second in.
     let mut other = Player::new();
     other
-        .play(&library, "aura", Points::default(), 0.0)
+        .play(&library, known("aura"), Points::default(), 0.0)
         .unwrap();
     let (one, _) = frame(&mut other, &library, 1.0, Vec3::ZERO);
     let mut third = Player::new();
     third
-        .play(&library, "aura", Points::default(), 0.0)
+        .play(&library, known("aura"), Points::default(), 0.0)
         .unwrap();
     let (three, _) = frame(&mut third, &library, 3.0, Vec3::ZERO);
     assert!(one.surfaces()[0].1.abs_diff_eq(three.surfaces()[0].1, 1e-5));
@@ -422,7 +439,7 @@ fn a_stopped_effect_goes_out_softly_and_a_cut_one_at_once() {
     let library = library(&[("aura", AURA)]);
     let mut player = Player::new();
     let id = player
-        .play(&library, "aura", Points::default(), 0.0)
+        .play(&library, known("aura"), Points::default(), 0.0)
         .unwrap();
     let (stage, full) = frame(&mut player, &library, 0.4, Vec3::ZERO);
     assert!(stage.particles() > 0);
@@ -449,10 +466,10 @@ fn a_stopped_effect_goes_out_softly_and_a_cut_one_at_once() {
     assert!(!player.is_playing(id));
 
     let id = player
-        .play(&library, "aura", Points::default(), 1.0)
+        .play(&library, known("aura"), Points::default(), 1.0)
         .unwrap();
     let other = player
-        .play(&library, "aura", Points::default(), 1.0)
+        .play(&library, known("aura"), Points::default(), 1.0)
         .unwrap();
     assert_eq!(
         frame(&mut player, &library, 1.2, Vec3::ZERO)
@@ -502,7 +519,9 @@ fn blade(time: f64) -> Points {
 fn a_ribbon_follows_its_points_and_forgets_what_is_old() {
     let library = library(&[("trail", TRAIL)]);
     let mut player = Player::new();
-    let id = player.play(&library, "trail", blade(0.0), 0.0).unwrap();
+    let id = player
+        .play(&library, known("trail"), blade(0.0), 0.0)
+        .unwrap();
     // One edge is no strip yet.
     assert!(frame(&mut player, &library, 0.0, FAR)
         .0
@@ -564,7 +583,9 @@ fn a_ribbon_keeps_the_effect_alive_until_it_has_run_out() {
     let text = TRAIL.replace("\"length\": 0.5", "\"length\": 1");
     let library = library(&[("trail", &text)]);
     let mut player = Player::new();
-    let id = player.play(&library, "trail", blade(0.0), 0.0).unwrap();
+    let id = player
+        .play(&library, known("trail"), blade(0.0), 0.0)
+        .unwrap();
     for step in 0..=50 {
         let time = f64::from(step) * 0.02;
         player.set_points(id, blade(time));
@@ -582,7 +603,9 @@ fn a_ribbon_keeps_the_effect_alive_until_it_has_run_out() {
 fn many_fast_frames_do_not_make_a_ribbon_of_thousands_of_edges() {
     let library = library(&[("trail", TRAIL)]);
     let mut player = Player::new();
-    let id = player.play(&library, "trail", blade(0.0), 0.0).unwrap();
+    let id = player
+        .play(&library, known("trail"), blade(0.0), 0.0)
+        .unwrap();
     let mut stage = Recording::new();
     for step in 0..=400 {
         let time = f64::from(step) * 0.001;
@@ -611,7 +634,7 @@ fn shake_is_strongest_at_its_point_and_gone_beyond_its_reach() {
     let shake_at = |distance: f32, time: f64| {
         let mut player = Player::new();
         let points = Points::default().with("target", Point::at(target));
-        player.play(&library, "quake", points, 0.0).unwrap();
+        player.play(&library, known("quake"), points, 0.0).unwrap();
         frame(&mut player, &library, time, target + Vec3::Z * distance).1
     };
     let near = shake_at(0.0, 0.3);
@@ -635,11 +658,17 @@ fn the_shake_of_several_effects_adds_up_and_moves_the_camera() {
     let library = library(&[("quake", QUAKE)]);
     let mut player = Player::new();
     let points = || Points::default().with("target", Point::at(Vec3::ZERO));
-    player.play(&library, "quake", points(), 0.0).unwrap();
+    player
+        .play(&library, known("quake"), points(), 0.0)
+        .unwrap();
     let (_, one) = frame(&mut player, &library, 0.3, Vec3::ZERO);
     let mut player = Player::new();
-    player.play(&library, "quake", points(), 0.0).unwrap();
-    player.play(&library, "quake", points(), 0.0).unwrap();
+    player
+        .play(&library, known("quake"), points(), 0.0)
+        .unwrap();
+    player
+        .play(&library, known("quake"), points(), 0.0)
+        .unwrap();
     let (_, two) = frame(&mut player, &library, 0.3, Vec3::ZERO);
     assert!((two.offset - one.offset * 2.0).length() < 1e-6);
 
@@ -671,7 +700,7 @@ fn the_world_is_darkest_at_the_point_and_as_bright_as_ever_beyond_the_reach() {
     let dim_at = |distance: f32, time: f64| {
         let mut player = Player::new();
         let points = Points::default().with("target", Point::at(target));
-        player.play(&library, "dusk", points, 0.0).unwrap();
+        player.play(&library, known("dusk"), points, 0.0).unwrap();
         frame(&mut player, &library, time, target + Vec3::Z * distance).0
     };
     let near = |a: f32, b: f32| (a - b).abs() < 1e-5;
@@ -704,8 +733,8 @@ fn darkness_ends_with_its_effect_and_fades_when_that_is_stopped() {
     let mut player = Player::new();
     let points = || Points::default().with("target", Point::at(Vec3::ZERO));
     // Two effects at once are no darker than one.
-    let id = player.play(&library, "dusk", points(), 0.0).unwrap();
-    let other = player.play(&library, "dusk", points(), 0.0).unwrap();
+    let id = player.play(&library, known("dusk"), points(), 0.0).unwrap();
+    let other = player.play(&library, known("dusk"), points(), 0.0).unwrap();
     let (stage, _) = frame(&mut player, &library, 1.0, Vec3::ZERO);
     assert!(near(stage.dimmed(), 0.8));
     player.cut(other);
@@ -719,7 +748,7 @@ fn darkness_ends_with_its_effect_and_fades_when_that_is_stopped() {
 
     // The same at the end of an effect that plays to its end.
     let mut player = Player::new();
-    player.play(&library, "dusk", points(), 0.0).unwrap();
+    player.play(&library, known("dusk"), points(), 0.0).unwrap();
     let (stage, _) = frame(&mut player, &library, 1.9, Vec3::ZERO);
     assert!(near(stage.dimmed(), 0.1));
     let (stage, _) = frame(&mut player, &library, 2.0, Vec3::ZERO);
@@ -753,7 +782,7 @@ fn a_flash_fills_the_picture_at_the_point_and_is_not_seen_beyond_the_reach() {
     let flash_at = |distance: f32, time: f64| {
         let mut player = Player::new();
         let points = Points::default().with("target", Point::at(target));
-        player.play(&library, "blast", points, 0.0).unwrap();
+        player.play(&library, known("blast"), points, 0.0).unwrap();
         frame(&mut player, &library, time, target + Vec3::Z * distance).0
     };
     let near = |a: f32, b: f32| (a - b).abs() < 1e-5;
@@ -795,8 +824,12 @@ fn a_flash_ends_with_its_effect_and_fades_when_that_is_stopped() {
     let mut player = Player::new();
     let points = || Points::default().with("target", Point::at(Vec3::ZERO));
     // Of two effects at once the stronger counts, whichever began first.
-    let glare = player.play(&library, "glare", points(), 0.0).unwrap();
-    let id = player.play(&library, "blast", points(), 0.0).unwrap();
+    let glare = player
+        .play(&library, known("glare"), points(), 0.0)
+        .unwrap();
+    let id = player
+        .play(&library, known("blast"), points(), 0.0)
+        .unwrap();
     let (stage, _) = frame(&mut player, &library, 0.25, Vec3::ZERO);
     assert_eq!(stage.flashed(), Some(([0.0, 0.0, 1.0], 0.5)));
     let (stage, _) = frame(&mut player, &library, 1.0, Vec3::ZERO);
@@ -823,7 +856,9 @@ fn a_flash_ends_with_its_effect_and_fades_when_that_is_stopped() {
 
     // The same at the end of an effect that plays to its end.
     let mut player = Player::new();
-    player.play(&library, "blast", points(), 0.0).unwrap();
+    player
+        .play(&library, known("blast"), points(), 0.0)
+        .unwrap();
     let (stage, _) = frame(&mut player, &library, 1.9, Vec3::ZERO);
     assert_eq!(stage.flashed(), Some(([1.0, 0.0, 0.0], 0.1)));
     let (stage, _) = frame(&mut player, &library, 2.0, Vec3::ZERO);
@@ -865,7 +900,9 @@ fn seeking_gives_the_same_as_playing_straight_through() {
     for end in [0.0, 0.3, 1.0, 1.26, 2.2, 2.999] {
         // Straight through, in the steps that a seek plays again in.
         let mut player = Player::new();
-        let id = player.play(&library, "spell", blade(0.0), 0.0).unwrap();
+        let id = player
+            .play(&library, known("spell"), blade(0.0), 0.0)
+            .unwrap();
         let mut played = Recording::new();
         let mut step = 0.0;
         let shake = loop {
@@ -883,7 +920,9 @@ fn seeking_gives_the_same_as_playing_straight_through() {
         };
 
         let mut player = Player::new();
-        let id = player.play(&library, "spell", blade(0.0), 0.0).unwrap();
+        let id = player
+            .play(&library, known("spell"), blade(0.0), 0.0)
+            .unwrap();
         // Somewhere else first, to show that nothing of it is left.
         let mut sought = Recording::new();
         player.update(&mut sought, &library, 2.5, Vec3::ZERO);
@@ -912,7 +951,9 @@ fn seeking_gives_the_same_as_playing_straight_through() {
 fn seeking_backwards_begins_the_particles_again() {
     let library = library(&[("spell", SPELL)]);
     let mut player = Player::new();
-    let id = player.play(&library, "spell", blade(0.0), 10.0).unwrap();
+    let id = player
+        .play(&library, known("spell"), blade(0.0), 10.0)
+        .unwrap();
     frame(&mut player, &library, 12.0, FAR);
 
     // Back to 1.1 s, shown at 12.5 on the clock: only what still lives then.
@@ -954,7 +995,7 @@ fn seeking_far_into_a_loop_plays_only_the_last_rounds_again() {
     let library = library(&[("aura", AURA)]);
     let mut player = Player::new();
     let id = player
-        .play(&library, "aura", Points::default(), 0.0)
+        .play(&library, known("aura"), Points::default(), 0.0)
         .unwrap();
     let mut stage = Recording::new();
     assert!(player.seek(&mut stage, &library, id, 5000.75, 5000.75));
@@ -972,7 +1013,7 @@ fn a_held_effect_stays_after_its_end_for_an_editor_to_seek_in() {
     let library = library(&[("show", SHOW)]);
     let mut player = Player::new();
     let id = player
-        .play(&library, "show", Points::default(), 0.0)
+        .play(&library, known("show"), Points::default(), 0.0)
         .unwrap();
     assert!(player.set_held(id, true));
     let (stage, _) = frame(&mut player, &library, 9.0, FAR);
@@ -996,7 +1037,7 @@ fn a_point_that_was_not_given_is_the_origin_and_is_reported_once() {
     let mut player = Player::new();
     let origin = Vec3::new(3.0, 0.0, 3.0);
     let points = Points::at(origin).with("targte", Point::at(Vec3::ONE));
-    let id = player.play(&library, "show", points, 0.0).unwrap();
+    let id = player.play(&library, known("show"), points, 0.0).unwrap();
     let (stage, _) = frame(&mut player, &library, 2.0, FAR);
     let place = stage.surfaces()[0].1.transform_point3(Vec3::ZERO);
     assert!(close(place, origin + Vec3::Y * 3.0), "{place}");
@@ -1023,11 +1064,11 @@ fn vfx_id_that_never_was() -> vfx::EffectId {
     let mut other = Player::new();
     for _ in 0..50 {
         other
-            .play(&library, "show", Points::default(), 0.0)
+            .play(&library, known("show"), Points::default(), 0.0)
             .unwrap();
     }
     other
-        .play(&library, "show", Points::default(), 0.0)
+        .play(&library, known("show"), Points::default(), 0.0)
         .unwrap()
 }
 
@@ -1036,14 +1077,14 @@ fn a_playing_effect_follows_its_file() {
     let mut library = library(&[("show", SHOW)]);
     let mut player = Player::new();
     let points = Points::default().with("target", Point::default());
-    let id = player.play(&library, "show", points, 0.0).unwrap();
+    let id = player.play(&library, known("show"), points, 0.0).unwrap();
     assert_eq!(
         frame(&mut player, &library, 2.0, FAR).0.surfaces()[0].0,
         EffectShape::Quad
     );
     // The file is saved with another shape while the effect plays.
     let (changed, _) = Effect::parse(&SHOW.replace("\"quad\"", "\"dome\""), None);
-    library.insert("show", changed.unwrap());
+    library.insert(known("show"), "show", changed.unwrap());
     assert_eq!(
         frame(&mut player, &library, 2.1, FAR).0.surfaces()[0].0,
         EffectShape::Dome
@@ -1064,7 +1105,9 @@ fn a_playing_effect_follows_its_file() {
 fn a_clock_that_runs_backwards_shows_the_surfaces_of_then_and_begins_no_particles() {
     let library = library(&[("spell", SPELL)]);
     let mut player = Player::new();
-    player.play(&library, "spell", blade(0.0), 0.0).unwrap();
+    player
+        .play(&library, known("spell"), blade(0.0), 0.0)
+        .unwrap();
     frame(&mut player, &library, 2.0, FAR);
     let (stage, _) = frame(&mut player, &library, 1.5, FAR);
     assert_eq!(stage.particles(), 0);
@@ -1081,7 +1124,7 @@ fn a_layer_that_is_not_enabled_is_not_played() {
     let library = library(&[("aura", &text)]);
     let mut player = Player::new();
     player
-        .play(&library, "aura", Points::default(), 0.0)
+        .play(&library, known("aura"), Points::default(), 0.0)
         .unwrap();
     let (stage, _) = frame(&mut player, &library, 0.4, Vec3::ZERO);
     assert!(stage.surfaces().is_empty());
@@ -1116,7 +1159,7 @@ fn a_cloud_of_smoke_is_shown_as_its_curves_say() {
     let library = library(&[("cloud", CLOUD)]);
     let mut player = Player::new();
     let points = Points::new(Point::at(Vec3::ZERO)).with("target", Point::at(Vec3::X * 5.0));
-    player.play(&library, "cloud", points, 0.0).unwrap();
+    player.play(&library, known("cloud"), points, 0.0).unwrap();
     let (before, _) = frame(&mut player, &library, 0.5, FAR);
     assert!(before.plumes().is_empty());
     let (stage, _) = frame(&mut player, &library, 2.0, FAR);
@@ -1160,7 +1203,7 @@ fn a_sound_begins_once_and_one_that_goes_on_is_heard_in_every_frame() {
     let library = library(&[("heard", HEARD)]);
     let mut player = Player::new();
     let points = Points::new(Point::at(Vec3::ZERO)).with("target", Point::at(Vec3::X * 5.0));
-    let id = player.play(&library, "heard", points, 10.0).unwrap();
+    let id = player.play(&library, known("heard"), points, 10.0).unwrap();
     let (before, _) = frame(&mut player, &library, 10.9, FAR);
     assert!(before.sounds().is_empty() && before.hums().is_empty());
     // The frame in which its layer starts.
@@ -1204,7 +1247,7 @@ fn a_decal_and_what_comes_of_particles_are_read() {
     let library = library(&[("stones", text)]);
     let mut player = Player::new();
     player
-        .play(&library, "stones", Points::at(Vec3::ZERO), 0.0)
+        .play(&library, known("stones"), Points::at(Vec3::ZERO), 0.0)
         .unwrap();
     let (stage, _) = frame(&mut player, &library, 0.1, FAR);
     let surfaces = stage.surfaces();

@@ -1,20 +1,21 @@
 //! The stories in `stories/<key>.json` and the pieces that they use, in
-//! `stories/pieces/<key>.json`. Their format, checks and rules are in
-//! the crate `story`; this only finds the files and the things they name.
+//! `stories/pieces` and the folders in it, where a file can have any name. Their
+//! format, checks and rules are in the crate `story`; this only finds the files
+//! and the things they name.
 
 use std::collections::HashSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ids::{Id, PieceId, StoryId};
+use ids::asset::{file_in, files, Claimed};
+use ids::StoryId;
 use story::file::{parse, Parsed};
 use story::{
     parse_piece, KnownNpc, KnownStory, Names, ParsedPiece, PieceTitle, Problem, Stories,
     StoryTitle, Titles, World,
 };
 
-use crate::numbers::File;
 use crate::{DataError, GameData, Registry, Thing};
 
 /// All story files as they are, and what they can refer to.
@@ -26,8 +27,9 @@ pub struct StoryFiles {
     pub keys: Vec<String>,
     /// By file name.
     pub pieces: Vec<ParsedPiece>,
-    /// Without `.json`, for each of `pieces`.
-    pub piece_keys: Vec<String>,
+    /// The files within `pieces`, without `.json`, for each of `pieces`:
+    /// "pay_for_it", "trade/pay".
+    pub piece_files: Vec<String>,
     pub names: Names,
     /// How the same things are called in plain English.
     pub titles: Titles,
@@ -58,34 +60,29 @@ pub(crate) fn lines(problems: &[StoryProblem]) -> String {
     lines.join("\n")
 }
 
-/// Numbers of deleted stories and pieces.
-pub(crate) struct Retired {
-    stories: HashSet<StoryId>,
-    pieces: HashSet<PieceId>,
+fn failed(path: &Path, source: std::io::Error) -> DataError {
+    DataError::Io {
+        path: path.to_owned(),
+        source,
+    }
 }
 
-impl Retired {
-    pub fn take(file: &mut File) -> Result<Self, DataError> {
-        fn of<I: Id>(file: &mut File) -> Result<HashSet<I>, DataError> {
-            let numbers = file.take::<Vec<i64>>(I::KIND)?.unwrap_or_default();
-            let ids = numbers.into_iter().map(I::from_number);
-            ids.collect::<Result<_, _>>()
-                .map_err(|e| DataError::Invalid(format!("{}: {}: {e}", file.name, I::KIND)))
-        }
-        Ok(Self {
-            stories: of(file)?,
-            pieces: of(file)?,
-        })
-    }
+/// Every piece in the folder and the folders in it, with its file without
+/// `.json`.
+fn pieces(dir: &Path) -> Result<Vec<(String, ParsedPiece)>, DataError> {
+    let paths = files(dir, "json").map_err(|e| failed(dir, e))?;
+    let pieces = paths.into_iter().map(|path| {
+        let text = std::fs::read_to_string(&path).map_err(|e| failed(&path, e))?;
+        let file = file_in(dir, &path.with_extension(""));
+        let parsed = parse_piece(&file, &text);
+        Ok((file, parsed))
+    });
+    pieces.collect()
 }
 
 /// Key and text of every `.json` in a folder, by name. Without the folder there
 /// are none.
 fn texts(dir: &Path) -> Result<Vec<(String, String)>, DataError> {
-    let failed = |path: &Path, source| DataError::Io {
-        path: path.to_owned(),
-        source,
-    };
     let mut paths: Vec<PathBuf> = Vec::new();
     if dir.is_dir() {
         for entry in std::fs::read_dir(dir).map_err(|e| failed(dir, e))? {
@@ -102,12 +99,12 @@ fn texts(dir: &Path) -> Result<Vec<(String, String)>, DataError> {
     texts.collect()
 }
 
-fn misnamed(file: &str, key: &str) -> Problem {
+fn wrong(file: &str, reason: String) -> Problem {
     Problem {
         severity: story::Severity::Error,
         story: file.to_owned(),
         node: None,
-        reason: format!("this must be in a file named {key}.json"),
+        reason,
     }
 }
 
@@ -130,73 +127,86 @@ fn keys<T: Thing>(things: &Registry<T>) -> impl Iterator<Item = (String, T::Id)>
     things.iter().map(|t| (t.key().to_owned(), t.id()))
 }
 
+/// What stories can name but other stories, and what it is called.
+fn named(data: &GameData, retired: HashSet<StoryId>) -> (Names, Titles) {
+    let npcs = data.npcs.iter().map(|npc| {
+        let shop = !npc.sells.is_empty();
+        (npc.key.clone(), KnownNpc { id: npc.id, shop })
+    });
+    let names = Names {
+        persons: data.people.iter().flat_map(|p| keys(&p.persons)).collect(),
+        npcs: npcs.collect(),
+        monsters: keys(&data.monsters).collect(),
+        items: keys(&data.items).collect(),
+        spots: data.people.iter().flat_map(|p| keys(&p.spots)).collect(),
+        areas: data
+            .maps
+            .iter()
+            .flat_map(|m| m.area.iter().map(|a| (a.key.clone(), a.id)))
+            .collect(),
+        objects: data
+            .maps
+            .iter()
+            .flat_map(|m| m.object.iter().map(|o| (o.key.clone(), o.id)))
+            .collect(),
+        pieces: Default::default(),
+        stories: Default::default(),
+        retired,
+    };
+    let persons = data.people.iter().flat_map(|p| p.persons.iter());
+    let persons = persons.map(|person| (person.key.clone(), person.name.clone()));
+    let npcs = data.npcs.iter();
+    let npcs = npcs.map(|npc| (npc.key.clone(), npc.name.clone()));
+    let monsters = data.monsters.iter();
+    let items = data.items.iter();
+    let spots = data.people.iter().flat_map(|p| p.spots.iter());
+    let areas = data.maps.iter().flat_map(|m| &m.area);
+    let objects = data.maps.iter().flat_map(|m| &m.object);
+    let titles = Titles {
+        who: persons.chain(npcs).collect(),
+        monsters: monsters.map(|m| (m.key.clone(), m.name.clone())).collect(),
+        items: items.map(|i| (i.key.clone(), i.name.clone())).collect(),
+        spots: spots.map(|s| (s.key.clone(), s.name.clone())).collect(),
+        areas: areas.map(|a| (a.key.clone(), a.name.clone())).collect(),
+        objects: objects.map(|o| (o.key.clone(), o.name.clone())).collect(),
+        pieces: Default::default(),
+        stories: Default::default(),
+    };
+    (names, titles)
+}
+
 impl StoryFiles {
-    pub(crate) fn read(dir: &Path, data: &GameData, retired: Retired) -> Result<Self, DataError> {
+    /// `claimed`: the ids that other assets have.
+    pub(crate) fn read(
+        dir: &Path,
+        data: &GameData,
+        retired: HashSet<StoryId>,
+        mut claimed: Claimed,
+    ) -> Result<Self, DataError> {
         let dir = dir.join("stories");
 
-        let npcs = data.npcs.iter().map(|npc| {
-            let shop = !npc.sells.is_empty();
-            (npc.key.clone(), KnownNpc { id: npc.id, shop })
-        });
-        let mut names = Names {
-            persons: data.people.iter().flat_map(|p| keys(&p.persons)).collect(),
-            npcs: npcs.collect(),
-            monsters: keys(&data.monsters).collect(),
-            items: keys(&data.items).collect(),
-            spots: data.people.iter().flat_map(|p| keys(&p.spots)).collect(),
-            areas: data
-                .maps
-                .iter()
-                .flat_map(|m| m.area.iter().map(|a| (a.key.clone(), a.id)))
-                .collect(),
-            objects: data
-                .maps
-                .iter()
-                .flat_map(|m| m.object.iter().map(|o| (o.key.clone(), o.id)))
-                .collect(),
-            pieces: Default::default(),
-            stories: Default::default(),
-            retired: retired.stories,
-            retired_pieces: retired.pieces,
-        };
-        let persons = data.people.iter().flat_map(|p| p.persons.iter());
-        let persons = persons.map(|person| (person.key.clone(), person.name.clone()));
-        let npcs = data.npcs.iter();
-        let npcs = npcs.map(|npc| (npc.key.clone(), npc.name.clone()));
-        let monsters = data.monsters.iter();
-        let items = data.items.iter();
-        let spots = data.people.iter().flat_map(|p| p.spots.iter());
-        let areas = data.maps.iter().flat_map(|m| &m.area);
-        let objects = data.maps.iter().flat_map(|m| &m.object);
-        let mut titles = Titles {
-            who: persons.chain(npcs).collect(),
-            monsters: monsters.map(|m| (m.key.clone(), m.name.clone())).collect(),
-            items: items.map(|i| (i.key.clone(), i.name.clone())).collect(),
-            spots: spots.map(|s| (s.key.clone(), s.name.clone())).collect(),
-            areas: areas.map(|a| (a.key.clone(), a.name.clone())).collect(),
-            objects: objects.map(|o| (o.key.clone(), o.name.clone())).collect(),
-            pieces: Default::default(),
-            stories: Default::default(),
-        };
-        let (mut pieces, mut piece_keys) = (Vec::new(), Vec::new());
-        for (key, text) in texts(&dir.join("pieces"))? {
-            let mut parsed = parse_piece(&key, &text);
+        let (mut names, mut titles) = named(data, retired);
+        let (mut parsed_pieces, mut piece_files) = (Vec::new(), Vec::new());
+        for (file, mut parsed) in pieces(&dir.join("pieces"))? {
             if let Some(piece) = &parsed.piece {
-                if piece.key != key {
-                    parsed.problems.push(misnamed(&key, &piece.key));
+                match claimed.claim(piece.id, &format!("pieces/{file}.json")) {
+                    Ok(()) => {
+                        titles.pieces.insert(piece.id, PieceTitle::of(piece));
+                        names.pieces.insert(piece.id, Arc::new(piece.clone()));
+                    }
+                    Err(reason) => parsed.problems.push(wrong(&file, reason)),
                 }
-                titles.pieces.insert(key.clone(), PieceTitle::of(piece));
-                names.pieces.insert(key.clone(), Arc::new(piece.clone()));
             }
-            pieces.push(parsed);
-            piece_keys.push(key);
+            parsed_pieces.push(parsed);
+            piece_files.push(file);
         }
         let (mut files, mut keys) = (Vec::new(), Vec::new());
         for (key, text) in texts(&dir)? {
             let mut parsed = parse(&key, &text);
             if let Some(story) = &parsed.story {
                 if story.key != key {
-                    parsed.problems.push(misnamed(&key, &story.key));
+                    let reason = format!("this must be in a file named {}.json", story.key);
+                    parsed.problems.push(wrong(&key, reason));
                 }
                 // By the file, which nothing else can have.
                 names.stories.insert(key.clone(), KnownStory::of(story));
@@ -208,21 +218,34 @@ impl StoryFiles {
         Ok(Self {
             files,
             keys,
-            pieces,
-            piece_keys,
+            pieces: parsed_pieces,
+            piece_files,
             names,
             titles,
             world: world(data),
         })
     }
 
+    /// Goes by other game data from now on: for an editor of maps that has changed what
+    /// stories name.
+    pub fn go_by(&mut self, data: &GameData) {
+        let retired = std::mem::take(&mut self.names.retired);
+        let (mut names, mut titles) = named(data, retired);
+        names.stories = std::mem::take(&mut self.names.stories);
+        names.pieces = std::mem::take(&mut self.names.pieces);
+        titles.stories = std::mem::take(&mut self.titles.stories);
+        titles.pieces = std::mem::take(&mut self.titles.pieces);
+        (self.names, self.titles) = (names, titles);
+        self.world = world(data);
+    }
+
     /// Everything that is wrong with any piece or story, errors and warnings.
     pub fn problems(&self) -> Vec<StoryProblem> {
-        let pieces = self.pieces.iter().zip(&self.piece_keys);
-        let pieces = pieces.flat_map(|(piece, key)| {
+        let pieces = self.pieces.iter().zip(&self.piece_files);
+        let pieces = pieces.flat_map(|(piece, file)| {
             let problems = piece.check(&self.names).into_iter();
             problems.map(move |problem| StoryProblem {
-                file: format!("pieces/{key}.json"),
+                file: format!("pieces/{file}.json"),
                 problem,
             })
         });

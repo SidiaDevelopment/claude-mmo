@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "be4056cb-d171-4dbb-8b9b-de561e767387",
+  "kind": "map",
+  "name": "statue",
+  "category": "market",
+  "model": "models/statue.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [0.75, 0.75], "height": 3.2 }
+  ],
+  "bare": [[-0.69, -0.69], [0.69, 0.69]]
+}

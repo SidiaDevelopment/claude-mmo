@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "8422f802-d175-4850-b202-9a21e6c0538f",
+  "kind": "map",
+  "name": "row_beans",
+  "category": "plants",
+  "model": "models/row_beans.glb",
+  "mount": "ground",
+  "sway": [0, 0.01, 0.1],
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [1, 0.4], "height": 1.943 }
+  ]
+}

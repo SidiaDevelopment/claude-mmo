@@ -1,0 +1,18 @@
+{
+  "component": 1,
+  "id": "a224e15b-8a11-43f5-9419-18cb66454f6b",
+  "kind": "map",
+  "name": "house_stair",
+  "category": "buildings",
+  "model": "models/house_stair.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0.675], "half": [4.5, 3.925], "height": 9 }
+  ],
+  "bare": [[-4.5, -3.25], [4.5, 4.6]],
+  "marks": [
+    { "key": "door", "kind": "door", "at": [-5, 4] },
+    { "key": "door_2", "kind": "door", "at": [-5.2, 0.2], "yaw": -90 }
+  ],
+  "behaviour": "house"
+}

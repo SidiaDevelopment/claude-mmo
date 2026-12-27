@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use gamedata::GameData;
+use ids::AssetId;
 use story::file::{Kind, Objective, StoryFile};
 use story::{NodeId, PieceFile, PieceTitle, StoryTitle, Titles};
 
@@ -165,19 +166,21 @@ impl Facts {
     }
 
     pub fn set_pieces(&mut self, pieces: Vec<Arc<PieceFile>>) {
-        let titles = pieces.iter().map(|p| (p.key.clone(), PieceTitle::of(p)));
+        let titles = pieces.iter().map(|p| (p.id, PieceTitle::of(p)));
         self.titles.pieces = titles.collect();
         self.pieces = pieces;
     }
 
-    pub fn piece(&self, key: &str) -> Option<&PieceFile> {
+    /// None as well if no piece is chosen.
+    pub fn piece(&self, id: impl Into<Option<AssetId>>) -> Option<&PieceFile> {
+        let id = id.into()?;
         let mut pieces = self.pieces.iter();
-        pieces.find(|piece| piece.key == key).map(AsRef::as_ref)
+        pieces.find(|piece| piece.id == id).map(AsRef::as_ref)
     }
 
     /// The piece whose boxes these are. None: they are those of a story.
     pub fn piece_of(&self, story: &StoryFile) -> Option<&PieceFile> {
-        self.piece(&story.key).filter(|_| is_piece(story))
+        self.piece(story.piece)
     }
 
     pub fn story(&self, key: &str) -> Option<&StoryFacts> {
@@ -185,9 +188,9 @@ impl Facts {
     }
 }
 
-/// Whether these are the boxes of a piece: no story has the number 0.
+/// Whether these are the boxes of a piece.
 pub fn is_piece(story: &StoryFile) -> bool {
-    story.id.0 == 0
+    story.piece.is_some()
 }
 
 pub fn goals_of(story: &StoryFile) -> Vec<Vec<Objective>> {
@@ -218,7 +221,10 @@ pub fn label<'a>(things: &'a [Thing], key: &'a str) -> &'a str {
 pub fn find<'a>(things: &'a [Thing], text: &str) -> Vec<&'a Thing> {
     let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
     let fits = |thing: &&Thing| {
-        let all = format!("{} {} {}", thing.label, thing.key, thing.about).to_lowercase();
+        // Nobody types an id, but its letters would be in many words.
+        let is_id = thing.key.parse::<AssetId>().is_ok();
+        let key = if is_id { "" } else { thing.key.as_str() };
+        let all = format!("{} {key} {}", thing.label, thing.about).to_lowercase();
         words.iter().all(|word| all.contains(word))
     };
     things.iter().filter(fits).collect()

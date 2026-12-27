@@ -20,15 +20,17 @@ members = [
     "services/social",
     "crates/interface",
     "crates/vfx",
+    "crates/assets",
     "crates/bundle",
+    "crates/scenery",
     "client",
     "editor",
     "tools/bots",
     "tools/migrate",
     "tools/devcert",
     "tools/assetgen",
-    "tools/terraingen",
     "tools/storycheck",
+    "tools/maptool",
 ]
 
 exclude = ["redteam"]
@@ -53,6 +55,9 @@ worldclock = { path = "crates/worldclock" }
 engine = { path = "crates/engine" }
 netclient = { path = "crates/netclient" }
 vfx = { path = "crates/vfx" }
+scenery = { path = "crates/scenery" }
+assets = { path = "crates/assets" }
+bundle = { path = "crates/bundle" }
 
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", features = ["use-std"] }

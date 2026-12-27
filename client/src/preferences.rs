@@ -12,15 +12,15 @@ use engine::{
     AmbientOcclusion, CloudQuality, Effects, GraphicsInterface, Lighting, RainQuality,
     SurfaceDetail, WaterQuality,
 };
+use scenery::clock::TimeOfDay;
+use scenery::grass::GrassLevel;
+use scenery::scene_options::{SceneOptions, ShadowLevel, TextureLevel, ViewDistance};
+use scenery::weather::{Choice, Flashes, State, RAIN_DETAILS};
 use serde_json::{Map, Value};
 
 use crate::fps::FrameLimit;
 use crate::ui::menu::{Display, Graphics};
 use crate::view::camera::{CameraOptions, Stage};
-use crate::view::clock::TimeOfDay;
-use crate::view::grass::GrassLevel;
-use crate::view::scene_options::{SceneOptions, ShadowLevel, TextureLevel, ViewDistance};
-use crate::weather::{Choice, Flashes, State, RAIN_DETAILS};
 
 /// Saved this long after the last change, not in every frame of a drag.
 const PAUSE: f64 = 0.5;

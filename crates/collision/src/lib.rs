@@ -12,7 +12,7 @@
 //! #     id: gamedata::ids::MapId(1), key: "m".into(), name: "M".into(),
 //! #     min: [-10.0; 2], max: [10.0; 2], spawn: [0.0; 2], spawn_radius: 1.0,
 //! #     obstacle: vec![], spawner: vec![], safe: false, portal: vec![], npc: vec![],
-//! #     area: vec![], object: vec![], terrain: None };
+//! #     area: vec![], object: vec![], terrain: None, scene: Default::default() };
 //! use collision::CollisionWorld;
 //! use protocol::{Vec3, TICK_DT};
 //!
@@ -23,6 +23,7 @@
 
 pub mod path;
 mod terrain;
+pub mod ways;
 mod world;
 
 pub use world::CollisionWorld;

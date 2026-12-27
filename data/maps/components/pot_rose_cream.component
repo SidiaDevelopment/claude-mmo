@@ -1,0 +1,14 @@
+{
+  "component": 1,
+  "id": "5f2901f8-23c2-4aa3-8530-2059c9e43b77",
+  "kind": "map",
+  "name": "pot_rose_cream",
+  "category": "vessels",
+  "model": "models/pot_rose_cream.glb",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.344],
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.3, "height": 0.865, "soft": true }
+  ],
+  "bare": [[-0.405, -0.398], [0.36, 0.382]]
+}

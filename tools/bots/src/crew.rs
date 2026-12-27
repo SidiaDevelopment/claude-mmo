@@ -173,7 +173,7 @@ impl Crew {
         let style = self.orders.borrow().style;
         let mut number = self.members.len();
         if self.spare_first {
-            // There are four with wolves (data/maps/meadow.toml).
+            // There are four with wolves (data/maps/meadow.map).
             number = 1 + number % 3;
         }
         let fighter = Fighter::at_spawner(&bot.backend().data, number, style);

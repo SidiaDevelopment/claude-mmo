@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "id": "3299c1c1-d09f-4470-b915-40dc3fb68e4f",
+  "kind": "map",
+  "name": "railing_iron_post",
+  "category": "fences",
+  "model": "models/railing_iron_post.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.2, "height": 1.725 }
+  ]
+}

@@ -7,7 +7,7 @@ because which of them is nearer changes from pixel to pixel and from frame to fr
 --models           only within the models, not between those that stand in the town
 
 First within each model of the town, then between the things of
-assets/maps/town/layout.json as they stand there. Nothing is reported that looks the
+data/maps/town.map as they stand there. Nothing is reported that looks the
 same on both faces (same material, colour and place in the picture), that lies in the
 ground or inside something else, or that faces the ground. Ends with an error if it
 finds something.
@@ -31,8 +31,16 @@ import surface  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(HERE, "..", "..", "assets")
 MODELS = os.path.join(ASSETS, "models")
-TOWN = os.path.join(ASSETS, "maps", "town")
+MAPS = os.path.join(HERE, "..", "..", "data", "maps")
 WORTH = 0.004  # Square metres, all overlaps of two parts together: 6 x 6 cm.
+
+
+def picture(path):
+    """The first channel of a picture, from 0 to 1, the first row first."""
+    image = bpy.data.images.load(os.path.abspath(path))
+    image.colorspace_settings.name = "Non-Color"
+    width, height = image.size
+    return np.array(image.pixels[:]).reshape(height, width, -1)[::-1, :, 0]
 
 
 class Shape:
@@ -79,23 +87,57 @@ class Thing:
         return self.shape.tree.ray_cast(a, b.normalized(), coplanar.FREE * b.length)[0] is not None
 
 
-class Ground:
-    def __init__(self):
-        with open(os.path.join(TOWN, "layout.json"), encoding="utf-8") as f:
-            self.layout = json.load(f)
-        h = self.layout["heights"]
-        self.low, self.high = np.array(h["min"]), np.array(h["max"])
-        image = bpy.data.images.load(os.path.abspath(os.path.join(TOWN, "ground.png")))
-        image.colorspace_settings.name = "Non-Color"
-        width, height = image.size
-        # From the lowest row up.
-        picture = np.array(image.pixels[:]).reshape(height, width, -1)[::-1, :, 0]
-        self.heights = h["height_min"] + picture * (h["height_max"] - h["height_min"])
+def component(name, known={}):
+    if name not in known:
+        with open(os.path.join(MAPS, "components", name + ".component"), encoding="utf-8") as f:
+            known[name] = json.load(f)
+    return known[name]
+
+
+class Town:
+    """The map and what stands on it, worked out as `place` in crates/gamedata/src/map does."""
+
+    def __init__(self, load=picture):
+        with open(os.path.join(MAPS, "town.map"), encoding="utf-8") as f:
+            self.map = json.load(f)
+        t = self.map["terrain"]
+        self.low, self.high = np.array(t["min"], float), np.array(t["max"], float)
+        self.feet, self.ground = (t["low"] + load(os.path.join(MAPS, f"town.{name}.png")) * (t["high"] - t["low"])
+                                  for name in ("height", "ground"))
+
+    def place(self, x, z, heights):
+        size = np.array(heights.shape[::-1]) - 1
+        return np.clip((np.array([x, z]) - self.low) / (self.high - self.low), 0, 1) * size
 
     def at(self, x, z):
-        size = np.array(self.heights.shape[::-1]) - 1
-        i, j = np.clip((np.array([x, z]) - self.low) / (self.high - self.low), 0, 1) * size
-        return self.heights[int(round(j)), int(round(i))]
+        i, j = self.place(x, z, self.ground)
+        return self.ground[int(round(j)), int(round(i))]
+
+    def foot(self, x, z):
+        """Between the four samples round a place."""
+        i, j = self.place(x, z, self.feet)
+        i0, j0 = min(int(i), self.feet.shape[1] - 2), min(int(j), self.feet.shape[0] - 2)
+        a, b = i - i0, j - j0
+        rows = [self.feet[j0 + k, i0] * (1 - a) + self.feet[j0 + k, i0 + 1] * a for k in (0, 1)]
+        return rows[0] * (1 - b) + rows[1] * b
+
+    def things(self):
+        """(model, x, y, z, yaw, scale, slope, stretch) of everything that is drawn."""
+        waiting = []
+        for t in self.map["things"]:
+            x, z = t["at"]
+            model = t.get("set", {}).get("model") or component(t["is"]).get("model")
+            waiting.append((t["is"], model, x, self.foot(x, z) + t.get("lift", 0), z, t.get("yaw", 0), t.get("scale", 1), t.get("slope", 0),
+                            t.get("stretch", 1)))
+        for name, model, x, y, z, yaw, scale, slope, stretch in waiting:
+            if model:
+                yield os.path.splitext(os.path.basename(model))[0], x, y, z, yaw, scale, slope, stretch
+            s, c = np.sin(np.radians(yaw)), np.cos(np.radians(yaw))
+            for part in component(name).get("parts", ()):
+                px, pz = part["at"][0] * scale * stretch, part["at"][1] * scale
+                waiting.append((part["is"], component(part["is"]).get("model"), x + c * px + s * pz,
+                                y + part.get("lift", 0) * scale + px * slope, z - s * px + c * pz, yaw + part.get("yaw", 0),
+                                scale * part.get("scale", 1), 0, 1))
 
 
 def overlaps(a, b, around, ground=None):
@@ -131,11 +173,10 @@ def report(what, found):
 
 
 def main(options):
-    ground = Ground()
-    layout = ground.layout
-    column = {name: i for i, name in enumerate(layout["columns"])}
+    town = Town()
+    standing = list(town.things())
     only = set(options[options.index("--only") + 1].split(",")) if "--only" in options else None
-    names = sorted({t[0] for t in layout["things"]})
+    names = sorted({t[0] for t in standing})
     shapes = {name: Shape(name) for name in names}
     count = 0
     for name in names:
@@ -145,8 +186,7 @@ def main(options):
         count += report(name, overlaps(thing, thing, [thing]))
     print(f"{len(only or names)} models, {count} overlaps in them")
     if "--models" not in options:
-        numbers = [[t[column[c]] for c in ("x", "y", "z", "yaw", "scale", "slope", "stretch")] for t in layout["things"]]
-        things = [Thing(shapes[t[0]], *n) for t, n in zip(layout["things"], numbers)]
+        things = [Thing(shapes[name], *numbers) for name, *numbers in standing]
         lows, highs = np.array([t.low for t in things]), np.array([t.high for t in things])
         before = count
         for i, a in enumerate(things):
@@ -157,7 +197,7 @@ def main(options):
                     continue
                 low, high = np.maximum(a.low, b.low) - 1, np.minimum(a.high, b.high) + 1
                 around = [things[k] for k in np.flatnonzero((lows <= high).all(1) & (highs >= low).all(1))]
-                count += report(f"{a.shape.name} + {b.shape.name}", overlaps(a, b, around, ground))
+                count += report(f"{a.shape.name} + {b.shape.name}", overlaps(a, b, around, town))
         print(f"{len(things)} things in the town, {count - before} overlaps between them")
     return count
 

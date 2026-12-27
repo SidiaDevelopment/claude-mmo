@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "id": "fd660c88-80b4-4c75-8df6-6de613391593",
+  "kind": "map",
+  "name": "wall_banner_blue",
+  "category": "market",
+  "model": "models/wall_banner_blue.glb",
+  "mount": "wall"
+}

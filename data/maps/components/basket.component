@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "b9d76951-5ce5-42a8-9d29-40a04f312d2d",
+  "kind": "map",
+  "name": "basket",
+  "category": "vessels",
+  "model": "models/basket.glb",
+  "mount": "ground",
+  "bare": [[-0.215, -0.215], [0.218, 0.214]]
+}

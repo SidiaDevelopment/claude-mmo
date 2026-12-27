@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "224a2a64-8772-400f-b100-ac3eba728679",
+  "kind": "map",
+  "name": "patch_hollyhock_pink",
+  "category": "plants",
+  "model": "models/patch_hollyhock_pink.glb",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0]
+}

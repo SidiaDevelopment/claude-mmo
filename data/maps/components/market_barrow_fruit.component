@@ -1,0 +1,14 @@
+{
+  "component": 1,
+  "id": "ca3c4485-b118-4b2e-9eea-f372ad29b31a",
+  "kind": "map",
+  "name": "market_barrow_fruit",
+  "category": "carts",
+  "model": "models/market_barrow_fruit.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, -0.025], "half": [0.95, 0.775], "height": 2.06 }
+  ],
+  "bare": [[-0.889, -1.191], [0.889, 0.672]],
+  "behaviour": "market_stall"
+}

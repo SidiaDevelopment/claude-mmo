@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "728b883b-802d-4020-af26-3c529e6dd1c9",
+  "kind": "map",
+  "name": "bollard_iron",
+  "category": "harbour",
+  "model": "models/bollard_iron.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.24, "height": 0.67, "soft": true }
+  ],
+  "bare": [[-0.18, -0.18], [0.18, 0.18]]
+}

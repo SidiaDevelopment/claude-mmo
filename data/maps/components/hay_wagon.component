@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "2ea02b03-b760-437e-bac5-b8f66224db25",
+  "kind": "map",
+  "name": "hay_wagon",
+  "category": "carts",
+  "model": "models/hay_wagon.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, -0.025], "half": [1, 1.775], "height": 2.178 }
+  ],
+  "bare": [[-0.968, -1.64], [0.968, 2.996]]
+}

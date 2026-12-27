@@ -1,0 +1,17 @@
+{
+  "component": 1,
+  "id": "f14d4442-dcfc-4e22-b8ef-a60ac4290439",
+  "kind": "map",
+  "name": "smokehouse",
+  "category": "buildings",
+  "model": "models/smokehouse.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [2, 2], "height": 7.834 }
+  ],
+  "bare": [[-2, -2], [2, 2]],
+  "marks": [
+    { "key": "door", "kind": "door", "at": [0, 2.7] },
+    { "key": "smoke", "kind": "work", "at": [0, 3], "yaw": 180 }
+  ]
+}

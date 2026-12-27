@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "id": "65b205ed-d152-41c1-a2f1-0185638afb75",
+  "kind": "map",
+  "name": "fence_rail_corner",
+  "category": "fences",
+  "model": "models/fence_rail_corner.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.13, "height": 1.42 }
+  ]
+}

@@ -57,7 +57,7 @@ the game's.
 Two faces in one plane on each other flicker. `Model.export` keeps the pieces of a
 model apart: where they share a plane in sight, the piece added later grows by 2.5 mm
 (`APART` in `kit.py`). `check_overlaps.py` looks for what is left, within the models and
-between the things that stand in the town:
+between the things of `data/maps/town.map` as they stand there:
 
 ```powershell
 & $blender -b --factory-startup --python tools\blender\check_overlaps.py
@@ -65,7 +65,7 @@ between the things that stand in the town:
 ```
 
 It takes a minute and ends with an error if it finds something. Known and too small to
-be worth it: five joints of timbers in `tavern`, `town_hall`, `warehouse` and `woodcutter`
+be worth it: six joints of timbers in `tavern`, `town_hall`, `warehouse`, `woodcutter` and `boat_sail`
 (under 400 cm2 each), and between things a tavern table on its terrace, firewood at the
 warehouse, a sign at a fisher's hut and the two posts at the gate of the weaver's garden.
 
@@ -78,8 +78,8 @@ warehouse, a sign at a fisher's hut and the two posts at the gate of the weaver'
 | `nature.py`, `buildings.py`, `town.py` | the models |
 | `beach.py` | sand and sea floor, their height map, `shore_layout.json` |
 | `shore.py` | pier, boats, rocks and dressing of the shore |
-| `town_buildings.py`, `town_preview.py` | buildings of the rebuilt town, `town_buildings.json`; their pictures |
-| `props.py` | 281 props and plants for the town; `props.json` lists them |
+| `town_buildings.py`, `town_preview.py` | buildings of the rebuilt town; their pictures |
+| `props.py` | 281 props and plants for the town |
 | `props_preview.py` | labelled pictures of them, and a dressed street corner |
 | `surface.py` | tangents, normal maps and roughness in the exported files; run by itself with a folder of older models it changes only colours, materials and texture coordinates |
 | `relief.py` | the same for people, animals, weapons, tools and loads: maps from heights, tangents, their check |
@@ -95,9 +95,6 @@ warehouse, a sign at a fisher's hut and the two posts at the gate of the weaver'
 - `COLOR_0` holds the tint of neutral textures and slightly darkened corners.
   `CORNER_SHADE` in `kit.py` says how much (0.12; it was 0.55 before there
   were light maps).
-- `house*` stand on exactly 10 x 8 m and are 6.32 m high, because the client
-  scales them by these numbers. The largest x of `well` must stay 1.53 m for
-  the same reason.
 
 ## The town's buildings
 
@@ -107,10 +104,8 @@ belongs at the height of the ground in front of the door. Foundations go on to
 1.6 m below the floor, so the ground may fall by up to 1.5 m under a building.
 On the uphill side it may rise to the top of the visible plinth (0.4 to 1 m).
 
-`town_buildings.json` is written with every build and is meant for whoever lays
-out the town: `footprint` (the box for collisions), `outline` (with roof and
-everything that juts out), `height`, `below`, `doors` with the direction they
-face, and `marks`. Its axes are the game's; the front is +Z.
+Building one prints its footprint (the box for collisions) and its doors with
+the direction they face, for its component. The axes are the game's; the front is +Z.
 
 Marks are empty nodes in the models:
 
@@ -183,8 +178,8 @@ line, so a variant is usually one line more.
 & $blender -b --factory-startup --python tools\blender\props_preview.py -- screenshots\blender\props street carts
 ```
 
-`build.py -- --props` never touches the older models. It also writes
-`props.json`: for each model name, category, size, `min`/`max`, triangles, what
+`build.py -- --props` never touches the older models. With
+names it also prints, for each: category, size, `min`/`max`, triangles, what
 blocks a walker (`blocks`: rectangles or circles, empty for none), its empties
 and, for plants, a suggested `sway`. All in the game's axes (Y up, front +Z).
 
@@ -251,7 +246,8 @@ ground of the town: placed at (0, 0, southern edge) they fit. Sea is towards +Z.
 rectangle. Clamping x continues the shore as `beach_outer` does. Rocks,
 breakwater and pier are not in it. `beach.save_height_map` writes both files.
 
-`shore_layout.json` says where everything stands: model, x, y, z, degrees about
+`shore_layout.json` says where everything stands in the engine's demo and in
+`preview.py`, not in the game (that is `town.map`): model, x, y, z, degrees about
 +Y, scale, in the coordinates above. `preview.py -- FOLDER shore` draws it.
 
 | Model | Origin | Size and nodes |
@@ -273,61 +269,11 @@ breakwater and pier are not in it. `beach.save_height_map` writes both files.
 - Do not rebuild the town's models with `build.py` while a baked light map is
   in use: their light map UVs are older than the scripts' layout.
 
-## The new town
+## Placing
 
-    blender -b --factory-startup --python tools/blender/town_layout.py
-    blender -b --factory-startup --python tools/blender/town_plan.py -- FOLDER all
-
-The first checks the design and writes its data (20 s), the second draws it.
-Instead of `all`: `plan`, `relief`, `routines`, `overview`, `walk`, `details`,
-the start of a view's name, or `eye:x,z,to_x,to_z`; add `test` for small quick
-pictures. After a change run the first until it says `PROBLEMS 0`.
-
-| File | What |
-|---|---|
-| `town_design.py` | all decisions: levels, streets, walls, houses and what stands round them |
-| `town_people.py` | townsfolk: activity spots with their names for quest logs (`NAMES`: a new spot needs one, as it stands in a sentence), homes, days, days of rain, meeting places |
-| `town_ways.py` | the ways between their spots: smooth lines, checked against everything that blocks |
-| `town_layout.py` | ground, placing, walkability check, files |
-| `town_export.py` | the game's map from `town_layout.json` |
-| `town_scene_export.py` | what the client draws of it: `assets/maps/town/`. Run it (in Blender) after every change of the design |
-| `town_ids.json` | the permanent number of every spot and person there ever was, kept by `town_export.py`. Commit it with the map; never delete from it |
-| `town_layout.json` | the result. `things` is a table, its columns are in `columns` |
-| `town.height.png` | ground for feet, with the decks of both bridges and the pier |
-| `town.ground.png` | ground to draw, open under the decks |
-| `town.height.json` | rectangle and height range of both, as in `beach.height.json` |
-
-- Coordinates are the game's. From z = 40 on both maps hold the beach's own
-  heights, so one map file covers town and shore.
-- Fences follow the ground: `slope` shears a piece (metres up per metre along
-  its +x), `stretch` lengthens it along its x.
-- `obstacles` are what blocks feet: boxes with `yaw`, or circles with `r`. Open buildings (market hall, forge, tavern yard)
-  use the hand-written boxes `SOLID` in `town_layout.py`, because
-  `town_buildings.json` only has their outline.
-- Stairs are only to look at: the ground under them is a ramp.
-- Stream and pond lie above the sea and need water surfaces of their own.
-- `town_people.py` also checks that everybody has the time to walk to each place of
-  their day and stay there `MIN_STAY` seconds (with the speeds and the length of a day
-  of `data/game.toml`), that every shelter has a roof, and that nobody has to share a
-  place, in the rain either. It looks at the models whether whoever sits has a seat
-  below them (`BOARDS` says where the seats of each model are).
-  Whoever does `inside` at a spot is not seen in the game.
-- Ways (`town_ways.py`) are searched on a grid, pulled taut and rounded, all by one price
-  per metre: cheap on streets and bridges, dearer on grass, dear close to walls and stalls (`COMFORT`),
-  closed in water, although players may wade. After the search every way is measured
-  against the things themselves; less room than a player needs or a sharp corner is a
-  problem in the report. A way is stored once and used in both directions, so people who
-  meet on it walk through each other.
-- `need_new_animations` lists activities the characters cannot act out yet.
-
-`town_layout.py` ends by running `town_export.py` (also runs alone, with plain
-Python), if it found no problem. That writes the game's map: `data/maps/town.toml`
-between its marker lines, the townsfolk with their days and ways in
-`data/maps/town.people.toml` (their permanent numbers are in `town_ids.json`: new keys
-get new ones, deleted keys are written as retired),
-`data/maps/town.height.png` and in `meadow.toml` the
-place where the portal to the town leads. Of `obstacles`, buildings, walls, fences,
-trees and large or tall props block (`blocks`); small ones do not. It adds what
-stands on the beach from `shore_layout.json`, and the edge of the woods. Afterwards
-run `cargo test -p collision --test town`: it walks through the result with the
-game's own rules.
+Nothing is placed here. What stands on a map is in `data/maps/<key>.map`, and
+[docs/maps.md](../../docs/maps.md) describes it. A model can stand on a map once
+it has a component in `data/maps/components`: which model, what of it blocks
+walkers (`solid`), and the places on it where people stand, sit or go in
+(`marks`). Building a prop by name or a building prints what is needed for
+that (`MADE ...`), in the game's axes.

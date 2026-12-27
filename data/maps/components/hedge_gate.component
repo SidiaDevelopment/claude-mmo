@@ -1,0 +1,14 @@
+{
+  "component": 1,
+  "id": "5e50c24f-fe52-42da-b27d-93dd4f12efce",
+  "kind": "map",
+  "name": "hedge_gate",
+  "category": "fences",
+  "model": "models/hedge_gate.glb",
+  "mount": "ground",
+  "sway": [0.25, 0.015, 0],
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [0.44, 0.44], "height": 2.743 },
+    { "shape": "box", "center": [2, 0], "half": [0.44, 0.44], "height": 2.743 }
+  ]
+}

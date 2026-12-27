@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "6300df11-15b1-4a36-a437-1da7a09e6dc2",
+  "kind": "map",
+  "name": "flowers_red",
+  "category": "plants",
+  "model": "models/flowers_red.glb",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0]
+}

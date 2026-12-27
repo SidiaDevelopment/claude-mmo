@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "228ccc40-05f1-4bab-b21e-0514e440bc23",
+  "kind": "map",
+  "name": "shrub_low",
+  "category": "plants",
+  "model": "models/shrub_low.glb",
+  "mount": "ground",
+  "sway": [0.25, 0.015, 0]
+}

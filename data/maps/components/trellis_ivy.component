@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "fbc28c90-1863-4428-a1af-1aaf354b7b41",
+  "kind": "map",
+  "name": "trellis_ivy",
+  "category": "plants",
+  "model": "models/trellis_ivy.glb",
+  "mount": "wall",
+  "sway": [0, 0.01, 0]
+}

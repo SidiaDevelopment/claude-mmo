@@ -1,0 +1,16 @@
+{
+  "component": 1,
+  "id": "344a7ffa-3cc6-470d-86f7-776e80dad9c8",
+  "kind": "map",
+  "name": "quay_crane",
+  "category": "harbour",
+  "model": "models/quay_crane.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [0.65, 0.65], "height": 3.496 }
+  ],
+  "bare": [[-0.59, -0.59], [0.59, 1.837]],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [-1.4, -1.2], "yaw": 60 }
+  ]
+}

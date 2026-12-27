@@ -2,9 +2,9 @@
 //! game. What is set here is not saved.
 
 use engine::egui::{self, Align2, Button, Slider};
+use scenery::atmosphere::SkyTuning;
 
 use super::theme;
-use crate::view::atmosphere::SkyTuning;
 
 /// `own`: how much of the sky the clouds of the map cover by themselves, from 0
 /// to 1. `weather`: whether the weather window is open.

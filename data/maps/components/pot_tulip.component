@@ -1,0 +1,11 @@
+{
+  "component": 1,
+  "id": "6326ae71-5040-4161-8175-0bebcf0ff0e9",
+  "kind": "map",
+  "name": "pot_tulip",
+  "category": "vessels",
+  "model": "models/pot_tulip.glb",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.246],
+  "bare": [[-0.19, -0.176], [0.167, 0.182]]
+}

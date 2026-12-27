@@ -10,7 +10,7 @@ use super::canvas::Extra;
 use super::facts::label;
 use super::fields;
 use super::graph;
-use super::library::{key_in, Entry, Library};
+use super::library::{Entry, Library};
 use super::words::{self, Words};
 use crate::workspace::CHOSEN;
 
@@ -64,16 +64,11 @@ pub fn searched(library: &Library, only: Option<&str>, text: &str) -> Vec<Row> {
     let open = || library.entries.iter().filter(here);
     let stories = open().filter(|entry| !entry.is_piece());
     let stories = stories.filter_map(Entry::story);
-    let pieces: Vec<&str> = open()
-        .filter(|entry| entry.is_piece())
-        .map(Entry::bare_key)
-        .collect();
-    let pieces = library
-        .pieces()
-        .filter(|p| pieces.contains(&p.key.as_str()));
+    let pieces: Vec<_> = open().filter_map(Entry::piece_id).collect();
+    let pieces = library.pieces().filter(|p| pieces.contains(&p.id));
     let hits = story::search(stories, pieces, &library.facts.titles, text);
     let rows = hits.into_iter().filter_map(|hit| {
-        let key = key_in(&hit.file);
+        let key = library.key_in(&hit.file);
         let entry = library.entries.iter().find(|entry| entry.key == key)?;
         let (to, place) = match hit.at {
             HitAt::Node(id) => (To::Node(id), box_name(entry, id)),
@@ -97,7 +92,7 @@ pub fn searched(library: &Library, only: Option<&str>, text: &str) -> Vec<Row> {
 
 /// A place that uses something: "Flour for the baker, Take and give 11".
 pub fn usage_label(library: &Library, usage: &Usage) -> String {
-    let key = key_in(&usage.file);
+    let key = library.key_in(&usage.file);
     let entry = library.entries.iter().find(|entry| entry.key == key);
     let Some(entry) = entry else {
         return key;
@@ -110,7 +105,7 @@ pub fn usage_label(library: &Library, usage: &Usage) -> String {
 
 pub fn used(library: &Library, sought: &Sought) -> Vec<Row> {
     let rows = library.where_used(sought).into_iter().filter_map(|usage| {
-        let key = key_in(&usage.file);
+        let key = library.key_in(&usage.file);
         let entry = library.entries.iter().find(|entry| entry.key == key)?;
         let story = entry.story()?;
         let node = usage.node.and_then(|id| graph::node(story, id));
@@ -147,7 +142,7 @@ fn slot_name(words: Words, kind: &story::file::Kind, at: story::SlotAt) -> Strin
     match (at, kind) {
         (story::SlotAt::Piece(i), story::file::Kind::Piece { piece, slots, .. }) => {
             let input = slots.get(i).map_or(0, |slot| slot.input);
-            words.input_name(piece, input)
+            words.input_name(*piece, input)
         }
         _ => fields::slot_name(kind, at),
     }
@@ -178,9 +173,9 @@ pub fn sought_name(library: &Library, sought: &Sought) -> String {
             let name = story.and_then(|story| super::vars::name(story, *id));
             format!("the variable \"{}\"", name.unwrap_or("?"))
         }
-        Sought::Piece(key) => {
-            let piece = facts.piece(key);
-            piece.map_or(key.clone(), |piece| piece.name.clone())
+        Sought::Piece(id) => {
+            let piece = facts.piece(*id);
+            piece.map_or_else(|| id.to_string(), |piece| piece.name.clone())
         }
     }
 }
@@ -312,7 +307,10 @@ mod tests {
     fn a_piece_and_an_item_are_found_where_they_are_used() {
         let folder = Folder::new("used");
         let library = folder.library();
-        let piece = used(&library, &Sought::Piece("pay_for_it".into()));
+        let piece = used(
+            &library,
+            &Sought::Piece(crate::stories::testing::piece().id),
+        );
         let keys: Vec<&str> = piece.iter().map(|row| row.key.as_str()).collect();
         assert_eq!(keys, ["flour_for_the_baker", "the_scarred_pelt"]);
         assert!(piece.iter().all(|row| matches!(row.to, To::Node(_))));

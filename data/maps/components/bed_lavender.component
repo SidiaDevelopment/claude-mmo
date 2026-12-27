@@ -1,0 +1,11 @@
+{
+  "component": 1,
+  "id": "b135c429-b629-4ea7-8622-3e28b563e7ed",
+  "kind": "map",
+  "name": "bed_lavender",
+  "category": "plants",
+  "model": "models/bed_lavender.glb",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.1],
+  "bare": [[-1.059, -0.425], [1.066, 0.411]]
+}

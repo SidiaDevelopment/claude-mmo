@@ -1,9 +1,8 @@
 # The editor
 
 `mmo-editor` is the tool for the parts of the game that are data: the screens
-of the interface, the effects (see [Effects](#effects)), and what persons say
-and quests (see [Stories](#stories)). The placing of things on maps is meant
-to follow in the same program.
+of the interface, the effects (see [Effects](#effects)), what persons say
+and quests (see [Stories](#stories)), and the maps (see [Maps](#maps)).
 
 ```
 cargo run -p editor
@@ -24,20 +23,24 @@ The window is the same whatever is worked on:
   outlines for a screen, the views and the light for an effect). Help: the
   keyboard shortcuts of what is open.
 * **Project** at the left: the folders `assets` and `data` as a tree. A click
-  on a folder opens it; a click on a screen, a component, `styles`, an effect
-  or a story opens that
+  on a folder opens it; a click on a screen, a component, `styles`, an effect,
+  a story or a map opens that
   file in the middle. The variants of an effect are under it. A picture
   (`.png`), a model (`.gltf`, `.glb`) and a sound (`.wav`) open to be looked
   at: the picture with its size, the model in a scene that the mouse turns,
   the sound as its wave (the editor plays no sound). Files the editor has
-  nothing to open with (maps, tables) are listed greyed. A dot marks a file with changes that are not saved, a "!" one with
+  nothing to open with (tables) are listed greyed. A dot marks a file with changes that are not saved, a "!" one with
   errors or warnings; the mouse over a row says what the file is. "Search
   files" lists the files with those letters in their names, from all folders.
   Right click: open, show in Explorer, copy the path; rename, duplicate and
-  delete for a file, "New folder…" for a folder. A renamed component is
-  followed by every screen and component that has instances of it, and one
-  that is still used cannot be deleted; an effect takes its variants along;
-  for every other file, what names it elsewhere is not changed. What is
+  delete for a file, "New folder…" for a folder. Components,
+  effects and pieces have an id in their file that never changes, and that is
+  what uses them by: they can be renamed and moved into subfolders, here or in
+  Explorer, and no other file changes. A copy made here gets an id of its own;
+  one made in Explorer has the same id as its original, and is marked with an
+  error that names both files. What is still used cannot be deleted, and the
+  editor says by what. An effect takes its variants along. For every other
+  file, what names it elsewhere is not changed. What is
   deleted goes to the recycle bin. The screens have to be saved before one of
   their files is renamed, copied or deleted. `hud`, `styles` and the tables
   of the game cannot be renamed or deleted here. Files that are put into
@@ -195,9 +198,10 @@ your own from the base elements.
 
 A component is a piece that is made once and used in many places: a title bar, a
 row of a list, a whole notice. It is a file of its own,
-`assets/ui/components/<name>.component` (JSON, like the screens). A screen, or another
-component, has *instances* of it: elements that only name the component and say where it
-stands. Change the component and every instance changes with it, in the editor and
+in `assets/ui/components` or a folder in it (`.component`, JSON, like the screens). A screen, or another
+component, has *instances* of it: elements that only say which component and where it
+stands: `"component"` is the id of the component, `"component_name"` its name for
+people, which is brought up to date whenever the editor writes the file. Change the component and every instance changes with it, in the editor and
 in a running game.
 
 * **Make one:** right click an element, "Make a component of it". The element and
@@ -292,12 +296,13 @@ written by an AI and their files are not changed here: the workspace is for
 looking at them. What an effect declares as its **variables** (a colour, a
 size) can be set on the right, with a slider or a colour field each, and is
 seen at once. Such settings are saved under a name as a **variant**, into
-`NAME.variants` beside the file; the game plays one as `NAME:VARIANT`.
+`NAME.variants` beside the file, which says by its id which effect it belongs to.
 A variable that is not as the file says is shown brighter and has an arrow
 that puts it back; the variants of an effect are also listed under it
 in the Project panel; what is set for an effect is kept while another one is looked at,
 and lost when the editor is closed without saving it as a variant.
-`--effects-folder` names another folder, `--effect explosion` starts with an
+An effect has an id and a name in its file; the name can be changed and the file moved
+without any harm. The game plays effects by id. `--effects-folder` names another folder, `--effect explosion` starts with an
 effect, `--effect campfire:blue` with one of its variants, and `--set
 smoke=2` or `--set flame=0.2,0.5,1` sets a variable as the panel would (for
 pictures).
@@ -529,6 +534,12 @@ It has **inputs**, which each story fills, an entrance, and named ways out.
   that; "Bring them up to date" adds what is new, and says first what would
   be dropped.
 
+Stories go by the id of a piece, which is in its file and never changes. So a
+piece, its key and its file can be renamed and moved; the name of the piece
+that is written in a story is for people, and follows when that story is
+saved. A duplicate is another piece with an id of its own. A piece that is
+still used is not deleted.
+
 Problems inside a piece are shown at the piece. A piece that was just made
 from a story is saved together with it.
 
@@ -632,7 +643,7 @@ that not everything has been looked at.
   added to the game data first; "Reload" then reads it.
 * The name of a story can be changed at any time. Changing its key renames the
   file and every mention in other stories at once, which undo does not take
-  back.
+  back. Changing the key of a piece renames its file and nothing else.
 * If a file was changed by somebody else since it was opened, saving asks
   whose version is to stay. A file that cannot be read completely is not
   shown and never written.
@@ -662,7 +673,7 @@ that not everything has been looked at.
 | `--walk` | walks through the story |
 | `--follow FINDING,STEPS` | the same, and goes so many steps to a finding |
 
-`--story pieces/KEY` opens a piece.
+`--story pieces/FILE` opens a piece (the file without `.json`, with its folders).
 
 Steps are `talk:guard,next,1,kill:wolf,item:wolf_pelt,go:gate_post`,
 `enter:AREA`, `use:OBJECT`, `pass:SECONDS`, `arrive`, `lose` and `party`; a
@@ -684,6 +695,178 @@ values), `vars`, `plan` (which box belongs to which lane), `layout`
 The boxes are drawn with egui directly and not with a library for node
 graphs, so that the story file is the only model: nothing has to be
 converted, and what was not changed is saved as it was.
+
+## Maps
+
+```
+cargo run -p editor -- --map town
+```
+
+or a click on a `.map` in the Project panel. A map is drawn as the game draws
+it, with the same code (`crates/scenery`). People, monsters, effects, the
+weather of the hour and sound are missing: only the game has them.
+
+A map consists of **instances** of **components**. A component ("House",
+"Bench") says which model it is, what blocks and where one can sit; an
+instance says where one stands. `docs/maps.md` describes the files.
+
+### The window
+
+* **Scene** in the middle. A click chooses what is under the mouse, with its
+  group; a double click goes inside the group and chooses one of it, Esc goes
+  out again. A drag on empty ground chooses all in a frame; Shift and Ctrl add
+  and take away. The right button looks around and flies with W A S D Q E, Alt
+  and a drag turns around what is looked at, the middle button moves the view,
+  the wheel zooms to the mouse. F shows what is chosen, T looks from above.
+* **Bar** above it: Move, Turn, Size (W, E, R), the grid and the steps of the
+  angles (off while Ctrl is held), "Add" for all that is no component (spots,
+  areas, monsters, portals ...), "Show" for the overlays, and the hour of the
+  day. The hour is only for looking and is not saved.
+* **Hierarchy** at the left: all that is on the map, instances by group or by
+  category. It can be searched; a click chooses, a double click also shows it.
+* **Groups** can lie in each other: a garden lies in the group of its house and
+  moves with it. A click chooses the outermost group, each double click goes one
+  group farther in, Esc one out. Ctrl+G makes a group (groups chosen as a whole
+  stay as they are in it), Ctrl+Shift+G takes the outermost apart. The inspector
+  gives it a name. Free spots can be in a group too.
+* **Components** below: all of them with small pictures. Drag one into the
+  scene; a double click places it in the middle of the view. The one that is
+  chosen says where it is used. **Problems** beside it: the check of all maps,
+  a moment after every change. A click on a problem shows what it is about.
+* **Inspector** at the right: the fields of what is chosen, or of the map if
+  nothing is: its name, its size, where players appear, sky, light, fog, wind,
+  and what lies around it.
+
+Things stand on the ground by themselves; "Lift" is how far above it. Several
+chosen things move and turn as one. Copy and paste also work from one map to
+another.
+
+### The ground
+
+* **Paint** (B) lays cobbles, earth or grass, or says where grass grows; the
+  inspector shows the brushes with radius, strength and softness. `[` and `]`
+  make the brush smaller and larger, Esc puts it away.
+* **Shape** (H) raises, lowers, smooths and flattens for as long as the button
+  is held. Shift turns raise and lower around. Flatten takes the height where
+  the stroke begins, or a fixed one: Shift and a click takes that from the
+  ground. What stands there goes along; the deck of a bridge stays.
+* A stroke is one step back.
+* When a thing is moved, added or deleted, the grass follows: it grows where
+  the thing was and goes where it is, as a part of the same step. A component
+  says with `bare` or with its solids what ground it covers. Places painted
+  bare by hand stay bare.
+* A map without painted ground (the meadow) has paths to its portals by
+  itself, and they follow the portals. "Paint it by hand" in the inspector
+  makes pictures of them that can be painted; the paths stay then.
+
+### Saving
+
+Save checks **all** maps together, as portals lead from one to another. What
+the server would refuse is refused here too, with the reasons; warnings do not
+stop it. If the ways of the people no longer fit, they are found again first,
+which takes a few seconds and is shown in the line at the bottom. "Show, Ways
+of the people" draws them.
+
+Stories name areas, objects, spots and people by a word. As long as a story
+does, that word cannot be changed and the entry not deleted; the editor says
+which story it is. Numbers of deleted entries are never given out again.
+
+If a file changes on the disk, the maps are read again. A map with changes
+that are not saved stays, and the editor asks which one is to count.
+
+A map with mistakes in it opens all the same, so that they can be put right.
+Only a file that is no map at all does not.
+
+"New map…" (the "+" of the Project panel) makes a flat meadow with a wood
+around it, in which players can walk at once. To be reached, it needs a portal
+on another map.
+
+### The days of the people
+
+"Days" below the scene shows the days of everybody on one scale of hours.
+
+* A border between two blocks is pulled to another hour, in quarters; it stops
+  before the next one. A block that is clicked is chosen, also in the
+  inspector. The right button splits the day there, or takes a part out.
+* The scale of hours sets the hour of the scene, and "Play" lets it go by.
+  Small rings with a pole show where everybody is then, also on the way.
+* The inspector has every field: the hour (typed as 7:30 or pulled), what is
+  done, the spot from a list, or "Pick" and a click on a spot in the scene;
+  also the round, where to go in the rain, and the home.
+* "Person +" (or Add) makes somebody new; Ctrl+D, Ctrl+C and Ctrl+V copy
+  people like all else. On another map a copy keeps only the parts of its day
+  whose spots were copied along.
+* A moment after a change the ways are searched beside the window, and what is
+  wrong is in the list of problems at once: a spot that nobody can get to, a
+  way that is missing, hours that are not in order (all these are refused by
+  the game or lead nowhere), a walk that takes longer than there is time, and
+  two on the same seat. Saving uses the ways that were found.
+
+### Components of maps
+
+A `.component` in `data/maps/components` opens in a tab of its own (from the
+Project panel, or "Edit" beside the list of components). It is worked on like a
+small map: the model stands in the middle, and its parts, solid shapes and
+marks have the same handles, fields, copies and steps back as what is on a map.
+
+* Nothing chosen: title, category, where it belongs, its model, what it does,
+  how it moves in the wind.
+* "Add" makes a solid box or cylinder (for everybody, or only for the people of
+  the map), a mark (door, seat, place to do something), and the ground on which
+  no grass grows. Parts are dragged from the list below.
+* "Stretched: never" keeps a box as long as it is where an instance is stretched,
+  as with the town wall, whose pieces are fitted between two corners.
+* The list says where it is used, and leads there.
+* A new component is a copy of another one (the menu of its file in the Project
+  panel): the copy has an id of its own, and nothing uses it yet.
+* A moment after each change all maps are checked with it, the ways of people
+  included. Saving is refused if something would be wrong that was not before
+  (a mark that somebody lives at is gone, a component contains itself), and
+  writes the ways that are others with the component.
+
+### Not yet
+
+* The ground cannot get higher or lower than the pictures of its map reach
+  (`low` and `high`), and a new map has no other size than it was made with.
+* Grass that is painted on a map does not follow a component whose solid shapes
+  or ground were changed; a brush or moving the instance puts that right.
+* "Play here" is missing.
+
+### Pictures without a window
+
+`--picture FILE --size 2560x1440 --map KEY --map-script "STEP; STEP"`. With
+`--data FOLDER` it works on a copy of `data`; use one for every step that
+changes something. `@FILE` instead of the steps reads them from a file.
+
+| Step | |
+|---|---|
+| `camera X,Z DISTANCE ANGLE PITCH`, `raise METRES` | where to look |
+| `top`, `all`, `frame` | from above; the whole map; what is chosen |
+| `hour 18.5` | the hour of the day |
+| `choose KIND NUMBER`, `choose spawn`, `also KIND NUMBER`, `group NUMBER` | kinds: `instance`, `area`, `object`, `spot`, `person`, `wall`, `monsters`, `portal`, `npc`, `water`, `bridge` |
+| `tool move`, `turn` or `size` | the handles |
+| `show NAME`, `hide NAME` | an overlay, or `everything` |
+| `ghost COMPONENT X,Z`, `place COMPONENT X,Z` | holds one there; puts it there |
+| `move X,Z`, `delete`, `save` | what is chosen; the map |
+| `brush NAME RADIUS STRENGTH SOFTNESS`, `brush off` | takes a brush by the word on its button |
+| `stroke PACE X,Z X,Z ...` | goes over these places with it, in PACE pictures for each metre, and prints how long they took |
+| `undo`, `redo`, `again` | `again` makes the whole picture anew |
+| `mouse X,Y` | the mouse over a point of the window |
+| `edit COMPONENT` | opens it in its tab; the steps after it work there |
+| `components WORDS`, `days`, `problems`, `tree WORDS`, `inspector Y` | the panels |
+| `new-map NAME`, `make NAME` | the question; a new map without it |
+| `wait FRAMES` | |
+| `measure FRAMES`, `drag FRAMES` | turns the view, or drags what is chosen, and prints how long the frames took |
+
+### In the code
+
+`editor/src/maps`: `store` (all maps, the check, saving), `doc` (one map with
+undo), `brush` (strokes on the ground), `days` (the people), `bench` (components in tabs), `acts` (what can be done to what is chosen), `fresh` (a new map),
+`stage` (the scene and where things are in it), `camera`, `gizmo` (handles),
+`shapes`, `lines` and `overlay` (what is drawn over the scene), `view` (the
+mouse), `tree`, `shelf` and `thumbs` (the components and their pictures),
+`inspector`, `names` (what everything is called), `script`, and `mod` (the
+window).
 
 ## Play
 

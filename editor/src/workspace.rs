@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use engine::egui::{self, vec2, Align, Color32, ComboBox, Id, Key, Layout, Modifiers, Ui};
+use ids::asset::{self, file_in, files, AssetId};
 use interface::screen::{clean_name, within, Anchor, Element, Fill, Font, Kind, Screen, Tint};
 use interface::style::{self, Sort, Styles, Tints};
 use interface::{catalogue, component, file, hud, panels, skin, Catalogue, Component};
@@ -54,8 +55,8 @@ impl Shape {
 pub enum Want {
     /// Keep the element with this reference as a component of its own.
     MakeComponent(String),
-    /// Open the screen or component with this name.
-    Open(String),
+    /// Open this component.
+    Open(AssetId),
 }
 
 /// What all open screens share.
@@ -73,7 +74,9 @@ pub struct Shared {
     pub pointer: Option<egui::Pos2>,
     pub game_style: Arc<egui::Style>,
     /// All components as they are now, also those that are not saved yet.
-    pub components: HashMap<String, Component>,
+    pub components: HashMap<AssetId, Component>,
+    /// Which component is in which file.
+    pub component_files: HashMap<PathBuf, AssetId>,
     /// The names of the picture files that images can show.
     pub pictures: Vec<String>,
     pub want: Option<Want>,
@@ -81,6 +84,8 @@ pub struct Shared {
 
 /// A screen of the game in the list; read when it is first opened.
 struct Entry {
+    /// Of a screen: that of its file, by which the game opens it. Of a component: what it
+    /// is called.
     name: String,
     path: PathBuf,
     about: String,
@@ -103,7 +108,13 @@ pub struct Workspace {
     pub styles_open: bool,
     /// The name of a panel that is about to be made.
     new_panel: Option<String>,
+    /// The files of components that cannot be used, and why.
+    refused: Vec<(PathBuf, String)>,
+    /// Components whose file has another name or place now: from and to.
+    moved: Vec<(PathBuf, PathBuf)>,
 }
+
+const COMPONENT: &str = "A component: a piece that screens have instances of";
 
 /// The keys of this workspace, for the list of shortcuts.
 pub const KEYS: Keys = &[
@@ -230,15 +241,21 @@ impl Workspace {
                 pointer: None,
                 game_style: Arc::new(style),
                 components: HashMap::new(),
+                component_files: HashMap::new(),
                 pictures: Vec::new(),
                 want: None,
             },
             start: None,
             pictures_set: false,
             new_panel: None,
+            refused: Vec::new(),
+            moved: Vec::new(),
         };
         workspace.list();
-        workspace.list_components();
+        workspace.look_for_components();
+        if let Some((_, problem)) = workspace.refused.first() {
+            workspace.shared.note.clone_from(problem);
+        }
         if let Some(problem) = problem {
             workspace.shared.note = problem;
         }
@@ -288,41 +305,85 @@ impl Workspace {
         }
     }
 
-    /// The components in their folder, after the screens.
-    fn list_components(&mut self) {
+    /// The components in their folder and the folders in it, after the screens: those that
+    /// are not known yet. One that somebody renamed or moved is still the same.
+    fn look_for_components(&mut self) {
         let folder = self.folder.join("components");
-        for name in component::names(&folder) {
-            let path = component::path(&folder, &name);
-            match component::load(&path) {
-                Ok(found) => self.entries.push(Entry {
-                    name,
+        self.refused.clear();
+        for path in files(&folder, component::EXTENSION).unwrap_or_default() {
+            if self.entries.iter().any(|entry| entry.path == path) {
+                continue;
+            }
+            let found = match component::load(&path) {
+                Ok(found) => found,
+                Err(problem) => {
+                    self.refused.push((path, problem));
+                    continue;
+                }
+            };
+            let same =
+                |entry: &&mut Entry| entry.component.as_ref().is_some_and(|c| c.id == found.id);
+            match self.entries.iter_mut().find(same) {
+                Some(entry) if entry.path.exists() => {
+                    let file = file_in(&folder, &path);
+                    let of = file_in(&folder, &entry.path);
+                    let problem = asset::same_id(found.id, &of, &file);
+                    self.refused.push((path, problem));
+                }
+                Some(entry) => {
+                    let from = std::mem::replace(&mut entry.path, path.clone());
+                    self.moved.push((from, path));
+                }
+                None => self.entries.push(Entry {
+                    name: found.name.clone(),
                     path,
-                    about: "A component: a piece that screens have instances of".to_owned(),
+                    about: COMPONENT.to_owned(),
                     editing: None,
                     component: Some(found),
                 }),
-                Err(problem) => self.shared.note = problem,
             }
         }
+        self.share_components();
     }
 
-    /// All components as they are now in the editor.
-    fn components(&self) -> HashMap<String, Component> {
+    /// The files of components that were renamed or moved outside of the editor since this
+    /// was last asked: from and to.
+    pub fn take_moved(&mut self) -> Vec<(PathBuf, PathBuf)> {
+        std::mem::take(&mut self.moved)
+    }
+
+    /// Why the component in this file cannot be used, if so.
+    pub fn refusal(&self, path: &Path) -> Option<&str> {
+        let mut refused = self.refused.iter();
+        let found = refused.find(|(file, _)| file == path);
+        found.map(|(_, problem)| problem.as_str())
+    }
+
+    /// All components as they are now in the editor, for the open screens.
+    fn share_components(&mut self) {
         let now = |entry: &Entry| {
             let edited = entry.editing.as_ref().and_then(Editing::component);
-            Some((
-                entry.name.clone(),
-                edited.or_else(|| entry.component.clone())?,
-            ))
+            let component = edited.or_else(|| entry.component.clone())?;
+            Some((component.id, component))
         };
-        self.entries.iter().filter_map(now).collect()
+        let file = |entry: &Entry| Some((entry.path.clone(), entry.component.as_ref()?.id));
+        self.shared.components = self.entries.iter().filter_map(now).collect();
+        self.shared.component_files = self.entries.iter().filter_map(file).collect();
     }
 
     /// Opens the screen with this name. False if there is none.
     pub fn open(&mut self, name: &str) -> bool {
-        let Some(index) = self.entries.iter().position(|e| e.name == name) else {
-            return false;
-        };
+        let index = self.entries.iter().position(|e| e.name == name);
+        index.is_some_and(|index| self.open_entry(index))
+    }
+
+    fn open_component(&mut self, id: AssetId) -> bool {
+        let is_it = |entry: &Entry| entry.component.as_ref().is_some_and(|c| c.id == id);
+        let index = self.entries.iter().position(is_it);
+        index.is_some_and(|index| self.open_entry(index))
+    }
+
+    fn open_entry(&mut self, index: usize) -> bool {
         self.current = index;
         let entry = &mut self.entries[index];
         if let (None, Some(component)) = (&entry.editing, &entry.component) {
@@ -338,8 +399,7 @@ impl Workspace {
     }
 
     pub fn editing(&mut self) -> &mut Editing {
-        let name = self.entries[self.current].name.clone();
-        self.open(&name);
+        self.open_entry(self.current);
         let entry = &mut self.entries[self.current];
         entry.editing.as_mut().expect("it was just opened")
     }
@@ -349,99 +409,59 @@ impl Workspace {
         self.entries.iter().any(changed) || self.styling.changed()
     }
 
+    /// The component in this file, as it is saved.
+    pub fn component_at(&self, path: &Path) -> Option<AssetId> {
+        self.shared.component_files.get(path).copied()
+    }
+
     /// The screens and components that have instances of this component,
     /// as they are saved.
-    pub fn users_of(&self, component: &str) -> Vec<String> {
+    pub fn users_of(&self, component: AssetId) -> Vec<String> {
         let uses = |entry: &&Entry| {
             let screen = saved(entry);
-            screen.is_some_and(|screen| component::used(&screen).iter().any(|u| u == component))
+            screen.is_some_and(|s| component::uses(&s).iter().any(|u| u.component == component))
         };
         let users = self.entries.iter().filter(uses);
         users.map(|entry| entry.name.clone()).collect()
     }
 
-    /// Gives a component another name: in its file, and in every screen and
-    /// component that has instances of it. Returns how many of those there
-    /// are. Nothing may be unsaved, as all files are read again.
-    pub fn rename_component(&mut self, from: &str, to: &str) -> Result<usize, String> {
-        fn walk(elements: &mut [interface::screen::Element], from: &str, to: &str) -> bool {
-            let mut found = false;
-            for element in elements {
-                if let interface::screen::Kind::Instance { component, .. } = &mut element.kind {
-                    if component == from {
-                        to.clone_into(component);
-                        found = true;
-                    }
-                }
-                found |= walk(&mut element.children, from, to);
-            }
-            found
-        }
-        let failed = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
-        let mut changed = 0;
-        for entry in &self.entries {
-            let Ok(text) = std::fs::read_to_string(&entry.path) else {
-                continue;
-            };
-            if entry.component.is_some() {
-                let mut component = Component::parse(&text)?;
-                let uses = walk(&mut component.elements, from, to);
-                if entry.name == from {
-                    to.clone_into(&mut component.name);
-                    let path = component::path(&self.folder.join("components"), to);
-                    std::fs::write(&path, component.to_text()).map_err(|e| failed(&path, e))?;
-                    std::fs::remove_file(&entry.path).map_err(|e| failed(&entry.path, e))?;
-                } else if uses {
-                    std::fs::write(&entry.path, component.to_text())
-                        .map_err(|e| failed(&entry.path, e))?;
-                    changed += 1;
-                }
-                continue;
-            }
-            let mut screen = Screen::parse(&text).map_err(|e| e.to_string())?;
-            if walk(&mut screen.elements, from, to) {
-                std::fs::write(&entry.path, screen.to_text())
-                    .map_err(|e| failed(&entry.path, e))?;
-                changed += 1;
-            }
-        }
-        let open = (self.entries[self.current].name == from).then_some(to);
-        self.reload(open);
-        Ok(changed)
-    }
-
     /// Reads all files again, after they were renamed, copied or deleted.
-    /// What is not saved is lost: ask before. `open`: the screen to show, if
+    /// What is not saved is lost: ask before. `open`: the file to show, if
     /// not the one that is shown now.
-    pub fn reload(&mut self, open: Option<&str>) {
-        let was = self.entries[self.current].name.clone();
+    pub fn reload(&mut self, open: Option<&Path>) {
+        let was = self.entries[self.current].path.clone();
         let note = std::mem::take(&mut self.shared.note);
         *self = Self::new(self.folder.clone());
-        if !self.open(open.unwrap_or(&was)) {
+        let open = open.unwrap_or(&was);
+        let index = self.entries.iter().position(|entry| entry.path == open);
+        if !index.is_some_and(|index| self.open_entry(index)) {
             self.open("hud");
         }
         self.shared.note = note;
     }
 
     /// Writes every screen that has a file again as the editor saves it:
-    /// after a file was written by hand. Returns how many were changed.
+    /// after a file was written by hand. The names beside the ids of components become
+    /// those of today. Returns how many were changed.
     pub fn tidy(&mut self) -> std::io::Result<usize> {
         let mut changed = 0;
+        let name = |id| Some(self.shared.components.get(&id)?.name.clone());
         for entry in &self.entries {
             let Ok(before) = std::fs::read_to_string(&entry.path) else {
                 continue;
             };
             if entry.component.is_some() {
-                let after = Component::parse(&before)
-                    .map_err(std::io::Error::other)?
-                    .to_text();
+                let mut component = Component::parse(&before).map_err(std::io::Error::other)?;
+                component::refresh_labels(&mut component.elements, &name);
+                let after = component.to_text();
                 if after != before {
                     std::fs::write(&entry.path, after)?;
                     changed += 1;
                 }
                 continue;
             }
-            let screen = Screen::parse(&before).map_err(std::io::Error::other)?;
+            let mut screen = Screen::parse(&before).map_err(std::io::Error::other)?;
+            component::refresh_labels(&mut screen.elements, &name);
             let after = screen.to_text();
             if after != before {
                 std::fs::write(&entry.path, after)?;
@@ -476,8 +496,8 @@ impl Workspace {
         let Some(editing) = &mut entry.editing else {
             return;
         };
-        let read = &mut |name: &str| self.shared.components.get(name).cloned();
-        let shown = component::expand(&editing.doc.screen, read);
+        let components = &self.shared.components;
+        let shown = component::expand(&editing.doc.screen, &mut |id| components.get(&id).cloned());
         if let Some(problem) = shown.problems().first() {
             self.shared.note = format!("Not saved: {problem}.");
             return;
@@ -486,9 +506,18 @@ impl Workspace {
             // Fails again at the write below, with a message.
             let _ = std::fs::create_dir_all(folder);
         }
+        // What is written names every component as it is called now.
+        let name = |id| Some(components.get(&id)?.name.clone());
         let text = match editing.component() {
-            Some(component) => component.to_text(),
-            None => editing.doc.screen.to_text(),
+            Some(mut component) => {
+                component::refresh_labels(&mut component.elements, &name);
+                component.to_text()
+            }
+            None => {
+                let mut screen = editing.doc.screen.clone();
+                component::refresh_labels(&mut screen.elements, &name);
+                screen.to_text()
+            }
         };
         self.shared.note = match std::fs::write(&entry.path, text) {
             Ok(()) => {
@@ -641,10 +670,7 @@ impl Workspace {
             .expect("it is open")
             .doc;
         if let Some(element) = doc.screen.find_mut(reference) {
-            element.kind = Kind::Instance {
-                component: name.clone(),
-                set: std::collections::BTreeMap::new(),
-            };
+            element.kind = made.instance(&name).kind;
             element.children.clear();
         }
         self.shared.note = format!(
@@ -654,11 +680,11 @@ impl Workspace {
         self.entries.push(Entry {
             name,
             path,
-            about: "A component: a piece that screens have instances of".to_owned(),
+            about: COMPONENT.to_owned(),
             editing: None,
             component: Some(made),
         });
-        self.shared.components = self.components();
+        self.share_components();
     }
 
     /// The start of a frame: what was asked for since the last one, and the
@@ -669,7 +695,7 @@ impl Workspace {
         if let Some((sort, name)) = wanted.flatten() {
             self.styles_open = self.styling.choose(sort, &name);
         }
-        self.shared.components = self.components();
+        self.share_components();
         // Pictures are put into their folder while the editor is open.
         if self.shared.pictures.is_empty() || ctx.cumulative_frame_nr().is_multiple_of(60) {
             let folder = self.folder.join("images");
@@ -677,10 +703,11 @@ impl Workspace {
                 interface::picture::set_folder(ctx, folder.clone());
             }
             self.shared.pictures = interface::picture::names(&folder);
+            self.look_for_components();
         }
         match self.shared.want.take() {
             Some(Want::MakeComponent(reference)) => self.make_component(&reference),
-            Some(Want::Open(name)) => self.styles_open &= !self.open(&name),
+            Some(Want::Open(id)) => self.styles_open &= !self.open_component(id),
             None => {}
         }
         // Everything drawn from here on has the styles as they are edited.
@@ -949,28 +976,31 @@ impl Workspace {
             self.styles_open = true;
             return true;
         }
-        if !self.entries.iter().any(|e| e.path == path) && !self.adopt(path) {
-            return false;
+        if !self.entries.iter().any(|e| e.path == path) {
+            self.adopt(path);
         }
-        let name = self.entries.iter().find(|e| e.path == path);
-        let Some(name) = name.map(|e| e.name.clone()) else {
+        let Some(index) = self.entries.iter().position(|e| e.path == path) else {
             return false;
         };
         self.styles_open = false;
-        self.open(&name)
+        self.open_entry(index)
     }
 
     /// A file that was put into the folders while the editor is open.
-    fn adopt(&mut self, path: &Path) -> bool {
-        let Some(name) = path.file_stem().map(|n| n.to_string_lossy().into_owned()) else {
-            return false;
-        };
-        if self.entries.iter().any(|e| e.name == name) || !path.exists() {
-            return false;
-        }
-        let parent = path.parent();
+    fn adopt(&mut self, path: &Path) {
         let ext = path.extension().unwrap_or_default();
-        if parent == Some(self.folder.join("panels").as_path()) && ext == "json" {
+        if path.starts_with(self.folder.join("components")) && ext == component::EXTENSION {
+            self.look_for_components();
+            return;
+        }
+        let Some(name) = path.file_stem().map(|n| n.to_string_lossy().into_owned()) else {
+            return;
+        };
+        let is_screen = |e: &Entry| e.component.is_none() && e.name == name;
+        if self.entries.iter().any(is_screen) || !path.exists() {
+            return;
+        }
+        if path.parent() == Some(self.folder.join("panels").as_path()) && ext == "json" {
             self.entries.push(Entry {
                 name,
                 path: path.to_owned(),
@@ -978,25 +1008,7 @@ impl Workspace {
                 editing: None,
                 component: None,
             });
-            return true;
         }
-        if parent == Some(self.folder.join("components").as_path()) && ext == "component" {
-            match component::load(path) {
-                Ok(found) => self.entries.push(Entry {
-                    name,
-                    path: path.to_owned(),
-                    about: "A component: a piece that screens have instances of".to_owned(),
-                    editing: None,
-                    component: Some(found),
-                }),
-                Err(problem) => {
-                    self.shared.note = problem;
-                    return false;
-                }
-            }
-            return true;
-        }
-        false
     }
 
     /// The files with changes that are not saved.
@@ -1082,6 +1094,13 @@ impl Workspace {
                 ..Mark::default()
             };
             marks.insert(entry.path.clone(), mark);
+        }
+        for (path, problem) in &self.refused {
+            let mark = Mark {
+                errors: vec![problem.clone()],
+                ..Mark::default()
+            };
+            marks.insert(path.clone(), mark);
         }
         let styles = Mark {
             changed: self.styling.changed(),
@@ -1527,16 +1546,10 @@ mod tests {
             .find("own")
             .cloned()
             .unwrap();
-        assert_eq!(
-            own.kind,
-            Kind::Instance {
-                component: "own".to_owned(),
-                set: std::collections::BTreeMap::new(),
-            }
-        );
-        assert!(own.children.is_empty());
         let file = component::path(&folder.join("components"), "own");
         let made = component::load(&file).unwrap();
+        assert_eq!(own.kind, made.instance("own").kind);
+        assert!(own.children.is_empty());
         assert_eq!(made.size, own.size);
         // It looks as before: the instance shows what the component holds.
         let area = Rect::from_min_size(Pos2::ZERO, run.workspace.shared.shape.size());
@@ -1558,7 +1571,7 @@ mod tests {
             ..
         } = &mut run.workspace;
         let editing = entries[*current].editing.as_mut().unwrap();
-        editing.instance("own", Some(Pos2::new(600.0, 400.0)), shared);
+        editing.instance(made.id, Some(Pos2::new(600.0, 400.0)), shared);
         let instance = editing.doc.selected.clone().unwrap();
         assert!(editing
             .shown(shared)
@@ -1583,7 +1596,8 @@ mod tests {
         editing.component_size = Some([900.0, 300.0]);
         assert!(editing.changed());
         run.workspace.save();
-        assert_eq!(component::load(&file).unwrap().size, [900.0, 300.0]);
+        let saved = component::load(&file).unwrap();
+        assert_eq!((saved.size, saved.id), ([900.0, 300.0], made.id));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

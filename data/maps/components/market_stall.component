@@ -1,0 +1,14 @@
+{
+  "component": 1,
+  "id": "a16e850a-7687-4936-813e-5948f8810072",
+  "kind": "map",
+  "name": "market_stall",
+  "category": "market",
+  "model": "models/market_stall.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [1.4, 0.7], "height": 2.67 }
+  ],
+  "bare": [[-1.34, -0.88], [1.34, 0.88]],
+  "behaviour": "market_stall"
+}

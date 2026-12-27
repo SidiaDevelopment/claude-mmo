@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gamedata::GameData;
-use ids::PieceId;
+use ids::asset::{AssetId, Claimed};
+use ids::Id;
 use story::file::{parse, Kind, QuestInfo, StoryFile};
 use story::{
     overview, parse_piece, Edit, In, KnownStory, Names, NodeId, Overview, PieceFile, Problem,
@@ -16,26 +17,15 @@ use story::{
 use super::canvas::Look;
 use super::facts::{Facts, StoryFacts};
 use super::history::History;
+use crate::files::retire;
 
-/// In front of the keys of pieces: their folder, and no story can have it.
+/// In front of the keys of the entries of pieces: their folder, and no story can have it.
 const PIECES: &str = "pieces/";
-
-/// What an entry with the piece of this key is called.
-pub fn piece_key(key: &str) -> String {
-    format!("{PIECES}{key}")
-}
-
-/// What the entry of a file is called.
-pub fn key_in(file: &In) -> String {
-    match file {
-        In::Story(key) => key.clone(),
-        In::Piece(key) => piece_key(key),
-    }
-}
 
 /// A story in the list, or a piece.
 pub struct Entry {
-    /// The name of its file without `.json`; for a piece with its folder.
+    /// Its file within the folder of the stories, without `.json`: "merchant_shop",
+    /// "pieces/pay_for_it", "pieces/trade/pay".
     pub key: String,
     /// None: its file could not be read completely, so it must not be written.
     pub history: Option<History>,
@@ -45,6 +35,10 @@ pub struct Entry {
     partial: Option<StoryFile>,
     /// The number in a file that could not be read, if there is one.
     id: Option<StoryId>,
+    /// The id of a piece in such a file.
+    piece_id: Option<AssetId>,
+    /// For a piece whose id another file has: what is said about it. It cannot be used.
+    copy_of: Option<String>,
     /// The text of the file when it was last read or written. None: there is
     /// no file yet.
     disk: Option<String>,
@@ -89,6 +83,8 @@ impl Entry {
             unreadable,
             partial,
             id,
+            piece_id: None,
+            copy_of: None,
             disk: Some(text),
             problems: Vec::new(),
             checked: None,
@@ -98,21 +94,10 @@ impl Entry {
 
     fn read_piece(key: &str, bare: &str, text: String) -> Self {
         let parsed = parse_piece(bare, &text);
-        let mut unreadable = parsed.problems;
+        let unreadable = parsed.problems;
         let mut piece = parsed.piece;
-        if let Some(found) = piece.as_ref().filter(|piece| piece.key != bare) {
-            unreadable.push(Problem {
-                severity: story::Severity::Error,
-                story: bare.to_owned(),
-                node: None,
-                reason: format!(
-                    "the file is called {bare}.json, but the key in it is {:?}",
-                    found.key
-                ),
-            });
-        }
-        let id = piece.as_ref().map(|piece| StoryId(piece.id.0));
-        let id = id.or_else(|| number_in(&text));
+        let piece_id = piece.as_ref().map(|piece| piece.id);
+        let piece_id = piece_id.or_else(|| asset_id_in(&text));
         if !unreadable.is_empty() {
             piece = None;
         }
@@ -121,7 +106,9 @@ impl Entry {
             history: piece.map(|piece| History::of_piece(piece, true)),
             unreadable,
             partial: None,
-            id,
+            id: None,
+            piece_id,
+            copy_of: None,
             disk: Some(text),
             problems: Vec::new(),
             checked: None,
@@ -136,6 +123,8 @@ impl Entry {
             unreadable: Vec::new(),
             partial: None,
             id: None,
+            piece_id: None,
+            copy_of: None,
             disk: None,
             problems: Vec::new(),
             checked: None,
@@ -151,17 +140,28 @@ impl Entry {
         self.key.starts_with(PIECES)
     }
 
-    /// Without the folder: as it is in the file.
+    /// Without the folder of the pieces.
     pub fn bare_key(&self) -> &str {
         self.key.strip_prefix(PIECES).unwrap_or(&self.key)
     }
 
-    /// Its number. Stories and pieces are counted apart.
+    /// The name of its file, without any folder.
+    pub fn file_name(&self) -> &str {
+        self.key.rsplit('/').next().unwrap_or(&self.key)
+    }
+
+    /// The number of a story. Pieces have none.
     pub fn id(&self) -> Option<StoryId> {
+        if self.is_piece() {
+            return None;
+        }
+        self.story().map(|story| story.id).or(self.id)
+    }
+
+    /// Which piece it is.
+    pub fn piece_id(&self) -> Option<AssetId> {
         let own = self.history.as_ref().and_then(|h| h.own.as_ref());
-        let own = own.map(|piece| StoryId(piece.id.0));
-        own.or_else(|| self.story().map(|story| story.id))
-            .or(self.id)
+        own.map(|piece| piece.id).or(self.piece_id)
     }
 
     /// For the list: the key if there is no name.
@@ -201,6 +201,13 @@ fn number_in(text: &str) -> Option<StoryId> {
     digits.parse().ok().map(StoryId)
 }
 
+/// The id of an asset in a text that could not be read as one.
+fn asset_id_in(text: &str) -> Option<AssetId> {
+    let (_, rest) = text.split_once("\"id\"")?;
+    let rest = rest.trim_start().strip_prefix(':')?.trim_start();
+    rest.strip_prefix('"')?.split('"').next()?.parse().ok()
+}
+
 /// Why a story was not saved.
 #[derive(Debug, PartialEq, Eq)]
 pub enum NotSaved {
@@ -232,7 +239,10 @@ impl Library {
         let (data, files) =
             GameData::load_with_story_files(folder).map_err(|error| error.to_string())?;
         let mut entries = Vec::new();
-        let pieces = files.piece_keys.iter().map(|key| piece_key(key));
+        let pieces = files
+            .piece_files
+            .iter()
+            .map(|file| format!("{PIECES}{file}"));
         for key in files.keys.iter().cloned().chain(pieces) {
             let path = folder.join("stories").join(format!("{key}.json"));
             let text = std::fs::read_to_string(&path).map_err(|e| failed(&path, e))?;
@@ -256,11 +266,19 @@ impl Library {
     /// but for `drop`.
     pub fn reload(&mut self, drop: Option<usize>) -> Result<(), String> {
         let mut new = Self::load(&self.folder)?;
-        for (index, old) in std::mem::take(&mut self.entries).into_iter().enumerate() {
-            let place = new.entries.iter().position(|entry| entry.key == old.key);
+        let before = std::mem::take(&mut self.entries);
+        let known: HashSet<String> = before.iter().map(|entry| entry.key.clone()).collect();
+        for (index, mut old) in before.into_iter().enumerate() {
+            let place = new.position(&old.key).or_else(|| {
+                // A piece whose file was renamed or moved is still the same.
+                let id = old.piece_id()?;
+                let same = |e: &Entry| e.piece_id() == Some(id) && !known.contains(&e.key);
+                new.entries.iter().position(same)
+            });
             let keep = old.changed() && drop != Some(index);
             match place {
                 Some(place) if keep || new.entries[place].disk == old.disk && !old.changed() => {
+                    old.key.clone_from(&new.entries[place].key);
                     new.entries[place] = old;
                     new.entries[place].checked = None;
                 }
@@ -285,6 +303,22 @@ impl Library {
         self.entries.iter().position(|entry| entry.key == key)
     }
 
+    pub fn position_of_piece(&self, id: AssetId) -> Option<usize> {
+        let is_it = |entry: &Entry| entry.piece_id() == Some(id) && entry.copy_of.is_none();
+        self.entries.iter().position(is_it)
+    }
+
+    /// The key of the entry of a file.
+    pub fn key_in(&self, file: &In) -> String {
+        match file {
+            In::Story(key) => key.clone(),
+            In::Piece(id) => match self.position_of_piece(*id) {
+                Some(index) => self.entries[index].key.clone(),
+                None => id.to_string(),
+            },
+        }
+    }
+
     pub fn path(&self, key: &str) -> PathBuf {
         self.folder.join("stories").join(format!("{key}.json"))
     }
@@ -293,13 +327,24 @@ impl Library {
     /// that did. To be called after every change.
     pub fn check(&mut self) {
         let mut pieces = HashMap::new();
-        for entry in self.entries.iter().filter(|entry| entry.is_piece()) {
+        let mut claimed = Claimed::default();
+        for entry in self.entries.iter_mut().filter(|entry| entry.is_piece()) {
+            let file = format!("{}.json", entry.key);
+            let id = entry.piece_id();
+            let copy_of = id.and_then(|id| claimed.claim(id, &file).err());
+            if copy_of != entry.copy_of {
+                entry.copy_of = copy_of;
+                entry.checked = None;
+            }
+            if entry.copy_of.is_some() {
+                continue;
+            }
             if let Some(piece) = entry.history.as_ref().and_then(History::piece) {
                 // Those that are the same stay shared with what uses them.
-                let same = self.names.pieces.get(&piece.key);
+                let same = self.names.pieces.get(&piece.id);
                 let same = same.filter(|same| ***same == piece).cloned();
                 let piece = same.unwrap_or_else(|| Arc::new(piece));
-                pieces.insert(piece.key.clone(), piece);
+                pieces.insert(piece.id, piece);
             }
         }
         if pieces != self.names.pieces || pieces.len() != self.facts.pieces.len() {
@@ -337,6 +382,14 @@ impl Library {
                 },
                 None => entry.unreadable.clone(),
             };
+            entry
+                .problems
+                .extend(entry.copy_of.iter().map(|reason| Problem {
+                    severity: story::Severity::Error,
+                    story: entry.key.clone(),
+                    node: None,
+                    reason: reason.clone(),
+                }));
             // Errors first; the order is otherwise that of the boxes.
             entry.problems.sort_by_key(|problem| !problem.is_error());
         }
@@ -525,7 +578,7 @@ impl Library {
         if !anyway && there.is_some() && there != entry.disk {
             return Err(NotSaved::ChangedOnDisk);
         }
-        let text = history.to_json();
+        let text = history.to_file(&self.names);
         if let Some(folder) = path.parent() {
             // Fails again below, with a message.
             let _ = std::fs::create_dir_all(folder);
@@ -551,7 +604,7 @@ impl Library {
                 let Kind::Piece { piece, .. } = &node.kind else {
                     continue;
                 };
-                let used = self.position(&piece_key(piece));
+                let used = piece.and_then(|id| self.position_of_piece(id));
                 if let Some(used) = used.filter(|used| seen.insert(*used)) {
                     open.push(used);
                     if !self.entries[used].has_file() {
@@ -611,7 +664,7 @@ impl Library {
     pub fn duplicate(&mut self, index: usize) -> Result<usize, String> {
         let entry = &self.entries[index];
         if let Some(mut piece) = entry.history.as_ref().and_then(History::piece) {
-            piece.id = self.next_piece_id()?;
+            piece.id = AssetId::new_random();
             piece.key = self.free_piece_key(&piece.key);
             piece.name = format!("{} (copy)", piece.name);
             return Ok(self.insert_piece(piece));
@@ -636,20 +689,6 @@ impl Library {
         self.position(&key).unwrap_or(0)
     }
 
-    /// A number that no piece has or had.
-    fn next_piece_id(&self) -> Result<PieceId, String> {
-        let pieces = self.entries.iter().filter(|entry| entry.is_piece());
-        let ids: Option<Vec<u16>> = pieces.map(|entry| entry.id().map(|id| id.0)).collect();
-        let ids = ids.ok_or(
-            "The number of a piece cannot be read. Repair its file first, or a new piece could \
-             get the same number.",
-        )?;
-        let retired = self.names.retired_pieces.iter().map(|id| id.0);
-        let highest = ids.into_iter().chain(retired).max().unwrap_or(0);
-        let next = highest.checked_add(1).map(PieceId);
-        next.ok_or_else(|| "There are no more numbers for pieces.".to_owned())
-    }
-
     /// A key for a piece made of a name, without the folder.
     pub fn free_piece_key(&self, name: &str) -> String {
         let key = self.free_key_in(PIECES, name);
@@ -659,13 +698,13 @@ impl Library {
     /// Adds an empty piece: its entrance and one way out.
     pub fn create_piece(&mut self, name: &str) -> Result<usize, String> {
         let key = self.free_piece_key(name);
-        let piece = blank_piece(self.next_piece_id()?, &key, name.trim());
+        let piece = blank_piece(AssetId::new_random(), &key, name.trim());
         let piece = piece.ok_or_else(|| "A new piece cannot be made.".to_owned())?;
         Ok(self.insert_piece(piece))
     }
 
     fn insert_piece(&mut self, piece: PieceFile) -> usize {
-        let key = piece_key(&piece.key);
+        let key = format!("{PIECES}{}", piece.key);
         let made = Entry::made(key.clone(), History::of_piece(piece, false));
         self.entries.push(made);
         self.sort();
@@ -681,7 +720,7 @@ impl Library {
         nodes: &[NodeId],
         name: &str,
     ) -> Result<String, String> {
-        let id = self.next_piece_id()?;
+        let id = AssetId::new_random();
         let key = self.free_piece_key(name);
         let story = self.entries[index].story();
         let story = story.ok_or("This file cannot be read.")?;
@@ -692,22 +731,52 @@ impl Library {
             history.settle(false);
         }
         self.insert_piece(cut.piece);
-        Ok(piece_key(&key))
+        Ok(format!("{PIECES}{key}"))
     }
 
-    /// The names of the other stories that ask about this one.
+    /// The names of the other stories that ask about this one, or that use this piece.
     pub fn asked_by(&self, index: usize) -> Vec<String> {
-        let key = &self.entries[index].key;
-        let others = self.entries.iter().filter(|entry| entry.key != *key);
-        let asking = others.filter(|entry| entry.story().is_some_and(|story| asks(story, key)));
+        let this = &self.entries[index];
+        let others = self.entries.iter().filter(|entry| entry.key != this.key);
+        let asking = others.filter(|other| {
+            if !this.is_piece() {
+                let story = other.story();
+                return story.is_some_and(|story| story.other_stories().contains(&this.key));
+            }
+            // What has the same id by mistake is used by nobody.
+            let Some(id) = this.piece_id().filter(|_| this.copy_of.is_none()) else {
+                return false;
+            };
+            match other.story() {
+                Some(story) => uses_piece(story, id),
+                None => {
+                    let text = other.disk.as_deref().unwrap_or_default();
+                    text.contains(&id.to_string())
+                }
+            }
+        });
         asking.map(|entry| entry.name().to_owned()).collect()
     }
 
-    /// Deletes a story and its file. Its number is noted as used.
+    /// Deletes a story and its file, and notes its number as used. Or a piece, if nothing
+    /// uses it.
     pub fn delete(&mut self, index: usize) -> Result<(), String> {
         let entry = &self.entries[index];
-        let is_piece = entry.is_piece();
-        if entry.has_file() {
+        if entry.is_piece() {
+            let users = self.asked_by(index);
+            if !users.is_empty() {
+                return Err(format!("It is still used, by: {}", users.join(", ")));
+            }
+            if entry.has_file() {
+                let path = self.path(&entry.key);
+                match std::fs::remove_file(&path) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(failed(&path, e))
+                    }
+                    _ => {}
+                }
+            }
+        } else if entry.has_file() {
             let Some(id) = entry.id() else {
                 return Err(
                     "The number in this file cannot be read, so it cannot be noted as used. \
@@ -717,8 +786,7 @@ impl Library {
             };
             let list = self.folder.join("retired.toml");
             let before = std::fs::read_to_string(&list).map_err(|e| failed(&list, e))?;
-            let kind = if is_piece { "piece" } else { "story" };
-            let after = retire(&before, kind, id).map_err(|e| failed(&list, e))?;
+            let after = retire(&before, StoryId::KIND, id.0).map_err(|e| failed(&list, e))?;
             std::fs::write(&list, after).map_err(|e| failed(&list, e))?;
             let path = self.path(&entry.key);
             if let Err(error) = std::fs::remove_file(&path) {
@@ -729,11 +797,7 @@ impl Library {
                     return Err(failed(&path, error) + &more.unwrap_or_default());
                 }
             }
-            if is_piece {
-                self.names.retired_pieces.insert(PieceId(id.0));
-            } else {
-                self.names.retired.insert(id);
-            }
+            self.names.retired.insert(id);
         }
         self.entries.remove(index);
         self.generation += 1;
@@ -742,16 +806,16 @@ impl Library {
     }
 
     /// Gives a story another key, in its file name and in the conditions of
-    /// all others. This is done on the disk at once.
+    /// all others; or a piece, whose key nothing goes by. This is done on the
+    /// disk at once.
     ///
-    /// `bare`: without the folder of a piece.
+    /// `bare`: without the folder of a piece, in which it stays.
     pub fn change_key(&mut self, index: usize, bare: &str) -> Result<usize, String> {
         let old = self.entries[index].key.clone();
         let is_piece = self.entries[index].is_piece();
-        let key = if is_piece {
-            piece_key(bare)
-        } else {
-            bare.to_owned()
+        let key = match old.rsplit_once('/') {
+            Some((folder, _)) => format!("{folder}/{bare}"),
+            None => bare.to_owned(),
         };
         let key = key.as_str();
         if key == old {
@@ -765,7 +829,7 @@ impl Library {
         }
         let asking = |entry: &Entry| {
             let story = entry.story();
-            story.is_some_and(|story| asks(story, &old))
+            !is_piece && story.is_some_and(|story| story.other_stories().contains(&old))
         };
         let affected: Vec<usize> = (0..self.entries.len())
             .filter(|i| *i == index || asking(&self.entries[*i]))
@@ -784,9 +848,7 @@ impl Library {
             let Some(mut story) = self.entries[i].story().cloned() else {
                 continue;
             };
-            if is_piece {
-                rename_piece(&mut story, &old, bare);
-            } else {
+            if !is_piece {
                 story.rename_story(&old, key);
             }
             let entry = &mut self.entries[i];
@@ -830,48 +892,41 @@ impl Library {
     }
 }
 
-/// Whether a story or a piece has something to do with the entry of this key.
-fn asks(story: &StoryFile, key: &str) -> bool {
-    match key.strip_prefix(PIECES) {
-        Some(key) => {
-            let mut nodes = story.nodes.iter();
-            nodes.any(|node| matches!(&node.kind, Kind::Piece { piece, .. } if piece == key))
-        }
-        None => story.other_stories().contains(key),
-    }
-}
-
-fn rename_piece(story: &mut StoryFile, from: &str, to: &str) {
-    let from = from.strip_prefix(PIECES).unwrap_or(from);
-    for node in &mut story.nodes {
-        if let Kind::Piece { piece, .. } = &mut node.kind {
-            if piece == from {
-                to.clone_into(piece);
-            }
-        }
-    }
+/// Whether a story or a piece has a box with this piece.
+fn uses_piece(story: &StoryFile, id: AssetId) -> bool {
+    let mut nodes = story.nodes.iter();
+    nodes.any(|node| matches!(&node.kind, Kind::Piece { piece, .. } if *piece == Some(id)))
 }
 
 /// A box as it has to be for the piece as it is now. A way out that is gone
 /// while just one is new has got another name: its line stays.
 pub fn renewed(piece: &PieceFile, kind: &Kind) -> Option<Kind> {
     let mut kind = kind.clone();
-    if let Kind::Piece {
-        piece: key, exits, ..
-    } = &mut kind
-    {
+    let own = piece.id;
+    if let Kind::Piece { piece: id, .. } = &kind {
+        if *id != Some(own) {
+            return None;
+        }
+    }
+    if let Kind::Piece { exits, .. } = &mut kind {
         let now = piece.exits();
         let has = |name: &str| exits.iter().any(|exit| exit.exit == name);
         let new: Vec<&str> = now.iter().copied().filter(|name| !has(name)).collect();
         let gone = |name: &str| !now.contains(&name);
         let many = exits.iter().filter(|exit| gone(&exit.exit)).count();
-        if let ([new], 1, true) = (new.as_slice(), many, *key == piece.key) {
+        if let ([new], 1) = (new.as_slice(), many) {
             for exit in exits.iter_mut().filter(|exit| gone(&exit.exit)) {
                 (*new).clone_into(&mut exit.exit);
             }
         }
     }
-    piece.renew(&kind)
+    let mut new = piece.renew(&kind)?;
+    // That the piece is called something else now is no change of the box: the name follows
+    // when the file is written.
+    if let (Kind::Piece { name, .. }, Kind::Piece { name: old, .. }) = (&mut new, kind) {
+        *name = old;
+    }
+    Some(new)
 }
 
 /// Small letters, digits and _, as the checks want it.
@@ -900,9 +955,9 @@ pub fn blank(id: StoryId, key: &str, name: &str) -> Option<StoryFile> {
 }
 
 /// A piece in which nothing happens between its entrance and its way out.
-fn blank_piece(id: PieceId, key: &str, name: &str) -> Option<PieceFile> {
+fn blank_piece(id: AssetId, key: &str, name: &str) -> Option<PieceFile> {
     let text = serde_json::json!({
-        "id": id.0, "key": key, "name": name, "inputs": [], "last_input": 0, "last_node": 2,
+        "id": id, "key": key, "name": name, "inputs": [], "last_input": 0, "last_node": 2,
         "nodes": [
             { "id": 1, "at": [0, 0], "kind": "piece_in", "next": 2 },
             { "id": 2, "at": [320, 0], "kind": "piece_out", "name": "done" },
@@ -910,23 +965,6 @@ fn blank_piece(id: PieceId, key: &str, name: &str) -> Option<PieceFile> {
     });
     let parsed = parse_piece(key, &text.to_string());
     parsed.piece.filter(|_| parsed.problems.is_empty())
-}
-
-/// Adds the number of a story to the text of `retired.toml`, and changes
-/// nothing else in it.
-fn retire(text: &str, kind: &str, id: StoryId) -> Result<String, String> {
-    let mut document: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
-    let list = document
-        .entry(kind)
-        .or_insert(toml_edit::value(toml_edit::Array::new()));
-    let list = list
-        .as_array_mut()
-        .ok_or("the list of numbers is no list")?;
-    let known: HashSet<i64> = list.iter().filter_map(|n| n.as_integer()).collect();
-    if !known.contains(&i64::from(id.0)) {
-        list.push(i64::from(id.0));
-    }
-    Ok(document.to_string())
 }
 
 /// "40 gold", "gold: 40 + 10 x "helped"".
@@ -1059,6 +1097,78 @@ mod tests {
         assert!(library.unsaved().is_empty());
         let again = folder.library();
         assert_eq!(again.entries.iter().map(Entry::errors).sum::<usize>(), 0);
+    }
+
+    #[test]
+    fn a_piece_goes_by_its_id_whatever_it_and_its_file_are_called() {
+        let folder = Folder::new("piece-id");
+        let mut library = folder.library();
+        let flour = library.position("flour_for_the_baker").unwrap();
+        let before = text(&library, "flour_for_the_baker");
+        let index = library.position("pieces/pay_for_it").unwrap();
+        let id = library.entries[index].piece_id().unwrap();
+        assert_eq!(library.asked_by(index).len(), 2);
+        let refused = library.delete(index).unwrap_err();
+        assert!(refused.contains("Flour for the baker"), "{refused}");
+
+        // Another file and another name: no story is written for that.
+        let index = library.change_key(index, "settle_up").unwrap();
+        assert_eq!(library.entries[index].key, "pieces/settle_up");
+        assert_eq!(library.entries[index].piece_id(), Some(id));
+        let history = library.entries[index].history.as_mut().unwrap();
+        history.story.name = "Settle up".into();
+        history.settle(false);
+        library.check();
+        library.save(index, false).unwrap();
+        assert_eq!(library.unsaved(), Vec::<String>::new());
+        assert_eq!(text(&library, "flour_for_the_baker"), before);
+        assert_eq!(library.asked_by(index).len(), 2);
+        assert_eq!(
+            super::super::pieces::users(&library, &library.facts.pieces[0]).old,
+            0
+        );
+        // The next time one is saved it says the new name beside the id.
+        library.save(flour, false).unwrap();
+        let after = before.replace("\"Take it and pay\"", "\"Settle up\"");
+        assert_ne!(after, before);
+        assert_eq!(text(&library, "flour_for_the_baker"), after);
+
+        // Moved into a folder in Explorer.
+        let to = folder.path.join("stories/pieces/trade/any name.json");
+        std::fs::create_dir(to.parent().unwrap()).unwrap();
+        std::fs::rename(library.path("pieces/settle_up"), &to).unwrap();
+        library.reload(None).unwrap();
+        let index = library.position_of_piece(id).unwrap();
+        assert_eq!(library.entries[index].key, "pieces/trade/any name");
+        let errors = |library: &Library| library.entries.iter().map(Entry::errors).sum::<usize>();
+        assert_eq!(errors(&library), 0);
+        let index = library.change_key(index, "pay").unwrap();
+        assert_eq!(library.entries[index].key, "pieces/trade/pay");
+
+        // A copy made there has the same id: it is told, and the first is used on.
+        let copy = folder.path.join("stories/pieces/zz.json");
+        std::fs::copy(library.path("pieces/trade/pay"), &copy).unwrap();
+        library.reload(None).unwrap();
+        assert_eq!(errors(&library), 1);
+        let index = library.position("pieces/zz").unwrap();
+        let reason = &library.entries[index].problems[0].reason;
+        assert!(
+            reason.contains("pieces/trade/pay.json and pieces/zz.json"),
+            "{reason}"
+        );
+        library.delete(index).unwrap();
+        library.reload(None).unwrap();
+        assert_eq!(errors(&library), 0);
+
+        // One that is made here is another piece, and can go again.
+        let index = library.position_of_piece(id).unwrap();
+        let copy = library.duplicate(index).unwrap();
+        assert_ne!(library.entries[copy].piece_id(), Some(id));
+        library.save(copy, false).unwrap();
+        let retired = std::fs::read_to_string(folder.path.join("retired.toml")).unwrap();
+        library.delete(copy).unwrap();
+        let now = std::fs::read_to_string(folder.path.join("retired.toml")).unwrap();
+        assert_eq!(now, retired);
     }
 
     #[test]

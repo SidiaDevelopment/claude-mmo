@@ -4,6 +4,7 @@
 use engine::egui::{
     self, Align2, Color32, FontId, Id, Key, Order, Pos2, Rect, RichText, Sense, Ui, UiKind,
 };
+use ids::AssetId;
 use story::file::Kind;
 use story::{NodeId, SlotAt, Sought};
 
@@ -80,7 +81,7 @@ pub struct Menu {
 pub enum Ask {
     Add(&'static str),
     /// A box that uses the piece with this key.
-    AddPiece(String),
+    AddPiece(AssetId),
     /// A box that gives an input of the piece it is in.
     AddInput(u16),
     AddNote,
@@ -96,7 +97,7 @@ pub enum Ask {
     DeleteNote(u32),
     /// Make a piece of the chosen boxes.
     CutOut,
-    OpenPiece(String),
+    OpenPiece(AssetId),
     Used(Sought),
     Copy,
     Cut,
@@ -550,14 +551,14 @@ fn own_rows(words: Words, from: Option<End>, search: &str) -> Vec<Own> {
     }
     let step = matches!(wanted, Wanted::Anything | Wanted::Step);
     for piece in words.facts.pieces.iter().filter(|_| step) {
-        let itself = here.is_some_and(|here| here.key == piece.key);
+        let itself = here.is_some_and(|here| here.id == piece.id);
         if !itself && found(&piece.name, &format!("{} piece", piece.key)) {
             rows.push(Own {
                 group: "Pieces",
                 label: piece.name.clone(),
                 about: "A piece that several stories can use.".to_owned(),
                 color: color(graph::Group::Pieces),
-                ask: Ask::AddPiece(piece.key.clone()),
+                ask: Ask::AddPiece(piece.id),
             });
         }
     }
@@ -730,10 +731,11 @@ fn boxes(ui: &mut Ui, copied: usize, only: Option<(Words, NodeId)>, ask: &mut Op
     });
     let kind = only.and_then(|(words, id)| graph::node(words.story, id));
     let kind = kind.map(|node| &node.kind);
-    if let Some(Kind::Piece { piece, .. }) = kind {
-        item(ui, "Open the piece", "", ask, || {
-            Ask::OpenPiece(piece.clone())
-        });
+    if let Some(Kind::Piece {
+        piece: Some(id), ..
+    }) = kind
+    {
+        item(ui, "Open the piece", "", ask, || Ask::OpenPiece(*id));
     }
     if let Some(sought) = kind.and_then(super::inspector::sought_by) {
         item(ui, "Where is this used?", "", ask, || {

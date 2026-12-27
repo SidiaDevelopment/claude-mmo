@@ -1,0 +1,11 @@
+{
+  "component": 1,
+  "id": "71b0eb89-de48-4cb4-a477-bc44dbdf8e82",
+  "kind": "map",
+  "name": "bed_marigolds",
+  "category": "plants",
+  "model": "models/bed_marigolds.glb",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.1],
+  "bare": [[-0.975, -0.363], [0.998, 0.343]]
+}

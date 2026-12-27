@@ -1,0 +1,20 @@
+{
+  "component": 1,
+  "id": "ba7bb4df-669f-41aa-b8df-3c38a4d4d890",
+  "kind": "map",
+  "name": "town_hall",
+  "category": "buildings",
+  "model": "models/town_hall.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [6.5, 4.75], "height": 16.297 },
+    { "shape": "box", "center": [-1.95, 6.1], "half": [0.35, 0.2], "height": 16.297 },
+    { "shape": "box", "center": [1.95, 6.1], "half": [0.35, 0.2], "height": 16.297 }
+  ],
+  "bare": [[-6.5, -4.75], [6.5, 6.3]],
+  "marks": [
+    { "key": "door", "kind": "door", "at": [0, 5.45] },
+    { "key": "door_2", "kind": "door", "at": [0, -5.45], "yaw": 180 },
+    { "key": "hall_door", "kind": "work", "at": [0, 6.3] }
+  ]
+}

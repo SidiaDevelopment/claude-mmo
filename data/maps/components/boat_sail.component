@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "13bec1f5-ef7d-4fe9-9425-7e4e24018cc4",
+  "kind": "map",
+  "name": "boat_sail",
+  "category": "harbour",
+  "model": "models/boat_sail.glb",
+  "mount": "ground",
+  "behaviour": "boat"
+}

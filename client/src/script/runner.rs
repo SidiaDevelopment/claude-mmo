@@ -9,6 +9,7 @@ use engine::{Context, KeyCode, Quat, Vec2, Vec3};
 use protocol::{
     ChatChannel, EntityId, ItemId, ItemLocation, ItemRequest, ItemView, MapId, SocialRequest,
 };
+use scenery::weather::schedule::Strike;
 use uuid::Uuid;
 use vfx::{Point, Points};
 
@@ -27,7 +28,6 @@ use crate::net::Mode;
 use crate::ui::menu::Page;
 use crate::ui::Action;
 use crate::view::picking;
-use crate::weather::schedule::Strike;
 
 /// Pause before something without an effect is tried again.
 const RETRY: f64 = 0.6;
@@ -495,16 +495,14 @@ impl Runner {
                 let ground = |[x, z]: [f32; 2]| world.on_ground(Vec3::new(x, 0.0, z));
                 let caster = (world.own_drawn, world.me.yaw());
                 let points = effect_points(caster, at.map(ground), target.map(ground));
+                let who = world.you;
+                let effect = client.vfx.find(name)?;
                 let played = if *carried {
-                    let who = world.you;
-                    client.vfx.play_on(name, who, points, now)
+                    client.vfx.play_on(effect, who, points, now)
                 } else {
-                    client.vfx.play(name, points, now)
+                    client.vfx.play(effect, points, now)
                 };
-                match played {
-                    Ok(_) => Ok(Progress::Done),
-                    Err(_) => Err(no_effect(name, &client.vfx.names())),
-                }
+                played.map(|_| Progress::Done).map_err(|e| e.to_string())
             }
             Step::Shop(open) => shop(client, memory, *open, now),
             Step::Talk(_) | Step::TalkOn | Step::Choose(_) | Step::LeaveTalk => {
@@ -1379,17 +1377,6 @@ fn effect_points((feet, yaw): (Vec3, f32), at: Option<Vec3>, target: Option<Vec3
     }
 }
 
-fn no_effect(name: &str, known: &[String]) -> String {
-    let known = if known.is_empty() {
-        "there are none".to_owned()
-    } else {
-        format!("there are {}", known.join(", "))
-    };
-    format!(
-        "there is no effect {name:?} in assets/vfx, or its file has errors (see the log); {known}"
-    )
-}
-
 // --- Messages ---------------------------------------------------------------
 
 /// The step as printed: without the password.
@@ -1462,15 +1449,6 @@ mod tests {
         // On itself: no direction to face, and no crash.
         let points = effect_points((feet, 0.0), Some(at), Some(at));
         assert_eq!(points.origin(), Point::at(at));
-    }
-
-    #[test]
-    fn an_unknown_effect_is_explained() {
-        let known = ["holy_wave".to_owned(), "sword_trail".to_owned()];
-        let message = no_effect("explosion", &known);
-        assert!(message.contains("no effect \"explosion\""), "{message}");
-        assert!(message.contains("holy_wave, sword_trail"), "{message}");
-        assert!(no_effect("explosion", &[]).contains("there are none"));
     }
 
     #[test]

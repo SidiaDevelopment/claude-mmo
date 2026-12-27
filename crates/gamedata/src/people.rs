@@ -1,18 +1,19 @@
-//! Who lives on a map: `maps/<key>.people.toml`. The town's is written by
-//! tools/blender/town_export.py; its head explains every field.
+//! Who lives on a map, where they are at which hour, and the ways between. The first two
+//! are in `maps/<key>.map`, the ways in `maps/<key>.ways`.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use ids::{ActivityId, MapId, PersonId, SpotId};
 use serde::{Deserialize, Serialize};
-use toml::{Table, Value};
 
-use crate::numbers::{Entry, File, Numbers};
-use crate::{DataError, MapDef, Registry};
+use crate::map::file;
+use crate::map::problem::At;
+use crate::map::ways::Ways;
+use crate::{MapDef, Registry};
 
 /// In the files, instead of the key of a spot.
-const HOME: &str = "home";
+pub(crate) const HOME: &str = "home";
 
 /// Where somebody of the townsfolk can be told to go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -56,7 +57,7 @@ pub struct Spot {
     pub places: Vec<[f32; 2]>,
     /// The walkable place in front of it, where all ways to it begin and end.
     pub step: [f32; 2],
-    /// Unlike the yaw of an `[[npc]]` in degrees: 0 looks along +z, 90 along +x.
+    /// 0 looks along +z, 90 along +x.
     pub yaw_degrees: f32,
     pub pose: Pose,
     /// Dry in the rain.
@@ -221,8 +222,8 @@ impl Person {
         Some((next, self.way(from, next)?))
     }
 
-    /// All ways that [`Person::way`] promises.
-    fn needed(&self) -> Vec<(Stay, Stay)> {
+    /// All ways that [`Person::way`] promises, some of them twice or in both directions.
+    pub fn needed(&self) -> Vec<(Stay, Stay)> {
         fn circle(stays: &[Stay]) -> Vec<(Stay, Stay)> {
             let next = stays.iter().cycle().skip(1);
             stays.iter().copied().zip(next.copied()).collect()
@@ -248,9 +249,8 @@ impl Person {
     }
 }
 
-/// A stream or a pond that players may wade through. The people of the map do not.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// Water that the people of the map do not step into.
+#[derive(Debug, Clone, Serialize)]
 struct Water {
     /// Its middle, [x, z].
     line: Vec<[f32; 2]>,
@@ -258,12 +258,28 @@ struct Water {
     half_width: f32,
 }
 
-/// A dry deck over a [`Water`], along the axes.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Bridge {
-    min: [f32; 2],
-    max: [f32; 2],
+impl Water {
+    fn of(water: &file::Water) -> Self {
+        match water {
+            file::Water::Stream { line, width, .. } => Self {
+                line: line.iter().map(|[x, z, _]| [*x, *z]).collect(),
+                half_width: width / 2.0,
+            },
+            // A short line along the longer side, with round ends.
+            file::Water::Pond {
+                at: [x, z],
+                half: [along_x, along_z],
+                ..
+            } => {
+                let (x_more, z_more) = (along_x - along_z, along_z - along_x);
+                let (dx, dz) = (x_more.max(0.0), z_more.max(0.0));
+                Self {
+                    line: vec![[x - dx, z - dz], [x + dx, z + dz]],
+                    half_width: along_x.min(*along_z),
+                }
+            }
+        }
+    }
 }
 
 /// Everybody who lives on one map.
@@ -275,110 +291,90 @@ pub struct People {
     pub spots: Registry<Spot>,
     pub persons: Registry<Person>,
     water: Vec<Water>,
-    bridges: Vec<Bridge>,
-}
-
-/// A people file on its way to [`People`]. The ids of all maps have to be
-/// known before the first one is resolved.
-pub(crate) struct PeopleFile {
-    /// The key of the map.
-    pub map: String,
-    file: File,
-    spots: Vec<Entry>,
-    persons: Vec<Entry>,
-}
-
-impl PeopleFile {
-    /// Takes everything with a number out of a file, and the retired ids.
-    pub fn new(
-        map: String,
-        mut file: File,
-        spots: &mut Numbers<SpotId>,
-        persons: &mut Numbers<PersonId>,
-    ) -> Result<Self, DataError> {
-        spots.retire(&mut file, "retired_spots")?;
-        persons.retire(&mut file, "retired_persons")?;
-        Ok(Self {
-            map,
-            spots: file.entries("spot")?,
-            persons: file.entries("person")?,
-            file,
-        })
-    }
-
-    pub fn add_ids(
-        &self,
-        spots: &mut Numbers<SpotId>,
-        persons: &mut Numbers<PersonId>,
-    ) -> Result<(), DataError> {
-        for spot in &self.spots {
-            if spot.table.get("key").and_then(Value::as_str) == Some(HOME) {
-                return Err(spot.error(format!("a spot cannot be called {HOME:?}")));
-            }
-            spots.add(spot)?;
-        }
-        self.persons
-            .iter()
-            .try_for_each(|person| persons.add(person))
-    }
+    bridges: Vec<file::Bridge>,
 }
 
 impl People {
-    pub(crate) fn new(
-        PeopleFile {
-            mut file,
-            spots,
-            persons,
-            ..
-        }: PeopleFile,
-        map: &MapDef,
-        spot_ids: &Numbers<SpotId>,
-        activities: &Numbers<ActivityId>,
-    ) -> Result<Self, DataError> {
-        let stay = |key: &str| {
-            if key == HOME {
-                return Ok(Value::from(HOME));
-            }
-            let id = i64::from(spot_ids.id_of(key)?.0);
-            Ok(Value::Table(Table::from_iter([("spot".into(), id.into())])))
-        };
-        let spots = spots.into_iter().map(|mut spot| {
-            spot.resolve(&["doing"], activities)?;
-            spot.into_holder()
-        });
-        let persons = persons.into_iter().map(|mut person| {
-            person.resolve(&["day", "doing"], activities)?;
-            for path in [
-                &["day", "spot"][..],
-                &["round"],
-                &["rain"],
-                &["storm_at_night"],
-                &["routes", "from"],
-                &["routes", "to"],
-            ] {
-                person.replace(path, &stay)?;
-            }
-            person.into_holder()
-        });
-        let people = Self {
+    /// Without steps and ways: see [`People::walk`].
+    pub(crate) fn new(map: &MapDef, spots: Vec<Spot>, persons: Vec<Person>) -> Self {
+        Self {
             id: map.id,
             key: map.key.clone(),
-            spots: spots.collect::<Result<_, DataError>>()?,
-            persons: persons.collect::<Result<_, DataError>>()?,
-            water: file.take("water")?.unwrap_or_default(),
-            bridges: file.take("bridge")?.unwrap_or_default(),
+            spots: spots.into_iter().collect(),
+            persons: persons.into_iter().collect(),
+            water: map.scene.waters.iter().map(Water::of).collect(),
+            bridges: map.scene.bridges.clone(),
+        }
+    }
+
+    /// Gives everybody their steps and ways, which must have been found for this map as it
+    /// is: [`crate::map::ways::fingerprint`].
+    pub fn walk(&mut self, map: &MapDef, ways: &Ways) -> Result<(), String> {
+        for spot in self.spots.iter_mut() {
+            let step = ways.steps.iter().find(|step| step.spot == spot.id);
+            let step = step.ok_or_else(|| format!("there is no step for spot {}", spot.key))?;
+            spot.step = step.at;
+        }
+        for person in self.persons.iter_mut() {
+            if person.home.is_some() {
+                let home = ways.homes.iter().find(|home| home.person == person.id);
+                let home = home.ok_or_else(|| format!("there is no step for {}", person.key))?;
+                person.home = Some(home.at);
+            }
+            let lines = ways.lines.iter().filter(|line| line.person == person.id);
+            let routes = lines.map(|line| Route {
+                from: line.from.into(),
+                to: line.to.into(),
+                line: line.line.clone(),
+            });
+            person.routes = routes.collect();
+        }
+        let walkable = |at: &[f32; 2]| is_walkable(map, at);
+        if let Some(spot) = self.spots.iter().find(|spot| !walkable(&spot.step)) {
+            return Err(format!("the step of spot {} is not walkable", spot.key));
+        }
+        for person in &self.persons {
+            let checked = self.check_ways(person, walkable);
+            checked.map_err(|e| format!("{}: {e}", person.key))?;
+        }
+        Ok(())
+    }
+
+    /// All numbers here that the ways depend on, for their fingerprint: before
+    /// [`People::walk`], which moves homes to their steps.
+    pub(crate) fn add_to(&self, add: &mut dyn FnMut(u32)) {
+        let place = |add: &mut dyn FnMut(u32), at: &[f32; 2]| {
+            at.iter().for_each(|v| add((v + 0.0).to_bits()));
         };
-        let name = file.name.clone();
-        file.finish()?;
-        let checked = people.check(map);
-        checked.map_err(|e| DataError::Invalid(format!("{name}: {e}")))?;
-        Ok(people)
+        for spot in &self.spots {
+            add(spot.id.into());
+            let count = spot.places.len() as u32;
+            add(count);
+            spot.places.iter().for_each(|at| place(add, at));
+        }
+        for person in &self.persons {
+            add(person.id.into());
+            person.home.iter().for_each(|at| place(add, at));
+            for (from, to) in person.needed() {
+                for end in [from, to] {
+                    add(end.spot().map_or(0, u32::from));
+                }
+            }
+        }
+        for water in &self.water {
+            water.line.iter().for_each(|at| place(add, at));
+            add(water.half_width.to_bits());
+        }
+        for bridge in &self.bridges {
+            place(add, &bridge.min);
+            place(add, &bridge.max);
+        }
     }
 
     /// Whether the middle of somebody at a place is in the water of a stream or a pond. The
     /// sea is not known here: see [`crate::Terrain::water_level`].
     pub fn is_in_water(&self, [x, z]: [f32; 2]) -> bool {
-        let on = |b: &Bridge| x > b.min[0] && x < b.max[0] && z > b.min[1] && z < b.max[1];
+        let on = |b: &file::Bridge| x > b.min[0] && x < b.max[0] && z > b.min[1] && z < b.max[1];
         let within = |w: &Water| {
             let mut legs = w.line.iter().zip(w.line.iter().skip(1));
             legs.any(|(a, b)| from_leg([x, z], *a, *b) < w.half_width)
@@ -402,74 +398,42 @@ impl People {
         }
     }
 
-    fn check(&self, map: &MapDef) -> Result<(), String> {
-        // Not a number is not inside either.
-        let inside = |p: &[f32; 2]| (0..2).all(|i| p[i] > map.min[i] && p[i] < map.max[i]);
-        let walkable = |p: &[f32; 2]| {
-            let ground = map.terrain.as_ref();
-            inside(p) && ground.is_none_or(|t| t.is_walkable(p[0], p[1]))
-        };
+    /// Everything that is wrong, but nothing about ways.
+    pub(crate) fn check(&self, map: &MapDef) -> Vec<(At, String, String)> {
+        let mut wrong = Vec::new();
         for spot in &self.spots {
-            let key = &spot.key;
-            if spot.places.is_empty() || !spot.places.iter().all(inside) {
-                return Err(format!("spot {key}: needs places inside the map"));
+            let mut add = |reason: &str| {
+                let entry = format!("spot {}", spot.key);
+                wrong.push((At::Spot(spot.id), entry, reason.to_owned()));
+            };
+            if spot.places.is_empty() || !spot.places.iter().all(|at| is_inside(map, at)) {
+                add("needs places inside the map");
             }
             if spot.name.trim().is_empty() {
-                return Err(format!("spot {key}: has no name"));
-            }
-            if !walkable(&spot.step) {
-                return Err(format!("spot {key}: its step is not on walkable ground"));
+                add("has no name");
             }
             if !spot.yaw_degrees.is_finite() {
-                return Err(format!("spot {key}: yaw_degrees is invalid"));
-            }
-        }
-        for water in &self.water {
-            let numbers = water.line.iter().flatten().chain([&water.half_width]);
-            if water.line.len() < 2 || !numbers.copied().all(f32::is_finite) {
-                return Err("water needs a line of points and a half_width".into());
+                add("its yaw is no direction");
             }
         }
         for person in &self.persons {
-            let checked = self.check_person(person, walkable);
-            checked.map_err(|e| format!("{}: {e}", person.key))?;
+            if let Err(reason) = check_person(person, map) {
+                let entry = format!("person {}", person.key);
+                wrong.push((At::Person(person.id), entry, reason));
+            }
         }
-        Ok(())
+        wrong
     }
 
-    fn check_person(
+    /// Whether the routes are those that are needed, and lead where they should.
+    fn check_ways(
         &self,
         person: &Person,
         walkable: impl Fn(&[f32; 2]) -> bool,
     ) -> Result<(), String> {
-        if person.name.is_empty() {
-            return Err("has no name".into());
-        }
         if !person.home.as_ref().is_none_or(&walkable) {
-            return Err("home is not on walkable ground".into());
+            return Err("the step before the own door is not walkable".into());
         }
-        let hours = || person.day.iter().map(|e| e.from);
-        if person.day.is_empty()
-            || !hours().all(|h| (0.0..24.0).contains(&h))
-            || !hours().zip(hours().skip(1)).all(|(a, b)| a < b)
-        {
-            return Err("the day needs entries with ascending hours from 0 to below 24".into());
-        }
-        let shelters = [person.rain, person.storm_at_night].into_iter().flatten();
-        let ends = person.routes.iter().flat_map(|r| [r.from, r.to]);
-        let named = person.day.iter().map(|e| e.spot);
-        let named = named.chain(person.round.iter().copied());
-        for spot in named.chain(shelters).chain(ends) {
-            if self.step(person, spot).is_none() {
-                // A spot of another map, or the home of somebody who has none.
-                return Err(format!("there is no spot {:?}", self.stay_label(spot)));
-            }
-        }
-        let in_day = |spot: &Stay| person.day.iter().any(|e| e.spot == *spot);
-        if !person.round.first().is_none_or(in_day) {
-            return Err("the round never begins: its first spot is not in the day".into());
-        }
-
         let mut known = HashSet::new();
         for route in &person.routes {
             let ends = (route.from, route.to);
@@ -508,6 +472,37 @@ impl People {
             Err(format!("routes are missing: {}", missing.join(", ")))
         }
     }
+}
+
+fn is_inside(map: &MapDef, at: &[f32; 2]) -> bool {
+    // Not a number is not inside either.
+    (0..2).all(|i| at[i] > map.min[i] && at[i] < map.max[i])
+}
+
+fn is_walkable(map: &MapDef, at: &[f32; 2]) -> bool {
+    let ground = map.terrain.as_ref();
+    is_inside(map, at) && ground.is_none_or(|t| t.is_walkable(at[0], at[1]))
+}
+
+fn check_person(person: &Person, map: &MapDef) -> Result<(), String> {
+    if person.name.trim().is_empty() {
+        return Err("has no name".into());
+    }
+    if !person.home.as_ref().is_none_or(|at| is_inside(map, at)) {
+        return Err("the home is outside the map".into());
+    }
+    let hours = || person.day.iter().map(|e| e.from);
+    if person.day.is_empty()
+        || !hours().all(|h| (0.0..24.0).contains(&h))
+        || !hours().zip(hours().skip(1)).all(|(a, b)| a < b)
+    {
+        return Err("the day needs entries with ascending hours from 0 to below 24".into());
+    }
+    let in_day = |spot: &Stay| person.day.iter().any(|e| e.spot == *spot);
+    if !person.round.first().is_none_or(in_day) {
+        return Err("the round never begins: its first spot is not in the day".into());
+    }
+    Ok(())
 }
 
 /// From a point to a straight piece between two others.

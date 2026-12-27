@@ -1,6 +1,9 @@
-//! Every `.vfx` file of a folder, and the pictures that they name. Files that
-//! change are read again; one that is wrong keeps what it was before and says
-//! why.
+//! Every `.vfx` file of a folder and the folders in it, and the pictures that they
+//! name. Files that change are read again; one that is wrong keeps what it was before
+//! and says why.
+//!
+//! An effect goes by the random id in its file. Its name is for people; the file can be
+//! renamed and moved.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -8,9 +11,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use engine::{Context, EffectPicture};
+use ids::asset::{file_in, files, missing, AssetId, Claimed};
+use serde_json::Value;
 
 use crate::effect::Effect;
-use crate::variables::{read_variants, write_variants, Settings, Variants};
+use crate::variables::{read_variants, write_variants, Settings, Variants, VariantsFile};
 
 /// How often [`Library::refresh`] really looks at the folder.
 const INTERVAL: Duration = Duration::from_millis(400);
@@ -25,10 +30,26 @@ fn stamp(path: &Path) -> Stamp {
     }
 }
 
+/// What is played: an effect, and which of its variants.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct EffectRef {
+    pub id: AssetId,
+    /// None: as its file says.
+    pub variant: Option<String>,
+}
+
+impl From<AssetId> for EffectRef {
+    fn from(id: AssetId) -> Self {
+        Self { id, variant: None }
+    }
+}
+
 /// What there is to say about one file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Report {
-    /// The name of the effect: that of the file without `.vfx`.
+    /// None: it cannot be read, or its id is that of another file.
+    pub id: Option<AssetId>,
+    /// What the effect is called; as the file is if that says nothing.
     pub name: String,
     pub file: PathBuf,
     /// Why the file is not used. Each begins with the name of the file.
@@ -39,8 +60,7 @@ pub struct Report {
 
 struct Entry {
     report: Report,
-    /// Of the file and of its `.variants` file.
-    stamp: (Stamp, Stamp),
+    stamp: Stamp,
     /// The text of the file, to read it again with other settings.
     text: String,
     /// As its `.variants` file says, and each of them as an effect.
@@ -48,6 +68,12 @@ struct Entry {
     varied: BTreeMap<String, Arc<Effect>>,
     /// The last sound version.
     effect: Option<Arc<Effect>>,
+    /// As its file says, also if another file has the same.
+    id: Option<AssetId>,
+    /// What was said about that.
+    copy_of: Option<String>,
+    /// So many of the warnings are about the file itself, the others about its variants.
+    own_warnings: usize,
     /// Given with [`Library::insert`], not read from a file.
     made_up: bool,
 }
@@ -55,15 +81,21 @@ struct Entry {
 pub struct Library {
     folder: PathBuf,
     pictures_folder: PathBuf,
-    /// By the name of the effect.
+    /// By the file within the folder; those that are in none by their id.
     entries: BTreeMap<String, Entry>,
+    /// Which entry has an id.
+    by_id: HashMap<AssetId, String>,
+    /// The `.variants` files as they were read last.
+    variant_files: BTreeMap<PathBuf, (Stamp, Result<VariantsFile, String>)>,
     /// What is played instead of the file, see [`Library::try_out`].
-    tried: HashMap<String, Arc<Effect>>,
+    tried: HashMap<EffectRef, Arc<Effect>>,
     /// The pictures that there are as files.
     known_pictures: BTreeMap<String, Stamp>,
     loaded: HashMap<String, (Stamp, EffectPicture)>,
     /// Why the folder could not be read, and pictures that could not be loaded.
     other_errors: Vec<String>,
+    /// What is wrong with `.variants` files.
+    variant_errors: Vec<String>,
     picture_errors: BTreeMap<String, String>,
     looked: Instant,
 }
@@ -83,13 +115,7 @@ impl Library {
         let mut library = Self {
             folder: folder.into(),
             pictures_folder: pictures.into(),
-            entries: BTreeMap::new(),
-            tried: HashMap::new(),
-            known_pictures: BTreeMap::new(),
-            loaded: HashMap::new(),
-            other_errors: Vec::new(),
-            picture_errors: BTreeMap::new(),
-            looked: Instant::now(),
+            ..Self::empty()
         };
         library.refresh_now();
         library
@@ -102,34 +128,41 @@ impl Library {
             folder: PathBuf::new(),
             pictures_folder: PathBuf::new(),
             entries: BTreeMap::new(),
+            by_id: HashMap::new(),
+            variant_files: BTreeMap::new(),
             tried: HashMap::new(),
             known_pictures: BTreeMap::new(),
             loaded: HashMap::new(),
             other_errors: Vec::new(),
+            variant_errors: Vec::new(),
             picture_errors: BTreeMap::new(),
             looked: Instant::now(),
         }
     }
 
     /// Adds or replaces an effect that is in no file: one that an editor has
-    /// not saved yet, or one of a test. A file of the same name takes its
-    /// place when it is read.
-    pub fn insert(&mut self, name: &str, effect: Effect) {
+    /// not saved yet, or one of a test. `id`: one that no file has.
+    pub fn insert(&mut self, id: AssetId, name: &str, effect: Effect) {
         let entry = Entry {
             report: Report {
+                id: Some(id),
                 name: name.to_owned(),
                 file: PathBuf::new(),
                 errors: Vec::new(),
                 warnings: Vec::new(),
             },
-            stamp: ((None, 0), (None, 0)),
+            stamp: (None, 0),
             text: String::new(),
             variants: Variants::new(),
             varied: BTreeMap::new(),
             effect: Some(Arc::new(effect)),
+            id: Some(id),
+            copy_of: None,
+            own_warnings: 0,
             made_up: true,
         };
-        self.entries.insert(name.to_owned(), entry);
+        self.entries.insert(id.to_string(), entry);
+        self.by_id.insert(id, id.to_string());
     }
 
     pub fn folder(&self) -> &Path {
@@ -171,84 +204,291 @@ impl Library {
         let sounds = sounds.and_then(|folder| files_of(&folder, "wav").ok());
         let sounds: Option<BTreeSet<String>> = sounds.map(|files| files.into_keys().collect());
 
-        let files = match files_of(&self.folder, "vfx") {
-            Ok(files) => files,
-            Err(error) => {
-                let folder = self.folder.display();
-                self.other_errors
-                    .push(format!("cannot read the folder {folder}: {error}"));
-                BTreeMap::new()
-            }
-        };
+        // Not there at all is an error here, although nothing is in it either way.
+        let found = std::fs::read_dir(&self.folder).and_then(|_| files(&self.folder, "vfx"));
+        let paths = found.unwrap_or_else(|error| {
+            let folder = self.folder.display();
+            self.other_errors
+                .push(format!("cannot read the folder {folder}: {error}"));
+            Vec::new()
+        });
+        let paths = paths.into_iter();
+        let paths: BTreeMap<String, PathBuf> = paths
+            .map(|path| (file_in(&self.folder, &path), path))
+            .collect();
+        let other_variants = self.read_variant_files();
         let before = self.entries.len();
         self.entries
-            .retain(|name, entry| entry.made_up || files.contains_key(name));
+            .retain(|file, entry| entry.made_up || paths.contains_key(file));
         changed |= self.entries.len() != before;
-        for (name, path) in files {
-            let now = (stamp(&path), stamp(&path.with_extension("variants")));
-            let known = self.entries.get(&name);
+        let mut other_files = false;
+        for (file, path) in paths {
+            let now = stamp(&path);
+            let known = self.entries.get(&file);
             if known.is_some_and(|entry| entry.stamp == now) && !other_names {
                 continue;
             }
-            changed = true;
-            let before = known.and_then(|entry| entry.effect.clone());
-            let entry = read(&name, &path, now, before, (&names, sounds.as_ref()));
-            for warning in &entry.report.warnings {
-                tracing::warn!("{warning}");
+            other_files = true;
+            let entry = read(&file, &path, now, known, (&names, sounds.as_ref()));
+            self.entries.insert(file, entry);
+        }
+        changed |= other_files || other_variants;
+        if changed {
+            let said = self.said();
+            self.find_ids();
+            self.vary(&names);
+            for (message, is_error) in self.said() {
+                match (said.contains(&(message.clone(), is_error)), is_error) {
+                    (true, _) => {}
+                    (false, true) => tracing::error!("{message}"),
+                    (false, false) => tracing::warn!("{message}"),
+                }
             }
-            for error in &entry.report.errors {
-                tracing::error!("{error}");
-            }
-            self.entries.insert(name, entry);
         }
         changed
     }
 
-    /// The effect of this name, if its file is or was sound. `NAME:VARIANT`
-    /// is the effect with the settings of one of its variants.
-    pub fn get(&self, name: &str) -> Option<&Arc<Effect>> {
-        if let Some(tried) = self.tried.get(name) {
+    /// Reads the `.variants` files that are new or have changed. `true` if there was one,
+    /// or one is gone.
+    fn read_variant_files(&mut self) -> bool {
+        let paths = files(&self.folder, "variants").unwrap_or_default();
+        let mut before = std::mem::take(&mut self.variant_files);
+        let mut changed = false;
+        for path in paths {
+            let now = stamp(&path);
+            let known = before.remove(&path).filter(|(then, _)| *then == now);
+            let read = known.unwrap_or_else(|| {
+                changed = true;
+                let text =
+                    std::fs::read_to_string(&path).map_err(|e| format!("cannot be read: {e}"));
+                (now, text.and_then(|text| read_variants(&text)))
+            });
+            self.variant_files.insert(path, read);
+        }
+        changed || !before.is_empty()
+    }
+
+    /// Everything that was said about files, and whether it is an error.
+    fn said(&self) -> BTreeSet<(String, bool)> {
+        let reports = self.reports();
+        let warnings = reports.flat_map(|r| r.warnings.iter().map(|w| (w.clone(), false)));
+        let errors = self.reports().flat_map(|r| r.errors.iter());
+        let errors = errors
+            .chain(&self.other_errors)
+            .chain(&self.variant_errors)
+            .map(|e| (e.clone(), true));
+        warnings.chain(errors).collect()
+    }
+
+    /// Which file has which id. Of two with the same one, the second is not used.
+    fn find_ids(&mut self) {
+        let mut claimed = Claimed::default();
+        self.by_id.clear();
+        for (file, entry) in &mut self.entries {
+            entry
+                .report
+                .errors
+                .retain(|e| Some(e) != entry.copy_of.as_ref());
+            entry.copy_of = None;
+            entry.report.id = entry.id;
+            let Some(id) = entry.id else {
+                continue;
+            };
+            match claimed.claim(id, file) {
+                Ok(()) => {
+                    self.by_id.insert(id, file.clone());
+                }
+                Err(error) => {
+                    entry.report.id = None;
+                    entry.report.errors.push(error.clone());
+                    entry.copy_of = Some(error);
+                }
+            }
+        }
+    }
+
+    /// Gives every effect its variants.
+    fn vary(&mut self, pictures: &BTreeSet<String>) {
+        for entry in self.entries.values_mut() {
+            entry.variants.clear();
+            entry.varied.clear();
+            entry.report.warnings.truncate(entry.own_warnings);
+        }
+        self.variant_errors.clear();
+        let mut taken: HashMap<AssetId, String> = HashMap::new();
+        for (path, (_, read)) in &self.variant_files {
+            let file = file_in(&self.folder, path);
+            let mut wrong =
+                |message: String| self.variant_errors.push(format!("{file}: {message}"));
+            let read = match read {
+                Ok(read) => read,
+                Err(error) => {
+                    wrong(error.clone());
+                    continue;
+                }
+            };
+            let entry = self.by_id.get(&read.effect);
+            let Some(entry) = entry.and_then(|file| self.entries.get_mut(file)) else {
+                wrong(missing("effect", read.effect, &read.name));
+                continue;
+            };
+            if let Some(other) = taken.insert(read.effect, file.clone()) {
+                let name = &entry.report.name;
+                wrong(format!(
+                    "the effect {name:?} has its variants in {other} already"
+                ));
+                taken.insert(read.effect, other);
+                continue;
+            }
+            entry.variants = read.variants.clone();
+            entry.vary(&file, pictures);
+        }
+    }
+
+    fn entry(&self, id: AssetId) -> Option<&Entry> {
+        self.entries.get(self.by_id.get(&id)?)
+    }
+
+    /// The effect, if its file is or was sound, with the settings of its variant.
+    pub fn get(&self, effect: &EffectRef) -> Option<&Arc<Effect>> {
+        if let Some(tried) = self.tried.get(effect) {
             return Some(tried);
         }
-        match name.split_once(':') {
-            Some((name, variant)) => self.entries.get(name)?.varied.get(variant),
-            None => self.entries.get(name)?.effect.as_ref(),
+        let entry = self.entry(effect.id)?;
+        match &effect.variant {
+            Some(variant) => entry.varied.get(variant),
+            None => entry.effect.as_ref(),
         }
+    }
+
+    /// What is called this: `NAME` or `NAME:VARIANT`, for people who type it. The id can
+    /// stand in the place of the name. Err says what there is instead.
+    pub fn find(&self, text: &str) -> Result<EffectRef, String> {
+        let (name, variant) = match text.split_once(':') {
+            Some((name, variant)) => (name, Some(variant)),
+            None => (text, None),
+        };
+        let id = name.parse::<AssetId>().ok();
+        let is_it = |report: &&Report| match id {
+            Some(id) => report.id == Some(id),
+            None => report.id.is_some() && report.name == name,
+        };
+        let found: Vec<&Report> = self.reports().filter(is_it).collect();
+        let [report] = found[..] else {
+            if found.is_empty() {
+                let names: Vec<&str> = self.names().collect();
+                let known = if names.is_empty() {
+                    "there are none".to_owned()
+                } else {
+                    format!("there are {}", names.join(", "))
+                };
+                return Err(format!("there is no effect {name:?}; {known}"));
+            }
+            let files = found.iter().filter_map(|report| {
+                Some(format!(
+                    "{} ({})",
+                    file_in(&self.folder, &report.file),
+                    report.id?
+                ))
+            });
+            let files: Vec<String> = files.collect();
+            return Err(format!(
+                "several effects are called {name:?}; say which one by its id: {}",
+                files.join(", ")
+            ));
+        };
+        let entry = report.id.and_then(|id| Some((id, self.entry(id)?)));
+        let Some((id, entry)) = entry.filter(|(_, entry)| entry.effect.is_some()) else {
+            return Err(format!("the file of the effect {name:?} has errors"));
+        };
+        if let Some(variant) = variant.filter(|variant| !entry.varied.contains_key(*variant)) {
+            let known: Vec<&str> = entry.varied.keys().map(String::as_str).collect();
+            let known = if known.is_empty() {
+                "it has none".to_owned()
+            } else {
+                format!("it has {}", known.join(", "))
+            };
+            return Err(format!(
+                "the effect {name:?} has no variant {variant:?}; {known}"
+            ));
+        }
+        Ok(EffectRef {
+            id,
+            variant: variant.map(str::to_owned),
+        })
+    }
+
+    /// What it is called: `NAME` or `NAME:VARIANT`.
+    pub fn name(&self, effect: &EffectRef) -> Option<String> {
+        let name = &self.entry(effect.id)?.report.name;
+        Some(match &effect.variant {
+            Some(variant) => format!("{name}:{variant}"),
+            None => name.clone(),
+        })
+    }
+
+    pub fn report(&self, id: AssetId) -> Option<&Report> {
+        self.entry(id).map(|entry| &entry.report)
     }
 
     /// The variants of an effect and what each sets, as its `.variants` file
     /// says.
-    pub fn variants(&self, name: &str) -> Option<&Variants> {
-        self.entries.get(name).map(|entry| &entry.variants)
+    pub fn variants(&self, id: AssetId) -> Option<&Variants> {
+        self.entry(id).map(|entry| &entry.variants)
+    }
+
+    /// Its `.variants` file, if it has one.
+    pub fn variants_file(&self, id: AssetId) -> Option<&Path> {
+        let mut files = self.variant_files.iter();
+        let is_its =
+            |read: &Result<VariantsFile, String>| read.as_ref().is_ok_and(|read| read.effect == id);
+        let found = files.find(|(_, (_, read))| is_its(read));
+        found.map(|(path, _)| path.as_path())
     }
 
     /// The effect as its file says, with these settings for its variables.
     /// `None` if there is no such file or it does not make an effect so.
-    pub fn with_settings(&self, name: &str, settings: &Settings) -> Option<Effect> {
-        let entry = self.entries.get(name).filter(|entry| !entry.made_up)?;
+    pub fn with_settings(&self, id: AssetId, settings: &Settings) -> Option<Effect> {
+        let entry = self.entry(id).filter(|entry| !entry.made_up)?;
         let names: BTreeSet<String> = self.known_pictures.keys().cloned().collect();
         Effect::parse_with(&entry.text, Some(&names), settings).0
     }
 
-    /// Plays this instead of what the file of that name says, until `None` is
+    /// Plays this instead of what the file of the effect says, until `None` is
     /// given: for an editor that changes settings that are not saved yet.
-    pub fn try_out(&mut self, name: &str, effect: Option<Effect>) {
+    pub fn try_out(&mut self, what: &EffectRef, effect: Option<Effect>) {
         match effect {
-            Some(effect) => self.tried.insert(name.to_owned(), Arc::new(effect)),
-            None => self.tried.remove(name),
+            Some(effect) => self.tried.insert(what.clone(), Arc::new(effect)),
+            None => self.tried.remove(what),
         };
     }
 
-    /// Writes the variants of an effect into `NAME.variants` beside its file,
-    /// or removes that file if there are none, and reads it again.
-    pub fn save_variants(&mut self, name: &str, variants: &Variants) -> std::io::Result<()> {
-        let path = self.folder.join(format!("{name}.variants"));
+    /// Writes the variants of an effect into its `.variants` file, a new one beside its
+    /// own if it has none yet, or removes that file if there are no variants, and reads it
+    /// again.
+    pub fn save_variants(&mut self, id: AssetId, variants: &Variants) -> std::io::Result<()> {
+        use std::io::{Error, ErrorKind};
+        let Some(report) = self.report(id) else {
+            let message = missing("effect", id, "");
+            return Err(Error::new(ErrorKind::NotFound, message));
+        };
+        let path = match self.variants_file(id) {
+            Some(path) => path.to_owned(),
+            None => {
+                let new = report.file.with_extension("variants");
+                if new.exists() {
+                    let message = format!("{} is not of this effect", new.display());
+                    return Err(Error::new(ErrorKind::AlreadyExists, message));
+                }
+                new
+            }
+        };
         if variants.is_empty() {
             if path.exists() {
                 std::fs::remove_file(&path)?;
             }
         } else {
-            std::fs::write(&path, write_variants(variants))?;
+            std::fs::write(&path, write_variants(id, &report.name, variants))?;
         }
         self.refresh_now();
         Ok(())
@@ -256,14 +496,20 @@ impl Library {
 
     /// The names of the effects that can be played, in the order of the alphabet.
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        let playable = self
-            .entries
-            .iter()
-            .filter(|(_, entry)| entry.effect.is_some());
-        playable.map(|(name, _)| name.as_str())
+        self.playable().map(|(_, name)| name)
     }
 
-    /// One for every file, sound or not, in the order of the alphabet.
+    /// The effects that can be played, by their names.
+    pub fn playable(&self) -> impl Iterator<Item = (AssetId, &str)> {
+        let entries = self.entries.values();
+        let playable = entries.filter(|entry| entry.effect.is_some());
+        let named = playable.filter_map(|e| Some((e.report.id?, e.report.name.as_str())));
+        let mut all: Vec<_> = named.collect();
+        all.sort_by_key(|(id, name)| (*name, *id));
+        all.into_iter()
+    }
+
+    /// One for every file, sound or not, in the order of the files.
     pub fn reports(&self) -> impl Iterator<Item = &Report> {
         self.entries.values().map(|entry| &entry.report)
     }
@@ -272,7 +518,11 @@ impl Library {
     /// pictures. Each message says where.
     pub fn errors(&self) -> Vec<String> {
         let files = self.reports().flat_map(|report| report.errors.iter());
-        let all = self.other_errors.iter().chain(files);
+        let all = self
+            .other_errors
+            .iter()
+            .chain(files)
+            .chain(&self.variant_errors);
         all.chain(self.picture_errors.values()).cloned().collect()
     }
 
@@ -343,93 +593,123 @@ fn files_of(folder: &Path, ending: &str) -> std::io::Result<BTreeMap<String, Pat
     Ok(files)
 }
 
+impl Entry {
+    /// Makes an effect of each of its variants. `file`: where they are written.
+    fn vary(&mut self, file: &str, pictures: &BTreeSet<String>) {
+        if self.effect.is_none() {
+            return;
+        }
+        for (variant, settings) in &self.variants {
+            let (made, problems) = Effect::parse_with(&self.text, Some(pictures), settings);
+            let said = problems.warnings.into_iter().chain(problems.errors);
+            for message in said {
+                // What the file itself has to say was said already.
+                let own = &self.report.warnings[..self.own_warnings];
+                if !own.iter().any(|known| known.ends_with(&message)) {
+                    let message = format!("{file}: variant \"{variant}\": {message}");
+                    self.report.warnings.push(message);
+                }
+            }
+            if let Some(made) = made {
+                self.varied.insert(variant.clone(), Arc::new(made));
+            }
+        }
+    }
+}
+
+/// The id and the name in the text of an effect, and what is wrong with them.
+fn head(text: &str) -> (Option<AssetId>, Option<String>, Vec<String>) {
+    let mut wrong = Vec::new();
+    let Ok(Value::Object(fields)) = serde_json::from_str(text) else {
+        return (None, None, wrong); // It is said where the layers are read.
+    };
+    let id = match fields.get("id") {
+        Some(Value::String(id)) => id.parse().map_err(|e| format!("\"id\": {e}")),
+        Some(_) => Err("\"id\": expected a random uuid in quotes".to_owned()),
+        None => Err(format!(
+            "\"id\": is missing; this one is new and can be taken: {}",
+            AssetId::new_random()
+        )),
+    };
+    let id = id.map_err(|error| wrong.push(error)).ok();
+    let name = match fields.get("name") {
+        Some(Value::String(name)) if is_name(name) => Some(name.clone()),
+        _ => {
+            wrong.push(
+                "\"name\": expected what the effect is called, in small letters, digits and _"
+                    .to_owned(),
+            );
+            None
+        }
+    };
+    (id, name, wrong)
+}
+
+/// Whether an effect can be called this: a script takes it as one word.
+pub fn is_name(name: &str) -> bool {
+    crate::variables::variant_name(name)
+}
+
 fn read(
-    name: &str,
+    file: &str,
     path: &Path,
-    stamp: (Stamp, Stamp),
-    before: Option<Arc<Effect>>,
+    stamp: Stamp,
+    before: Option<&Entry>,
     (pictures, sounds): (&BTreeSet<String>, Option<&BTreeSet<String>>),
 ) -> Entry {
-    let file = path
-        .file_name()
-        .map(|file| file.to_string_lossy().into_owned())
-        .unwrap_or_else(|| format!("{name}.vfx"));
-    let mut kept = String::new();
-    let mut variants = Variants::new();
-    let mut varied = BTreeMap::new();
+    let mut text = String::new();
     let mut report = Report {
-        name: name.to_owned(),
+        id: None,
+        name: String::new(),
         file: path.to_owned(),
         errors: Vec::new(),
         warnings: Vec::new(),
     };
-    let effect = match std::fs::read_to_string(path) {
-        Err(error) => {
-            report
-                .errors
-                .push(format!("{file}: cannot be read: {error}"));
-            None
-        }
-        Ok(text) => {
-            let (effect, problems) = Effect::parse(&text, Some(pictures));
+    let (mut id, mut name, mut effect) = (None, None, None);
+    match std::fs::read_to_string(path) {
+        Err(error) => report
+            .errors
+            .push(format!("{file}: cannot be read: {error}")),
+        Ok(read) => {
+            text = read;
+            let wrong;
+            (id, name, wrong) = head(&text);
+            let (made, problems) = Effect::parse(&text, Some(pictures));
             let named = |message: String| format!("{file}: {message}");
-            report.errors = problems.errors.into_iter().map(named).collect();
+            report.errors = wrong
+                .into_iter()
+                .chain(problems.errors)
+                .map(named)
+                .collect();
             report.warnings = problems.warnings.into_iter().map(named).collect();
-            let missing: Vec<String> = match (&effect, sounds) {
-                (Some(effect), Some(sounds)) => {
-                    let named = effect.sounds().into_iter();
-                    let missing = named.filter(|name| !sounds.contains(*name));
-                    missing.map(str::to_owned).collect()
-                }
-                _ => Vec::new(),
-            };
-            for name in &missing {
-                report.errors.push(format!(
-                    "{file}: there is no sound \"{name}\": no file {name}.wav in the folder \"sounds\" beside the effects"
-                ));
+            if let (Some(effect), Some(sounds)) = (&made, sounds) {
+                let missing = effect.sounds().into_iter().filter(|s| !sounds.contains(*s));
+                report.errors.extend(missing.map(|name| {
+                    format!(
+                        "{file}: there is no sound \"{name}\": no file {name}.wav in the folder \"sounds\" beside the effects"
+                    )
+                }));
             }
-            let effect = effect.filter(|_| missing.is_empty());
-            if effect.is_some() {
-                let beside = path.with_extension("variants");
-                let read = match std::fs::read_to_string(&beside) {
-                    Ok(text) => read_variants(&text),
-                    // Most effects have none.
-                    Err(_) => Ok(Variants::new()),
-                };
-                match read {
-                    Ok(read) => variants = read,
-                    Err(error) => report.errors.push(format!("{name}.variants: {error}")),
-                }
-                for (variant, settings) in &variants {
-                    let (made, problems) = Effect::parse_with(&text, Some(pictures), settings);
-                    let said = problems.warnings.into_iter().chain(problems.errors);
-                    // What the file itself has to say was said above.
-                    let new = said.filter(|message| {
-                        let whole = format!("{file}: {message}");
-                        !report.warnings.contains(&whole)
-                    });
-                    for message in new.collect::<Vec<_>>() {
-                        report
-                            .warnings
-                            .push(format!("{name}.variants: variant \"{variant}\": {message}"));
-                    }
-                    if let Some(made) = made {
-                        varied.insert(variant.clone(), Arc::new(made));
-                    }
-                }
-            }
-            kept = text;
-            effect.map(Arc::new)
+            effect = made.filter(|_| report.errors.is_empty()).map(Arc::new);
         }
-    };
+    }
+    // A file that went wrong keeps what it was.
+    let effect = effect.or_else(|| before.and_then(|entry| entry.effect.clone()));
+    let id = id.or_else(|| before.and_then(|entry| entry.id));
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    report.name = name
+        .or_else(|| before.map(|entry| entry.report.name.clone()))
+        .unwrap_or_else(|| stem.into_owned());
     Entry {
+        own_warnings: report.warnings.len(),
         report,
         stamp,
-        text: kept,
-        variants,
-        varied,
-        // A file that went wrong keeps what it was.
-        effect: effect.or(before),
+        text,
+        variants: Variants::new(),
+        varied: BTreeMap::new(),
+        effect,
+        id,
+        copy_of: None,
         made_up: false,
     }
 }

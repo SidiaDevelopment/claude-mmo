@@ -682,7 +682,7 @@ pub enum EntityKind {
     /// (`MoveUpdate`).
     Townsperson {
         /// A `[[person]]` in the map's people file
-        /// (data/maps/<map>.people.toml), which has name, role and look.
+        /// (data/maps/<map>.map), which has name, role and look.
         person: PersonId,
         /// What they are doing now, such as hammering, sitting, or walking
         /// to the next place (data/activities.toml). Later changes come as

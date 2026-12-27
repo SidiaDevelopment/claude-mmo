@@ -6,7 +6,7 @@ mod boxes;
 mod canvas;
 mod dialogs;
 mod extras;
-mod facts;
+pub(crate) mod facts;
 mod fields;
 mod find;
 mod graph;
@@ -17,7 +17,7 @@ mod layout;
 mod library;
 mod menu;
 mod paint;
-mod pick;
+pub(crate) mod pick;
 mod pieces;
 mod plan;
 mod playing;
@@ -36,6 +36,7 @@ use std::path::{Path, PathBuf};
 #[cfg(test)]
 use engine::egui::UiBuilder;
 use engine::egui::{self, vec2, Align, Color32, Id, Key, LayerId, Layout, Modifiers, RichText, Ui};
+use ids::AssetId;
 use interface::skin;
 use story::{outline, NodeId, SlotAt, SlotType, Sought};
 
@@ -189,8 +190,8 @@ pub struct Stories {
     find: Finder,
     rewards: rewards::Table,
     walks: walking::Walks,
-    /// A piece that is dragged from the list, by its key.
-    dragged: Option<String>,
+    /// A piece that is dragged from the list.
+    dragged: Option<AssetId>,
     clip: Clip,
     tab: Tab,
     play: Try,
@@ -209,8 +210,8 @@ pub struct Stories {
     resting: Option<(canvas::View, u8)>,
 }
 
-/// A piece that is dragged from the Project panel, by its key.
-pub struct PieceDrag(pub String);
+/// The file of a piece that is dragged from the Project panel.
+pub struct PieceDrag(pub PathBuf);
 
 /// The keys of this workspace, for the list of shortcuts.
 pub const KEYS: shell::Keys = &[
@@ -485,7 +486,7 @@ impl Stories {
         }
         if self.dragged.is_none() {
             let carried = egui::DragAndDrop::payload::<PieceDrag>(ctx);
-            self.dragged = carried.map(|piece| piece.0.clone());
+            self.dragged = carried.and_then(|piece| self.piece_at(&piece.0));
         }
     }
 
@@ -673,6 +674,24 @@ impl Stories {
         is_json.then_some(key)
     }
 
+    /// The piece in this file.
+    fn piece_at(&self, path: &Path) -> Option<AssetId> {
+        let library = self.library.as_ref().ok()?;
+        let index = library.position(&self.key_at(path)?)?;
+        library.entries[index].piece_id()
+    }
+
+    fn open_piece(&mut self, id: AssetId) {
+        let library = self.library.as_ref().ok();
+        let key = library.and_then(|library| {
+            let index = library.position_of_piece(id)?;
+            Some(library.entries[index].key.clone())
+        });
+        if let Some(key) = key {
+            self.open(&key);
+        }
+    }
+
     /// The file of the open story or piece.
     pub fn current_path(&self) -> Option<PathBuf> {
         let library = self.library.as_ref().ok()?;
@@ -680,12 +699,22 @@ impl Stories {
         Some(library.path(&self.open))
     }
 
+    /// The maps were saved: their spots, areas, objects and people may have other names.
+    pub fn maps_changed(&mut self) {
+        self.read_again(None);
+    }
+
     /// Shows the story or piece of this file. False if there is none.
     pub fn open_path(&mut self, path: &Path) -> bool {
         let Some(key) = self.key_at(path) else {
             return false;
         };
-        let opened = self.open(&key);
+        let mut opened = self.open(&key);
+        if !opened && path.is_file() {
+            // It was put there, renamed or moved since the files were read.
+            self.read_again(None);
+            opened = self.open(&key);
+        }
         if opened {
             self.shown = Shown::Boxes;
         }
@@ -734,13 +763,7 @@ impl Stories {
         if !library.entries[index].changed() {
             return;
         }
-        if let Err(problem) = library.reload(Some(index)) {
-            self.note = format!("Cannot read the game data: {problem}");
-        }
-        if self.index().is_none() {
-            let first = self.library.as_ref().ok().and_then(|l| l.entries.first());
-            self.open = first.map_or_else(String::new, |entry| entry.key.clone());
-        }
+        self.read_again(Some(index));
     }
 
     /// What the Project panel shows beside the files of the stories.
@@ -934,7 +957,7 @@ impl Stories {
                 open = Some(entry.key.clone());
             }
             if entry.is_piece() && response.drag_started() {
-                dragged = Some(entry.bare_key().to_owned());
+                dragged = entry.piece_id();
             }
             response.context_menu(|ui| {
                 if ui.button("Open").clicked() {
@@ -947,12 +970,11 @@ impl Stories {
                     copy = Some(index);
                 }
                 if ui.button("Where is this used?").clicked() {
-                    let key = entry.bare_key().to_owned();
-                    used = Some(if entry.is_piece() {
-                        Sought::Piece(key)
+                    used = if entry.is_piece() {
+                        entry.piece_id().map(Sought::Piece)
                     } else {
-                        Sought::Thing(SlotType::Story, key)
-                    });
+                        Some(Sought::Thing(SlotType::Story, entry.key.clone()))
+                    };
                 }
                 ui.separator();
                 if ui.button("Delete").clicked() {
@@ -1094,12 +1116,12 @@ impl Stories {
 
     /// Puts a piece that is dragged from the list onto the canvas.
     fn drop_piece(&mut self, ctx: &egui::Context) {
-        let Some(key) = self.dragged.clone() else {
+        let Some(id) = self.dragged else {
             return;
         };
         let (at, down) = ctx.input(|i| (i.pointer.latest_pos(), i.pointer.any_down()));
         let name = self.library.as_ref().ok().and_then(|library| {
-            let piece = library.facts.piece(&key)?;
+            let piece = library.facts.piece(id)?;
             Some(piece.name.clone())
         });
         let on = at.filter(|at| self.canvas.space.contains(*at) && !self.in_lines());
@@ -1113,7 +1135,7 @@ impl Stories {
                 } else {
                     color.gamma_multiply(0.6)
                 };
-                paint::chip(&painter, at, &name.unwrap_or(key), color, 1.4);
+                paint::chip(&painter, at, &name.unwrap_or_default(), color, 1.4);
             }
             ctx.request_repaint();
             return;
@@ -1121,7 +1143,7 @@ impl Stories {
         self.dragged = None;
         let view = self.with_story(|_, look| look.view).flatten();
         if let Some((at, view)) = on.zip(view) {
-            self.apply(Ask::AddPiece(key), Some(view.to_canvas(at)), None);
+            self.apply(Ask::AddPiece(id), Some(view.to_canvas(at)), None);
         }
     }
 
@@ -1281,9 +1303,12 @@ impl Stories {
         let Ok(library) = &mut self.library else {
             return;
         };
-        let key = library.entries[index].bare_key().to_owned();
-        let Some(piece) = library.facts.piece(&key).cloned() else {
-            ui.colored_label(skin::PROBLEM, "The file of this piece cannot be read.");
+        let entry = &library.entries[index];
+        let own = entry.history.is_some().then(|| entry.piece_id()).flatten();
+        let own = own.filter(|id| library.position_of_piece(*id) == Some(index));
+        let Some(piece) = library.facts.piece(own).cloned() else {
+            let text = "This piece cannot be used: see what is wrong with it.";
+            ui.colored_label(skin::PROBLEM, text);
             return;
         };
         let users = pieces::users(library, &piece);
@@ -1307,7 +1332,7 @@ impl Stories {
             Some(pieces::Asked::ChangeKey) => self.dialog = Some(Dialog::rename(entry)),
             Some(pieces::Asked::Go(id)) => self.go(id),
             Some(pieces::Asked::Show(usage)) => {
-                let key = library::key_in(&usage.file);
+                let key = library.key_in(&usage.file);
                 if self.open(&key) {
                     if let Some(id) = usage.node {
                         self.go(id);
@@ -1328,10 +1353,7 @@ impl Stories {
     fn grant(&mut self, id: NodeId, wish: Wish) {
         match wish {
             Wish::Used(sought) => return self.show_used(sought),
-            Wish::OpenPiece(key) => {
-                self.open(&library::piece_key(&key));
-                return;
-            }
+            Wish::OpenPiece(id) => return self.open_piece(id),
             _ => {}
         }
         let new = matches!(wish, Wish::Turn(..));
@@ -1776,8 +1798,8 @@ impl Stories {
         if new && matches!(self.tab, Tab::Story) || canvas.write {
             self.tab = Tab::Box;
         }
-        if let Some(key) = canvas.open_piece.take() {
-            self.open(&library::piece_key(&key));
+        if let Some(id) = canvas.open_piece.take() {
+            self.open_piece(id);
         }
     }
 
@@ -2134,9 +2156,9 @@ impl Stories {
 
     fn apply(&mut self, ask: Ask, at: Option<egui::Pos2>, from: Option<End>) {
         match ask {
-            Ask::AddPiece(key) => {
+            Ask::AddPiece(id) => {
                 let piece = self.library.as_ref().ok();
-                let piece = piece.and_then(|library| library.facts.piece(&key));
+                let piece = piece.and_then(|library| library.facts.piece(id));
                 if let Some(kind) = piece.map(story::PieceFile::new_box) {
                     self.add_box(kind, at, from);
                 }
@@ -2210,9 +2232,7 @@ impl Stories {
                     cut: true,
                 });
             }
-            Ask::OpenPiece(key) => {
-                self.open(&library::piece_key(&key));
-            }
+            Ask::OpenPiece(id) => self.open_piece(id),
             Ask::Used(sought) => self.show_used(sought),
             Ask::Add(name) => {
                 let Ok(library) = &self.library else {
@@ -2410,10 +2430,7 @@ impl Stories {
                 } else {
                     let mut words = format!("Saved {}.", path.display());
                     let piece = &library.entries[index];
-                    let piece = library
-                        .facts
-                        .piece(piece.bare_key())
-                        .filter(|_| piece.is_piece());
+                    let piece = library.facts.piece(piece.piece_id());
                     let old = piece.map_or(0, |piece| pieces::users(library, piece).old);
                     if old > 0 {
                         words += &format!(
@@ -2466,16 +2483,30 @@ impl Stories {
             self.dialog = Some(Dialog::Reload);
             return;
         }
-        self.note = match library.reload(index) {
-            Ok(()) => "Read everything again.".to_owned(),
-            // What was open stays open.
-            Err(problem) => format!("Cannot read the game data: {problem}"),
-        };
-        if self.index().is_none() {
-            let library = self.library.as_ref().ok();
-            let first = library.and_then(|library| library.entries.first());
-            self.open = first.map_or_else(String::new, |entry| entry.key.clone());
+        if self.read_again(index) {
+            self.note = "Read everything again.".to_owned();
         }
+    }
+
+    /// Reads the files again: what is not saved stays, but for `drop`. What was open stays
+    /// open, also a piece whose file is somewhere else now. False: they cannot be read, and
+    /// everything stays as it was.
+    fn read_again(&mut self, drop: Option<usize>) -> bool {
+        let index = self.index();
+        let Ok(library) = &mut self.library else {
+            return false;
+        };
+        let piece = index.and_then(|index| library.entries[index].piece_id());
+        let read = library.reload(drop);
+        if let Err(problem) = &read {
+            self.note = format!("Cannot read the game data: {problem}");
+        }
+        if library.position(&self.open).is_none() {
+            let same = piece.and_then(|id| library.position_of_piece(id));
+            let entry = library.entries.get(same.unwrap_or(0));
+            self.open = entry.map_or_else(String::new, |entry| entry.key.clone());
+        }
+        read.is_ok()
     }
 
     fn duplicate_story(&mut self, index: usize) {
@@ -2714,10 +2745,11 @@ fn story_row(ui: &mut Ui, entry: &library::Entry, open: bool) -> egui::Response 
         }
         label
     });
-    let id = entry
-        .id()
-        .map_or_else(|| "?".to_owned(), |id| id.to_string());
-    let hint = format!("{}.json, number {id}", entry.bare_key());
+    let hint = match (entry.id(), entry.piece_id()) {
+        (Some(id), _) => format!("{}.json, number {id}", entry.key),
+        (None, Some(id)) => format!("{}.json, id {id}", entry.key),
+        (None, None) => format!("{}.json", entry.key),
+    };
     let place = row.inner.rect;
     ui.data_mut(|d| d.insert_temp(entry_id(&entry.key), place));
     let label = row.inner.on_hover_text(hint);
@@ -2749,6 +2781,6 @@ fn count(many: usize, what: &str) -> String {
 }
 
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 #[cfg(test)]
 mod tests;

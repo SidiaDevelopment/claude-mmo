@@ -353,7 +353,7 @@ impl Teller<'_> {
                 let seconds = words.number(seconds);
                 tell(Does::Wait, format!("Waits {seconds} seconds"));
             }
-            Kind::Piece { piece, .. } if !piece.is_empty() => {
+            Kind::Piece { piece, .. } if piece.is_some() => {
                 if let Some(text) = words.piece_box(kind) {
                     tell(Does::Piece, format!("Uses the piece {text}"));
                 }

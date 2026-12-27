@@ -1,0 +1,11 @@
+{
+  "component": 1,
+  "id": "a521f74e-df50-4ce8-b7ea-880a3a99cacd",
+  "kind": "map",
+  "name": "pot_petunia",
+  "category": "vessels",
+  "model": "models/pot_petunia.glb",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.246],
+  "bare": [[-0.327, -0.291], [0.328, 0.303]]
+}

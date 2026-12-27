@@ -67,6 +67,9 @@ crates/svc-common   logging, env config, internal secret, health     (lead)
 crates/rules        item rules (and trade rules, phase 2). Pure: no I/O, no async,
                     no networking, no database.
 crates/collision    movement + collision on parry, shared by core, client, bots
+crates/scenery      draws a map: ground, things, grass, water, sky, weather; shared by client and editor
+crates/assets       the one way from a path under assets to what is shown and played: handles, readers, loading on a thread, files that change
+crates/bundle       packs the assets into bundles with a manifest, and reads them
 crates/engine       client engine. Knows nothing about this game.
 crates/netclient    async client library: login HTTPS + QUIC session. Used by
                     the game client and the bots.
@@ -74,6 +77,7 @@ services/login, services/gateway, services/world, services/core
 client              the game: states, prediction, UI, scripted mode
 tools/bots          headless bots, scenarios, load test, network simulator,
                     integration tests
+tools/maptool       checks the maps, finds the ways of the townsfolk
 tools/migrate       one-off schema migration step                    (lead)
 tools/devcert       development certificate generator                (lead)
 proto/              gRPC definitions                                 (lead)
@@ -425,7 +429,7 @@ Tests that need a backend run against a separate Compose project
 * Protocol version 2 (`crates/protocol`), migration `0002_phase2.sql`, new
   data: `[progression]`, `[economy]`, `[party]` in `game.toml`, `npcs.toml`,
   item kinds and stacks, four skills, three monster types and an elite,
-  `safe`, `[[portal]]` and `[[npc]]` in map files.
+  `safe`, `portals` and `npcs` in map files.
 
 ## 14. Core gameplay additions
 
@@ -677,9 +681,8 @@ Nobody leaves the world at once.
 
 ## 21. Terrain
 
-A map file may have a `[terrain]` section (format: comments in
-`data/maps/meadow.toml`) naming a 16-bit grey PNG with the heights of the
-ground. Without it the ground is flat at height 0, exactly as before.
+A map file may have a `terrain` (format: [maps.md](maps.md)); the heights of the
+ground are then in the 16-bit grey PNG `data/maps/<key>.height.png`. Without it the ground is flat at height 0, exactly as before.
 
 * **One implementation.** `gamedata::Heightfield` answers `height_at`,
   `normal_at` and `slope_at`; `CollisionWorld::new(&map)` uses it by itself.
@@ -687,7 +690,7 @@ ground. Without it the ground is flat at height 0, exactly as before.
   `sqrt` and rounding, so that the answers are the same on every platform.
   Pixels lie on the corners: pixel (i, j) is at
   min + (i, j) / (size - 1) x (max - min), its height is
-  height_min + value / 65535 x (height_max - height_min), and between four
+  low + value / 65535 x (high - low), and between four
   pixels the height is bilinear.
 * **Movement stays two-dimensional.** Positions change in x and z; y is always
   the height of the ground there, also in the `position` of every message.
@@ -695,7 +698,7 @@ ground. Without it the ground is flat at height 0, exactly as before.
   along the ground plane.
 * **Where one can walk** is decided for each cell between four pixels: not if
   the ground is anywhere in it steeper than `max_slope_degrees` (40), or more
-  than `wading_depth` (0.5 m) below the map's `water_level`. Such cells are
+  than `wading_depth` (0.5 m) below the map's `water`. Such cells are
   solids of the collision world like obstacles, for everyone who uses it:
   players and monsters slide along them, and path finding goes around them. A
   character keeps its radius away from them. Inner corners of their outline
@@ -708,18 +711,22 @@ ground. Without it the ground is flat at height 0, exactly as before.
   and otherwise for the map's spawn. The same goes for a place from which one
   cannot walk to the spawn (`collision::path::Region`, computed once when the
   map starts): nobody comes back inside a new building or behind a wall.
-* **Turned boxes**: a box obstacle may have a `rotation` in degrees around the
-  vertical axis, counted like yaw (+z turns towards +x). `gamedata` computes its
+* **Obstacles** follow from the things of the map: the `solid` boxes and circles
+  of their components, moved, turned and scaled with them, and the `walls` of
+  the map that belong to no thing.
+* **Turned boxes**: a box may have a `yaw` in degrees around the
+  vertical axis (+z turns towards +x). `gamedata` computes its
   sine and cosine without the platform's functions, for the same reason.
-* **The town is generated** from its design: `tools/blender/town_layout.py`
-  checks the design and `town_export.py` writes `data/maps/town.toml` (between
-  its two marker lines), `town.height.png` and the meadow's arrival point.
-  Change `tools/blender/town_design.py`, not these files. The height map is the
-  ground for feet, with the decks of the bridges and the pier; it goes on into
-  the sea, where the wading depth stops players. `water_level` is the sea's: the
+* **Maps are files of their own** ([maps.md](maps.md)): `data/maps/<key>.map` holds
+  everything that stands on a map, `data/maps/components/**/*.component` what each
+  kind of thing is (found by the id in the file, decision 24), `<key>.height.png`, `.ground.png` and `.surface.png` the
+  ground, `<key>.ways` the ways of the townsfolk. Core, bots, client and tools
+  read the same files with the same loader (`gamedata::map`). The height map is
+  the ground for feet, with the decks of the bridges and the pier; it goes on
+  into the sea, where the wading depth stops players. `water` is the sea's: the
   stream and the pond lie higher, are at most 0.5 m deep and can be waded
-  through. `crates/collision/tests/town.rs` compares the loaded map with the
-  design.
+  through. `scripts\mmo.ps1 maps` (`tools/maptool`) checks all maps together and
+  finds the ways again where they are out of date.
 * A map does not load if its spawn, a portal, an arrival point, an NPC or the
   centre of a spawner lies on ground that cannot be walked on.
 
@@ -738,7 +745,7 @@ time into what everybody must agree on:
 - the hour of the day: a day lasts `[world] day_minutes` of data/game.toml,
   and world time 0 is midnight;
 - the weather on a map: which state (clear, rain, thunderstorm ...) holds at
-  a time, a pure function of the map's key and world time. The client's
+  a time, a pure function of a word of the map (`look.weather`) and world time. The client's
   picture of it (clouds, fronts, lightning) stays in the client and is built
   on the same function.
 
@@ -747,13 +754,13 @@ are for looking at things and change nothing but the own picture.
 
 ### Townsfolk
 
-People (and animals) who live on a map are in data/maps/<map>.people.toml,
-written by tools/blender/town_export.py from the town design: places to be
-(`[[spot]]`), and for each `[[person]]` a name, a role, a home door, a day
-(from which hour they are at which spot doing what), where they go in rain
-and in a storm at night, and the ways between their spots as lines of
-points. The ways are found when the file is written. They are smooth lines
-(tools/blender/town_ways.py): straight where there is room, arcs at corners
+People (and animals) who live on a map are in its file: places to be
+(`spots`), and for each of `people` a name, a role, a home door, a day
+(from which hour they are at which spot doing what), and where they go in rain
+and in a storm at night. The ways between their spots, as lines of
+points, are in data/maps/<map>.ways, a file that is only ever written by
+`scripts\mmo.ps1 maps`. They are smooth lines
+(`collision::ways`): straight where there is room, arcs at corners
 with turns of at most 20 degrees from point to point, at a comfortable
 distance from walls where possible, and never through water, although
 players may wade. One line serves both directions. The server walks along them
@@ -777,9 +784,9 @@ left, and where there is no free, dry ground beside the line they wait.
 Whoever is held up squeezes past people who stand there, and after 15 s walks
 through, so nobody is stuck for good. There is no path search, and everything
 follows from the clock and the files. Clients only see the resulting
-movement. For this the people file also names the stream and the pond
-(`[[water]]`: `line`, `half_width`) and the dry decks over them
-(`[[bridge]]`: `min`, `max`); the sea is known from the map's `water_level`.
+movement. For this the map also names the stream and the pond
+(`waters`: a line with half widths) and the dry decks over them
+(`bridges`: `min`, `max`); the sea is known from the map's `water`.
 
 To clients a person is an entity of kind `Townsperson { person, doing }`
 that moves like any other (`MoveUpdate`), subject to the area of interest;
@@ -789,21 +796,22 @@ what they were (`Npc`, at a fixed place).
 
 The client decides how a person looks and which animation shows an activity.
 
-The people file (read by `gamedata::People`, which refuses a file with an
-unknown spot, a missing way, or a way over ground that cannot be walked):
+The loader (`gamedata::People`) refuses an unknown spot, a missing or stale way,
+and a way over ground that cannot be walked:
 
-- `[[spot]]`: `key`; `places` (list of [x, z], one for each who fits there,
-  not always walkable: a bench); `step` ([x, z], walkable, where all ways to
-  the spot begin and end); `yaw_degrees` (0 looks along +z, 90 along +x);
-  `pose` ("ground" or "seat"); `roof`; `doing` (what one does there when the
-  day does not say).
-- `[[person]]`: `key`, `name`, `role`; `kind` ("person", "child", "cat");
-  `home` ([x, z] before the own door; without one they never leave the
+- `spots`: `id`, `key`, `name`; where it is: either `of` and `mark`, a marked place of
+  a thing, with which the spot moves, or free `places` (list of [x, z], one for
+  each who fits there, not always walkable: a bench); `yaw` (0 looks along +z,
+  90 along +x); `pose` ("ground" or "seat"); `roof`; `doing` (what one does
+  there when the day does not say). Its step (walkable, where all ways to the
+  spot begin and end) is worked out with the ways.
+- `people`: `id`, `key`, `name`, `role`; `kind` ("person", "child", "cat");
+  `home` (the door mark of a house, or [x, z]; without one they never leave the
   map); `rain`, `storm_at_night` (a spot or "home"; without it they do not
   care); `carries`; `round` (spots they go round again and again from when
   the day has them at the first until it has them at one outside);
   `day = [{ from, spot, doing }]` by ascending hour, the last going on past
-  midnight; `routes = [{ from, to, line }]`, each also walked backwards.
+  midnight. The ways in the `.ways` file are also walked backwards.
 
 Ways exist between consecutive entries of a day and of a round, from each
 spot of a round to where the day goes on, and between every place of the day
@@ -836,15 +844,15 @@ activities. The types are in `crates/ids` (`ItemId`, `MonsterId`, `NpcId`,
   the loader resolves that once and refuses a missing id, 0, a duplicate id
   or key, a retired id and an unknown reference, naming file and entry.
 * **Numbers are never reused.** The id is written in the data file. The
-  number of a deleted thing goes into `data/retired.toml` (townsfolk and
-  spots: into the generated people file, from the permanent book
-  `tools/blender/town_ids.json`).
+  number of a deleted thing goes into `data/retired.toml` (things, spots and
+  townsfolk of a map: into `retired` of the map file).
 * **Activities** are listed in `data/activities.toml`; `data/game.toml` names
   the ones that mean walking and being indoors.
 * **Still by key, on purpose:** input from people (`.mmo` scripts, bot
-  scenarios, `CORE_MAPS`), the client's per-map looks and asset folders, and
-  the seeds of weather, plant layout and townsfolk pauses, which are taken
-  from the holder's key so that today's pictures did not change.
+  scenarios, `CORE_MAPS`), what lies in the files of a map refers to each
+  other, and the seed of the townsfolk's pauses. The seeds of the weather and of
+  the plants are in the `look` of the map file, so that renaming a map changes
+  nothing of its picture.
 
 ## 24. Stories: conversations and quests (protocol 6)
 

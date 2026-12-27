@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 
+use ids::AssetId;
 use story::file::{During, Kind, ObjectiveKind, Question, SetOp, StoryFile};
 use story::{Held, NodeId, Outcome, Phase, Problem, SlotAt, SlotType, Weather};
 
@@ -323,7 +324,7 @@ impl Words<'_> {
                 Item::Text(Tone::Name, name.clone())
             }),
             Kind::Piece { piece, slots, .. } => {
-                if let Some(known) = self.facts.piece(piece) {
+                if let Some(known) = self.facts.piece(*piece) {
                     content.title.clone_from(&known.name);
                     if known.name.trim().is_empty() {
                         content.title.clone_from(&known.key);
@@ -344,7 +345,7 @@ impl Words<'_> {
                         };
                         shown.looks = fields::Looks::Fed(from, SlotType::YesNo);
                     }
-                    let name = self.input_name(piece, given.input);
+                    let name = self.input_name(*piece, given.input);
                     items.push(Item::Field(Caption::Words(name.into()), at, shown));
                 }
             }
@@ -475,7 +476,7 @@ impl Words<'_> {
     }
 
     /// What an input of a piece is called.
-    pub fn input_name(&self, piece: &str, id: u16) -> String {
+    pub fn input_name(&self, piece: Option<AssetId>, id: u16) -> String {
         let known = self.facts.piece(piece).and_then(|piece| piece.input(id));
         match known {
             Some(input) if !input.name.trim().is_empty() => input.name.clone(),

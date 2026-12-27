@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "6aa3900d-2f90-4adb-84c9-35095838c80c",
+  "kind": "map",
+  "name": "shrub_round",
+  "category": "plants",
+  "model": "models/shrub_round.glb",
+  "mount": "ground",
+  "sway": [0.25, 0.015, 0],
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.4, "height": 1.037, "soft": true }
+  ]
+}

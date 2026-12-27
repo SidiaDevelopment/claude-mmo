@@ -1,0 +1,19 @@
+{
+  "component": 1,
+  "id": "e8a0a51b-9149-4748-98e9-08179845d2d8",
+  "kind": "map",
+  "name": "barn",
+  "category": "buildings",
+  "model": "models/barn.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [4, 5], "height": 7.944 }
+  ],
+  "bare": [[-4, -5], [4, 5]],
+  "marks": [
+    { "key": "door", "kind": "door", "at": [0, 5.7] },
+    { "key": "door_2", "kind": "door", "at": [0, -5.7], "yaw": 180 },
+    { "key": "barn", "kind": "work", "at": [0, 6.2], "yaw": 180 },
+    { "key": "barn_inside", "kind": "work", "at": [0, 5.3], "yaw": 180 }
+  ]
+}

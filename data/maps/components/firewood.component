@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "4a8dc9df-fdf5-4c57-a663-278ce66dbb03",
+  "kind": "map",
+  "name": "firewood",
+  "category": "market",
+  "model": "models/firewood.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0.001], "half": [0.88, 0.274], "height": 0.899 }
+  ],
+  "bare": [[-0.82, -0.213], [0.82, 0.214]]
+}

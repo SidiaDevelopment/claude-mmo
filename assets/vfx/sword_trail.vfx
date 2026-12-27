@@ -1,4 +1,6 @@
 {
+  "id": "2bdc8f29-0d8d-4c7a-8d94-f1e1c54e566a",
+  "name": "sword_trail",
   "description": "The trail of a blade in a blow: a pale streak of steel behind it and a few sparks",
   "note": "Played by the client for every blow of somebody who holds a weapon (client/src/view/vfx.rs). The blow lasts 0.54 s; the blade is raised until 0.21 s, cuts down until 0.32 s and is drawn back after 0.39 s.",
   "length": 0.54,

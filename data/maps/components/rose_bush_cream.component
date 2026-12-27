@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "e644eddb-8e05-462e-96df-ab9f31a13928",
+  "kind": "map",
+  "name": "rose_bush_cream",
+  "category": "plants",
+  "model": "models/rose_bush_cream.glb",
+  "mount": "ground",
+  "sway": [0.25, 0.015, 0]
+}

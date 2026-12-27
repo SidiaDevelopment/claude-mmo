@@ -472,7 +472,8 @@ pub fn new_kind(name: &str, story: &StoryFile, defaults: &Defaults) -> Option<Ki
             name: "done".to_owned(),
         },
         "piece" => defaults.piece.clone().unwrap_or(Kind::Piece {
-            piece: String::new(),
+            piece: None,
+            name: String::new(),
             slots: Vec::new(),
             exits: Vec::new(),
         }),

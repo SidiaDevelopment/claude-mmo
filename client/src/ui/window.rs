@@ -45,6 +45,9 @@ fn screen(ctx: &egui::Context, name: &str) -> Option<Screen> {
     if screen.is_none() {
         tracing::warn!(panel = name, "the game has no such panel");
     }
+    if let Some(problem) = library.news(name) {
+        tracing::warn!(panel = name, %problem, "something is wrong with the panel");
+    }
     screen
 }
 

@@ -1,0 +1,11 @@
+{
+  "component": 1,
+  "id": "d25ea9a9-aa66-452a-9191-9127c7929d76",
+  "kind": "map",
+  "name": "bed_tulips",
+  "category": "plants",
+  "model": "models/bed_tulips.glb",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0.1],
+  "bare": [[-1.037, -0.449], [1.073, 0.464]]
+}

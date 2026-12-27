@@ -1,4 +1,6 @@
 {
+  "id": "20acbb20-dee3-48f8-95b4-1e61b0761316",
+  "name": "aura",
   "description": "A test: a circle that turns for as long as it is wanted",
   "length": 2.0,
   "loop": true,

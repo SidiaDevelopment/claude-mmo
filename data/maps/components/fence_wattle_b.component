@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "id": "de024f94-edb4-4dda-8d39-639669191b36",
+  "kind": "map",
+  "name": "fence_wattle_b",
+  "category": "fences",
+  "model": "models/fence_wattle_b.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [1, 0], "half": [1.1, 0.1], "height": 1.14 }
+  ]
+}

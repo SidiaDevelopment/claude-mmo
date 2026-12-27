@@ -525,7 +525,7 @@ pub const SCRIPTS: &[Script] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::component::{built_in, expand};
+    use crate::component::{built_in, built_in_named, expand};
 
     fn screen() -> Screen {
         let mut notice = Element::image("notice", [400.0, 200.0], "panel");
@@ -538,8 +538,8 @@ mod tests {
             shadow: false,
             wrap: false,
         };
-        let cancel = built_in("main_button").unwrap().instance("cancel");
-        let now = built_in("button").unwrap().instance("now");
+        let cancel = built_in_named("main_button").unwrap().instance("cancel");
+        let now = built_in_named("button").unwrap().instance("now");
         notice.children = vec![Element::new("title", [300.0, 30.0], title), cancel, now];
         let refs = [
             ("title", "notice/title"),

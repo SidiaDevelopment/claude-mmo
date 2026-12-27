@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 
 use engine::egui::{self, Align, Id, Key, Layout, RichText, Ui};
 
+use gamedata::map::component::Component;
+use ids::asset::{files, AssetId};
+
 use crate::shell::BAD;
 
 /// A question that is open.
@@ -78,6 +81,78 @@ pub fn free_copy(path: &Path) -> PathBuf {
         }
         number += 1;
     }
+}
+
+/// Gives a component of the interface the name of its new file. Its id stays, so whatever
+/// uses it goes on doing so.
+pub fn rename_component(from: &Path, to: &Path) -> Result<(), String> {
+    let failed = |path: &Path, error| format!("{}: {error}", path.display());
+    let text = named_component(from, &stem(to), None)?;
+    std::fs::rename(from, to).map_err(|e| failed(from, e))?;
+    std::fs::write(to, text).map_err(|e| failed(to, e))
+}
+
+/// A component of maps, if this is one: they lie in a folder of their own.
+pub fn map_component(path: &Path) -> Option<Result<Component, String>> {
+    let mut folders = path.ancestors().skip(1);
+    let is_theirs = |folder: &Path| folder.ends_with("maps/components");
+    folders.any(is_theirs).then(|| {
+        let text = std::fs::read_to_string(path);
+        let text = text.map_err(|e| format!("{}: {e}", path.display()))?;
+        Component::parse(&stem(path), &text)
+    })
+}
+
+/// The text of a component, of screens or of maps, with another name; and with another id
+/// if it is a copy.
+pub fn named_component(path: &Path, name: &str, id: Option<AssetId>) -> Result<String, String> {
+    if let Some(component) = map_component(path) {
+        let mut component = component?;
+        name.clone_into(&mut component.name);
+        component.id = id.unwrap_or(component.id);
+        if id.is_some() {
+            // Two with the same title could not be told apart.
+            component.title = None;
+        }
+        return Ok(component.to_text());
+    }
+    let mut component = interface::component::load(path)?;
+    name.clone_into(&mut component.name);
+    component.id = id.unwrap_or(component.id);
+    Ok(component.to_text())
+}
+
+/// Adds the number of something that was deleted to the text of `retired.toml`, and changes
+/// nothing else in it. `kind`: "story", "area".
+pub fn retire(text: &str, kind: &str, number: u16) -> Result<String, String> {
+    let mut document: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
+    let list = document
+        .entry(kind)
+        .or_insert(toml_edit::value(toml_edit::Array::new()));
+    let list = list
+        .as_array_mut()
+        .ok_or("the list of numbers is no list")?;
+    let number = i64::from(number);
+    if !list.iter().any(|known| known.as_integer() == Some(number)) {
+        list.push(number);
+    }
+    Ok(document.to_string())
+}
+
+/// The files in these folders, data and code, that have this id in them.
+pub fn naming(id: AssetId, folders: &[&Path]) -> Vec<PathBuf> {
+    let endings = ["json", "component", "map", "toml", "vfx", "variants", "rs"];
+    let id = id.to_string();
+    let mut found = Vec::new();
+    for folder in folders {
+        for ending in endings {
+            let files = files(folder, ending).unwrap_or_default();
+            let names =
+                |path: &PathBuf| std::fs::read_to_string(path).is_ok_and(|text| text.contains(&id));
+            found.extend(files.into_iter().filter(names));
+        }
+    }
+    found
 }
 
 /// Why a file cannot have this name; empty if it can.

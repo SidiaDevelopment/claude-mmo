@@ -33,6 +33,12 @@ fn main() -> anyhow::Result<ExitCode> {
             println!("{problem} (warning)");
         }
     }
+    // The ids of the assets in the folder beside it, if that is there.
+    let assets = dir.join("../assets");
+    if let Err(error) = gamedata::assets::check(&dir, &assets) {
+        errors += 1;
+        println!("{error}");
+    }
     if errors == 0 {
         warnings += play(&stories.compile()?, &stories);
     }

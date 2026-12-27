@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "da9e5e70-ae2a-493b-b4d5-711b4ab35781",
+  "kind": "map",
+  "name": "terrace_wall_end",
+  "category": "buildings",
+  "model": "models/terrace_wall_end.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0, 0], "half": [0.45, 0.45], "height": 2.55 }
+  ],
+  "bare": [[-0.45, -0.45], [0.45, 0.45]]
+}

@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "3fc5d9c1-b6c2-4175-88ad-143b114c3f41",
+  "kind": "map",
+  "name": "wall_foot",
+  "category": "plants",
+  "model": "models/wall_foot.glb",
+  "mount": "ground",
+  "sway": [0.5, 0.01, 0]
+}

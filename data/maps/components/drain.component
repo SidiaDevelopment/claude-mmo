@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "c43dd09e-89b0-4715-9d6d-a34a995c7bf2",
+  "kind": "map",
+  "name": "drain",
+  "category": "paving",
+  "model": "models/drain.glb",
+  "mount": "ground",
+  "bare": [[-0.37, -0.3], [0.37, 0.3]]
+}

@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "8c229cbc-aabf-4d34-8719-ee546c39d27d",
+  "kind": "map",
+  "name": "hanging_basket_purple",
+  "category": "vessels",
+  "model": "models/hanging_basket_purple.glb",
+  "mount": "hung",
+  "sway": [0, 0.01, 0]
+}

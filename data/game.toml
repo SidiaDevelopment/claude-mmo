@@ -47,7 +47,7 @@ combat_seconds = 5           # in combat this long after hitting or being hit; n
 share_range = 40.0           # members this close to a kill share its experience
 bonus_per_member = 0.10      # +10 % total experience per extra member in range
 
-[townsfolk]                  # the people of maps/<map>.people.toml
+[townsfolk]                  # the people of maps/<map>.map
 walking = "walk"             # activity on the way to somewhere
 indoors = "inside"           # activity in a building, not to be seen
 talking = "chat"             # activity while a player speaks to them

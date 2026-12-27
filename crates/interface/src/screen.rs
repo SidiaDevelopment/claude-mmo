@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use engine::egui::{vec2, Align2, Color32, Pos2, Rect};
+use ids::AssetId;
 use serde::{Deserialize, Serialize};
 
 use crate::skin;
@@ -266,11 +267,15 @@ pub enum Kind {
     GamePart { part: String },
     /// One use of a component: its elements are shown here, and change when the
     /// component changes. See [`crate::component`].
+    /// `component` is the id of the component and decides; `component_name` says what it
+    /// is called, only for whoever reads the file.
     /// `set` gives fields of elements of the component other values in this
     /// instance only: `"button/label.text": "Respawn"` (the reference in the
     /// component, a dot, the field as it is in the file).
     Instance {
-        component: String,
+        component: AssetId,
+        #[serde(default)]
+        component_name: String,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         set: BTreeMap<String, serde_json::Value>,
     },

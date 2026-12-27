@@ -1,0 +1,12 @@
+{
+  "component": 1,
+  "id": "70a0a955-ed9f-4a3b-91f4-1be0e53002fd",
+  "kind": "map",
+  "name": "fence_rail",
+  "category": "fences",
+  "model": "models/fence_rail.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [1, 0], "half": [1.1, 0.1], "height": 1.22 }
+  ]
+}

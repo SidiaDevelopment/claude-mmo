@@ -1,7 +1,8 @@
 //! Height files: how they are read, sampled and refused.
 
-use std::path::{Path, PathBuf};
+mod common;
 
+use common::{repository_data, Folder};
 use gamedata::{GameData, Heightfield, MapDef, Obstacle, Terrain, TerrainConfig};
 
 /// Three by two samples, two metres apart.
@@ -92,68 +93,36 @@ fn png(size: [u32; 2], depth: png::BitDepth, bytes: &[u8]) -> Vec<u8> {
     file
 }
 
-/// A copy of the repository's data in a folder that is deleted afterwards.
-struct Folder(PathBuf);
-
-impl Folder {
-    fn new(name: &str) -> Self {
-        let name = format!("mmo-terrain-{name}-{}", std::process::id());
-        let folder = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(folder.join("maps")).unwrap();
-        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-        for part in ["", "maps"] {
-            for entry in std::fs::read_dir(data.join(part)).unwrap() {
-                let entry = entry.unwrap();
-                if entry.file_type().unwrap().is_file() {
-                    let to = folder.join(part).join(entry.file_name());
-                    std::fs::copy(entry.path(), to).unwrap();
-                }
-            }
-        }
-        Self(folder)
-    }
-
-    fn load(&self, section: &str) -> Result<GameData, String> {
-        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/maps/meadow.toml");
-        let text = std::fs::read_to_string(data).unwrap();
-        // Without the section it has itself, up to the next one.
-        let (before, own) = text.split_once("\n[terrain]\n").unwrap();
-        let after = own.find("\n[[").unwrap();
-        let text = before.to_string() + &own[after..];
-        std::fs::write(self.0.join("maps/meadow.toml"), text + section).unwrap();
-        GameData::load(&self.0).map_err(|e| e.to_string())
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+/// Reads the meadow with other lines instead of the one about its ground.
+fn load(folder: &Folder, terrain: &str) -> Result<GameData, String> {
+    let file = folder.0.join("maps/meadow.map");
+    let text = std::fs::read_to_string(repository_data().join("maps/meadow.map")).unwrap();
+    let lines = text.lines().map(|line| {
+        let is_own = line.starts_with("  \"terrain\"");
+        (if is_own { terrain } else { line }).to_owned() + "\n"
+    });
+    std::fs::write(file, lines.collect::<String>()).unwrap();
+    GameData::load(&folder.0).map_err(|e| e.to_string())
 }
 
 #[test]
-fn a_map_file_names_its_heights() {
+fn heights_lie_next_to_the_map() {
     let folder = Folder::new("heights");
-    let write = |name: &str, bytes: &[u8]| {
-        std::fs::write(folder.0.join("maps").join(name), bytes).unwrap();
+    let write = |bytes: &[u8]| {
+        std::fs::write(folder.0.join("maps/meadow.height.png"), bytes).unwrap();
     };
     // White, black; a third of white, white.
     let pixels = [[255, 255], [0, 0], [0x55, 0x55], [255, 255]].concat();
-    write(
-        "test.height.png",
-        &png([2, 2], png::BitDepth::Sixteen, &pixels),
-    );
-    write("eight.png", &png([2, 2], png::BitDepth::Eight, &[0; 4]));
-    write("broken.png", b"no");
-    let section = |file: &str, half: f32, more: &str| {
+    let good = png([2, 2], png::BitDepth::Sixteen, &pixels);
+    let line = |half: f32, more: &str| {
         format!(
-            "\n[terrain]\nheights = {file:?}\nmin = [-{half:?}, -{half:?}]\n\
-             max = [{half:?}, {half:?}]\nheight_min = -1.0\nheight_max = 2.0\n{more}\n"
+            "  \"terrain\": {{ \"min\": [-{half}, -{half}], \"max\": [{half}, {half}], \
+             \"low\": -1, \"high\": 2{more} }},"
         )
     };
 
-    let water = section("test.height.png", 64.0, "water_level = -0.75");
-    let data = folder.load(&water).unwrap();
+    write(&good);
+    let data = load(&folder, &line(64.0, ", \"water\": -0.75")).unwrap();
     let terrain = data.maps["meadow"].terrain.as_ref().unwrap();
     assert_eq!(terrain.water_level(), Some(-0.75));
     let height = |x, z| terrain.heights().height_at(x, z);
@@ -162,56 +131,36 @@ fn a_map_file_names_its_heights() {
     assert!(height(-64.0, 64.0).abs() < 1e-6);
     assert_eq!(height(64.0, 64.0), 2.0);
 
-    let good = "test.height.png";
-    for (section, reason) in [
-        (section("missing.png", 64.0, ""), "cannot read"),
-        (section("../maps/test.height.png", 64.0, ""), "next to"),
-        (section("eight.png", 64.0, ""), "16 bits"),
-        (section("broken.png", 64.0, ""), "broken.png"),
-        (section(good, 60.0, ""), "cover"),
-        (section(good, 64.0, "watr_level = 1.0"), "watr_level"),
-        (section(good, 64.0, "water_level = nan"), "water_level"),
+    for (half, more, reason) in [
+        (60.0, "", "cover"),
+        (64.0, ", \"watr\": 1", "watr"),
+        (64.0, ", \"water\": 1e9", "water"),
         // Everything is far under water.
-        (section(good, 64.0, "water_level = 9.0"), "is on ground"),
+        (64.0, ", \"water\": 9", "is on ground"),
     ] {
-        let error = folder.load(&section).unwrap_err();
-        assert!(error.contains(reason), "{error}");
+        let error = load(&folder, &line(half, more)).unwrap_err();
+        assert!(error.contains(reason), "{more}: {error}");
+        assert!(error.contains("meadow.map"), "{error}");
     }
-}
-
-#[test]
-fn boxes_can_be_turned() {
-    let folder = Folder::new("boxes");
-    let obstacle = |more: &str| {
-        format!(
-            "\n[[obstacle]]\nshape = \"box\"\ncenter = [40.0, 40.0]\n\
-             half_extents = [1.0, 2.0]\nheight = 1.0\n{more}\n"
-        )
-    };
-    for (more, expected) in [("", 0.0), ("rotation = -30.5", -30.5)] {
-        let data = folder.load(&obstacle(more)).unwrap();
-        match data.maps["meadow"].obstacle.last().unwrap() {
-            Obstacle::Box { rotation, .. } => assert_eq!(*rotation, expected),
-            other => panic!("{other:?}"),
-        }
-    }
-    for wrong in ["nan", "inf", "400.0"] {
-        let error = folder.load(&obstacle(&format!("rotation = {wrong}")));
-        let error = error.unwrap_err();
-        assert!(error.contains("obstacle"), "{error}");
-    }
+    write(&png([2, 2], png::BitDepth::Eight, &[0; 4]));
+    let error = load(&folder, &line(64.0, "")).unwrap_err();
+    assert!(error.contains("16 bits"), "{error}");
+    write(b"no");
+    let error = load(&folder, &line(64.0, "")).unwrap_err();
+    assert!(error.contains("meadow.height.png"), "{error}");
+    std::fs::remove_file(folder.0.join("maps/meadow.height.png")).unwrap();
+    let error = load(&folder, &line(64.0, "")).unwrap_err();
+    assert!(error.contains("there is no meadow.height.png"), "{error}");
 }
 
 #[test]
 fn the_real_rules_are_these() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-    let rules = GameData::load(dir).unwrap().game.terrain;
+    let rules = GameData::load(repository_data()).unwrap().game.terrain;
     assert_eq!((rules.max_slope_degrees, rules.wading_depth), (40.0, 0.5));
 }
 
 fn real_data() -> GameData {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-    GameData::load(dir).unwrap()
+    GameData::load(repository_data()).unwrap()
 }
 
 /// The meadow has hills to walk up, and its middle and its edge are at

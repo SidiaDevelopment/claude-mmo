@@ -1,4 +1,6 @@
 {
+  "id": "b7bf1eee-5341-44dc-aef7-d1a9b6edd30f",
+  "name": "campfire",
   "description": "A campfire that burns on: flames that roll up, smoke, sparks, its light and its crackle, on scorched ground",
   "note": "For a place on a map. It goes on until it is stopped; the scorched ground is part of it.",
   "length": 4.0,

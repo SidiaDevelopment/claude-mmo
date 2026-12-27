@@ -211,6 +211,7 @@ mod tests {
             object: vec![],
             portal: vec![],
             terrain: None,
+            scene: Default::default(),
         })
     }
 

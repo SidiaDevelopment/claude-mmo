@@ -55,7 +55,8 @@
             44.0
           ],
           "type": "instance",
-          "component": "main_button",
+          "component": "b07c965e-eec6-406d-a8d2-eb6f03212df9",
+          "component_name": "main_button",
           "set": {
             "button/label.text": "Back (Esc)"
           }
@@ -86,7 +87,8 @@
             46.0
           ],
           "type": "instance",
-          "component": "button",
+          "component": "6da1f273-6101-473b-a98d-0932b1168a1c",
+          "component_name": "button",
           "set": {
             "button.selected": "section.sound",
             "button/label.text": "Sound"
@@ -104,7 +106,8 @@
             46.0
           ],
           "type": "instance",
-          "component": "button",
+          "component": "6da1f273-6101-473b-a98d-0932b1168a1c",
+          "component_name": "button",
           "set": {
             "button.selected": "section.display",
             "button/label.text": "Display"
@@ -122,7 +125,8 @@
             46.0
           ],
           "type": "instance",
-          "component": "button",
+          "component": "6da1f273-6101-473b-a98d-0932b1168a1c",
+          "component_name": "button",
           "set": {
             "button.selected": "section.graphics",
             "button/label.text": "Graphics"
@@ -140,7 +144,8 @@
             46.0
           ],
           "type": "instance",
-          "component": "button",
+          "component": "6da1f273-6101-473b-a98d-0932b1168a1c",
+          "component_name": "button",
           "set": {
             "button.selected": "section.camera",
             "button/label.text": "Camera"

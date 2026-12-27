@@ -1,0 +1,14 @@
+{
+  "component": 1,
+  "id": "dc097819-6909-43c1-a527-a752b4fc1ad3",
+  "kind": "map",
+  "name": "urn_roses",
+  "category": "vessels",
+  "model": "models/urn_roses.glb",
+  "mount": "ground",
+  "sway": [0, 0.01, 0.7],
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.24, "height": 1.126, "soft": true }
+  ],
+  "bare": [[-0.37, -0.32], [0.374, 0.289]]
+}

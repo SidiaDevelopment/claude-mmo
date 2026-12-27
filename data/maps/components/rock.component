@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "95ed2bc4-77f9-4ca6-8c84-1ee45de30002",
+  "kind": "map",
+  "name": "rock",
+  "category": "nature",
+  "model": "models/rock.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.8, "height": 1.099 }
+  ],
+  "bare": [[-0.84, -0.84], [0.84, 0.84]]
+}

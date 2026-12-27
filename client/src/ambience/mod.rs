@@ -8,8 +8,8 @@ pub mod heard;
 
 use engine::{Context, Loop, Playing, Sound, SoundError, Vec2, Vec3};
 
-use crate::assets::Reader;
 use crate::sea_sound::{anywhere, drift};
+use assets::Reader;
 use far::{Caller, Far, Random};
 use heard::{Heard, Now, Voice, VOICES};
 

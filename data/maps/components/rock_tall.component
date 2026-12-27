@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "007da625-a0e8-43c7-beb8-b5f9c7303ff9",
+  "kind": "map",
+  "name": "rock_tall",
+  "category": "nature",
+  "model": "models/rock_tall.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.75, "height": 1.996 }
+  ],
+  "bare": [[-0.84, -0.84], [0.84, 0.84]]
+}

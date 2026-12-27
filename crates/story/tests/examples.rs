@@ -173,10 +173,10 @@ fn the_files_are_as_the_editor_writes_them() {
     let (_, files) = GameData::load_with_story_files(folder()).unwrap();
     assert_eq!(files.problems(), []);
     assert!(files.files.len() >= 6);
-    for (piece, key) in files.pieces.iter().zip(&files.piece_keys) {
-        let path = folder().join(format!("stories/pieces/{key}.json"));
+    for (piece, file) in files.pieces.iter().zip(&files.piece_files) {
+        let path = folder().join(format!("stories/pieces/{file}.json"));
         let text = std::fs::read_to_string(path).unwrap();
-        assert_eq!(piece.piece.as_ref().unwrap().to_json(), text, "{key}");
+        assert_eq!(piece.piece.as_ref().unwrap().to_json(), text, "{file}");
     }
     for (file, key) in files.files.iter().zip(&files.keys) {
         let text = std::fs::read_to_string(folder().join(format!("stories/{key}.json"))).unwrap();

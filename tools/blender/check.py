@@ -13,7 +13,7 @@ models in OLD_FOLDER, which baked light maps rely on.
 
     ... check.py -- --props [NAME,NAME]
 
-checks only the models of props.py; their sizes are in props.json.
+checks only the models of props.py; their sizes are read from the files.
 """
 
 import json
@@ -94,16 +94,13 @@ FLOAT_MARKS = {"float_fl", "float_fr", "float_bl", "float_br", "moor"}
 MARKS = {"boat": FLOAT_MARKS, "boat_sail": FLOAT_MARKS,
          "pier": {"lantern_1", "lantern_2", "moor_1", "moor_2", "moor_3", "moor_4"}}
 
-# town_buildings.py notes the sizes and marks of its models itself.
+# The buildings come in every size: only what they stand on and their triangles are judged.
 for _name, _note in town_buildings.notes().items():
     (_x0, _z0), (_x1, _z1) = _note["outline"]["min"], _note["outline"]["max"]
     EXPECTED[_name] = (town_buildings.LIMITS[_name], (_x1 - _x0, _note["height"] - _note["below"], _z1 - _z0))
     MARKS[_name] = set(_note["marks"])
     (FLOATS if _name == "mill_sails" else SINKS).add(_name)
-PROPS = {}
-if os.path.exists(props.LIST):
-    with open(props.LIST, encoding="utf-8") as f:
-        PROPS = {e["name"]: e for e in json.load(f)["models"]}
+PROPS = props.described()
 for name, e in PROPS.items():
     EXPECTED[name] = (props.SPECS[name]["limit"], (e["size"]["x"], e["max"][1] - e["min"][1], e["size"]["z"]))
     MARKS[name] = set(e.get("empties", ()))
@@ -302,7 +299,7 @@ if __name__ == "__main__":
         wanted = options[-1].split(",") if options[-1] != "--props" else list(props.SPECS)
         missing = [name for name in wanted if name not in PROPS]
         good = [check(name) for name in wanted if name in PROPS]
-        print(f"CHECK {sum(good)} of {len(wanted)} good" + (f"; not in props.json: {missing}" if missing else ""))
+        print(f"CHECK {sum(good)} of {len(wanted)} good" + (f"; not built yet: {missing}" if missing else ""))
         sys.exit(0 if all(good) and not missing else 1)
     old = options[0] if options else None
     good = [check(name) for name in EXPECTED]

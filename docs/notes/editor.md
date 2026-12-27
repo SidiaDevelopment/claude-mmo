@@ -15,6 +15,87 @@ and sounds open in the viewer; a `.bin` or a table does not.
 **Cause:** the first screen (`hud`) becomes a tab only in the first frame.
 **Fix:** run a frame or two before counting.
 
+### Two assets have the same id
+
+**Cause:** a component, an effect or a piece was copied as a file. They are
+found by the `id` in them, not by their name (decision 24).
+**Fix:** give the copy a new one: `[guid]::NewGuid()` in PowerShell. Never
+change the id of the original, everything that uses it goes by that.
+
+### A test holds Ctrl and nothing happens
+
+**Cause:** egui 0.38 takes modifiers from `Event::ModifiersChanged`, not from
+the key or button event.
+**Fix:** send that event first in every frame, as `Window::frame` in
+`maps/tests.rs` does.
+
+### A file has changes just because it was looked at
+
+**Cause:** a `Slider` with `max_decimals` and `color_edit_button_rgb` round the
+value they are given, also if nobody touches them.
+**Fix:** give them a copy and take it over only if `.changed()`.
+`looking_at_a_map_changes_nothing` fails if a new field of maps forgets it.
+
+### A list drifts after it was scrolled by the program
+
+**Cause:** egui springs back if it is scrolled beyond the size the list had in
+the frame before, for example when a folder was only just opened.
+**Fix:** scroll one frame after the list has grown (`maps/tree.rs`).
+
+### Dragging on a map is slow
+
+**Cause:** `check_maps` on the town takes about 28 ms.
+**Fix:** while something is held, `Stage::follow` only moves the drawn things
+and their solids; all else is worked out when the mouse is let go. What is new
+in the scene has to be right on both paths: the test
+`a_drag_shows_the_same_as_what_is_worked_out_after_it` compares them.
+
+### Painting on a map is slow
+
+**Cause:** a new piece of ground takes 3 ms, a square of grass 6 ms, all things
+of the town 10 ms.
+**Fix:** `Stage::show` does the ground in one picture and what stands and grows
+on it in the next. Painting takes about 19 ms a picture and shaping 28 ms.
+
+### Does the scene follow a change completely?
+
+Take the picture twice, the second time with the step `again` after the change,
+and compare them with `ffmpeg -i A -i B -filter_complex "[0][1]psnr" -f null -`.
+They are the same to the last digit but for smoke and lists that scroll; so any
+other difference is a mistake. (Numbers of portals, areas and so on in scripts
+count from 0; instances have their own number.)
+
+### egui stops with "changed layer_id" or two widgets share a state
+
+A tooltip takes the id `widget.id.with(0)`, so an own widget that is made with
+`id.with(i)` in a loop meets it at `i = 0`. Give own ids a word:
+`id.with(("border", i))`.
+
+### What is dragged runs away from the mouse
+
+A side panel grows with its content, and what is chosen while dragging changes
+that content. The scene and the lower panel then change their width under the
+mouse. The inspector of maps has a fixed smallest width for that reason; a new
+field has to fit into it. A test looks at the width.
+
+### Keys do nothing in a test of the maps
+
+A new person or map has its name field focused, and that takes the keys. Call
+`maps.duplicate()`, `maps.delete()` or `maps.save_open()` instead.
+
+### A test elsewhere no longer builds after a field was added to the map format
+
+`crates/collision/tests` makes entries of maps by hand.
+Run clippy with `--all-targets` for it too, not only for `gamedata` and the
+editor.
+
+### Editing a map with a script
+
+The order of the fields in a line is fixed (`group` before `set`); a test
+compares the file with what the editor would write. Read and write with
+`newline=''` in Python, or all lines are changed. The Python of Blender has numpy; the one
+on the path has not.
+
 ## Tips
 
 ### Look at the editor without a window
@@ -26,6 +107,9 @@ stops. With it:
 * `--screen NAME`, `--select own/health` — a screen and an element
 * `--effect NAME[:VARIANT]` — an effect
 * `--story KEY` — a story
+* `--map KEY --map-script "STEP; STEP"` — a map; the steps are in the README.
+  `measure 200` and `drag 200` print how long frames take. Add `--data FOLDER`
+  with a copy of `data` if a step changes something
 * `--stage question|new-panel|shortcuts|add-behaviour|search=TEXT` — a
   dialog, a menu or a search that is open
 
@@ -42,3 +126,8 @@ effect once, without a window, and stops.
 `viewer.rs` is the smallest workspace and the one to copy. A workspace
 gives the shell its toolbar, its sides, its middle, its commands and its
 marks; `main.rs` has one arm for each in `panels()`.
+
+### The small pictures of map components
+
+They are made once and kept in `.editor/components`, which is not checked in.
+Delete the folder if one looks out of date.

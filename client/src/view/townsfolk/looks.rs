@@ -11,7 +11,7 @@ use protocol::{ActivityId, PersonId};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
-use crate::assets::Reader;
+use assets::Reader;
 
 /// The clip of everybody who does nothing in particular.
 pub const IDLE: &str = "idle";

@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "3c451c56-827a-4f76-944a-38b13dbbe3a7",
+  "kind": "map",
+  "name": "scarecrow",
+  "category": "market",
+  "model": "models/scarecrow.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "cylinder", "center": [0, 0], "radius": 0.15, "height": 2.05 }
+  ],
+  "bare": [[-0.814, -0.231], [0.811, 0.227]]
+}

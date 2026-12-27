@@ -1,0 +1,9 @@
+{
+  "component": 1,
+  "id": "13de991b-316a-4fc6-be28-ec4aa2dfbaec",
+  "kind": "map",
+  "name": "sign_bracket",
+  "category": "market",
+  "model": "models/sign_bracket.glb",
+  "mount": "wall"
+}

@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "7adff29f-4ac8-4bd0-8440-93bd2a878a0b",
+  "kind": "map",
+  "name": "row_cabbages",
+  "category": "plants",
+  "model": "models/row_cabbages.glb",
+  "mount": "ground",
+  "sway": [0, 0.01, 0],
+  "marks": [
+    { "key": "work", "kind": "work", "at": [-1.3, 1.5], "yaw": 180 }
+  ]
+}

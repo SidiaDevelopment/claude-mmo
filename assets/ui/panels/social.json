@@ -55,7 +55,8 @@
             28.0
           ],
           "type": "instance",
-          "component": "close_button",
+          "component": "d443de53-4f5b-44d8-971c-c03030f506ef",
+          "component_name": "close_button",
           "set": {
             "button.hint": "Close (O)"
           }
@@ -86,7 +87,8 @@
             30.0
           ],
           "type": "instance",
-          "component": "button",
+          "component": "6da1f273-6101-473b-a98d-0932b1168a1c",
+          "component_name": "button",
           "set": {
             "button.selected": "tab.friends",
             "button/label.text": "Friends"
@@ -104,7 +106,8 @@
             30.0
           ],
           "type": "instance",
-          "component": "button",
+          "component": "6da1f273-6101-473b-a98d-0932b1168a1c",
+          "component_name": "button",
           "set": {
             "button.selected": "tab.party",
             "button/label.text": "Party"
@@ -122,7 +125,8 @@
             30.0
           ],
           "type": "instance",
-          "component": "button",
+          "component": "6da1f273-6101-473b-a98d-0932b1168a1c",
+          "component_name": "button",
           "set": {
             "button.selected": "tab.guild",
             "button/label.text": "Guild"

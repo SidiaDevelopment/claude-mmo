@@ -1,0 +1,13 @@
+{
+  "component": 1,
+  "id": "fb695b8f-389d-4fb8-a21f-59bc7e0bccd6",
+  "kind": "map",
+  "name": "crates_a",
+  "category": "market",
+  "model": "models/crates_a.glb",
+  "mount": "ground",
+  "solid": [
+    { "shape": "box", "center": [0.333, 0.045], "half": [0.754, 0.382], "height": 0.921 }
+  ],
+  "bare": [[-0.361, -0.277], [1.027, 0.367]]
+}

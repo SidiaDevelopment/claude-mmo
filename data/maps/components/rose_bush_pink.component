@@ -1,0 +1,10 @@
+{
+  "component": 1,
+  "id": "068a0ebd-6f82-46a0-8c73-d5ace041d8bb",
+  "kind": "map",
+  "name": "rose_bush_pink",
+  "category": "plants",
+  "model": "models/rose_bush_pink.glb",
+  "mount": "ground",
+  "sway": [0.25, 0.015, 0]
+}

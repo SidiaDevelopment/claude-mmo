@@ -6,7 +6,6 @@ NAME is a model, `back:NAME` for its other side, `slope:NAME` on a hill, `lineup
 rows with a figure of 1.8 m, or `all`.
 """
 
-import json
 import math
 import os
 import sys
@@ -20,8 +19,14 @@ from mathutils import Vector  # noqa: E402
 import preview  # noqa: E402
 import town_buildings  # noqa: E402
 
-with open(town_buildings.JSON, encoding="utf-8") as f:
-    NOTES = json.load(f)["models"]
+NOTES = town_buildings.notes()
+
+
+def wide(name):
+    outline = NOTES[name]["outline"]
+    return outline["max"][0] - outline["min"][0]
+
+
 SMALL = {"gravestone_round", "gravestone_cross", "gravestone_slab"}
 
 
@@ -68,7 +73,7 @@ def water(z, low, high, across="y"):
 
 def land(name):
     """The ground a model is made for. Returns False for flat ground."""
-    size = NOTES[name]["size"]
+    deep = NOTES[name]["outline"]["max"][1] - NOTES[name]["outline"]["min"][1]
     if name.startswith("bridge"):
         end, foot = (4.6, 3.2) if name == "bridge_stone" else (3.75, 2.4)
         terrain([(-300, 0), (-end, 0), (-foot, -1.9), (foot, -1.9), (end, 0), (300, 0)])
@@ -79,8 +84,8 @@ def land(name):
     elif name.startswith("terrace_wall"):
         terrain([(-300, 0), (0.0, 0), (0.02, 1.98), (300, 1.98)], "x")
     elif name.startswith("stairs"):
-        half = size[1] / 2
-        terrain([(-300, 0), (-half, 0), (half, size[1] / 2 - 0.02), (300, size[1] / 2 - 0.02)], "x")
+        half = deep / 2
+        terrain([(-300, 0), (-half, 0), (half, half - 0.02), (300, half - 0.02)], "x")
     else:
         return False
     return True
@@ -102,7 +107,7 @@ def single(folder, name):
         sails(model)
     sloping = name.startswith("slope:")
     if sloping:  # As steep as the foundations allow.
-        half = note["size"][0] / 2
+        half = wide(model) / 2
         terrain([(-300, 1.4), (-half - 4, 0.6), (half, -1.4), (half + 6, -2.0), (300, -2.0)])
     elif model != "mill_sails" and not land(model):
         preview.ground("ground_grass", preview.square(600), 5.0)
@@ -135,17 +140,17 @@ def lineup(folder):
     y = 0.0
     for row in rows:
         gap = lambda a, b: 0.0 if a.startswith("house_terrace") and b.startswith("house_terrace") or (a, b) == ("town_gate", "town_wall") else 1.6
-        total = sum(NOTES[n]["size"][0] for n in row) + sum(gap(a, b) for a, b in zip(row, row[1:]))
+        total = sum(wide(n) for n in row) + sum(gap(a, b) for a, b in zip(row, row[1:]))
         x = -total / 2
-        deep = max(NOTES[n]["footprint"]["max"][1] - NOTES[n]["footprint"]["min"][1] for n in row)
+        deep = max(NOTES[n]["outline"]["max"][1] - NOTES[n]["outline"]["min"][1] for n in row)
         figure(x - 1.2, y)
         for i, name in enumerate(row):
-            foot = NOTES[name]["footprint"]
+            foot = NOTES[name]["outline"]
             # The fronts of a row stand in one line; bridges lie on the ground.
             z = 1.7 if name.startswith("bridge") else 0.0
             preview.put(name, x - foot["min"][0], y + foot["max"][1], z=z)
             sails(name, x - foot["min"][0], y + foot["max"][1], z)
-            x += NOTES[name]["size"][0] + (gap(name, row[i + 1]) if i + 1 < len(row) else 0)
+            x += wide(name) + (gap(name, row[i + 1]) if i + 1 < len(row) else 0)
         if row is rows[0]:
             figure(0.0, y - 1.5)
         y -= {0: 17, 1: 17, 2: 13, 3: 0}[rows.index(row)]

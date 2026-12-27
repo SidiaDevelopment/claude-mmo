@@ -24,7 +24,7 @@ eye 3 9.50 -7 -6 6.50 -17 60
 wait 0.5
 screenshot ${out}/03-square-day.png
 
-eye -6.3 6.40 -19.6 -7.2 5.80 -17.6 45
+eye -6.3 6.40 -19.6 -6.1 5.80 -17.7 45
 wait 0.5
 screenshot ${out}/03-cat.png
 

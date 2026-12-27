@@ -7,7 +7,6 @@ SHEET is one of SHEETS, `street` or `street_square` (a small dressed corner) or
 glTF files and lit like the game's.
 """
 
-import json
 import math
 import os
 import random
@@ -24,8 +23,7 @@ import preview  # noqa: E402
 import props  # noqa: E402
 from preview import disc, ground, load, put, reset, shoot, square  # noqa: E402
 
-with open(props.LIST, encoding="utf-8") as f:
-    MODELS = {e["name"]: e for e in json.load(f)["models"]}
+MODELS = props.described()
 
 
 def of(category, *starts, but=()):
