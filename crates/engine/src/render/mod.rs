@@ -77,7 +77,7 @@ pub use effect_picture::EffectPicture;
 pub use gpu::GraphicsInterface;
 pub(crate) use grass::GrassList;
 pub use grass::{Grass, GrassPatch};
-pub use mesh::{AnimatedModel, Mesh};
+pub use mesh::{AnimatedModel, Mesh, Uploads};
 pub use stats::{CpuTimes, GpuTimes, GpuTiming, PassStats, PostTimes, RenderStats};
 pub(crate) use texture::decode_ahead;
 
@@ -207,7 +207,7 @@ pub(crate) struct Renderer {
     stats: RenderStats,
     detailed: bool,
     timer: GpuTimer,
-    uploader: Uploader,
+    uploader: Arc<Uploader>,
     /// Bytes of each texture of the UI.
     ui_textures: HashMap<egui::TextureId, u64>,
     presented: bool,
@@ -224,7 +224,7 @@ impl Renderer {
     ) -> Result<Self, EngineError> {
         let (gpu, surface) = Gpu::new(window, vsync, interface)?;
         let targets = Targets::new(&gpu.device, surface.size());
-        let uploader = Uploader::new(&gpu.device, &gpu.queue);
+        let uploader = Arc::new(Uploader::new(&gpu.device, &gpu.queue));
         let mesh_pass = MeshPass::new(&gpu.device, &gpu.queue, &uploader.textures);
         let post = Post::new(&gpu.device);
         let egui = egui_wgpu::Renderer::new(
@@ -286,6 +286,10 @@ impl Renderer {
         data: &AnimatedModelData,
     ) -> Result<AnimatedModel, ModelError> {
         AnimatedModel::upload(&self.uploader, data)
+    }
+
+    pub fn uploads(&self) -> Uploads {
+        Uploads(self.uploader.clone())
     }
 
     /// Makes on threads what skies, water and rain need when they are first drawn.

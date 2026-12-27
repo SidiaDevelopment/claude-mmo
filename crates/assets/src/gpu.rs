@@ -1,7 +1,7 @@
-//! Loading on another thread. Only the thread of the window can put something
-//! on the graphics card, so a thread that loads asks it to and waits; the
-//! window serves what is asked for a few milliseconds in every frame, and goes
-//! on drawing in between.
+//! Loading on another thread. It asks the window before it puts something on the
+//! graphics card, and waits; the window serves what is asked for a few milliseconds
+//! in every frame, and goes on drawing in between. Meshes and their textures are then
+//! made by the thread itself, everything else by the window.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::anyhow;
 use engine::{
     AnimatedModel, AnimatedModelData, Context, Grass, GrassPatch, GrassPlant, GrassStyle, Mesh,
-    MeshData, ModelError,
+    MeshData, ModelError, Uploads,
 };
 
 type Job = Box<dyn FnOnce(&Context) + Send>;
@@ -66,8 +66,7 @@ impl Maker for Context {
 
 impl Maker for Gpu {
     fn create_animated_model(&self, data: &AnimatedModelData) -> Result<AnimatedModel, ModelError> {
-        let data = data.clone();
-        self.ask(move |ctx| ctx.create_animated_model(&data))
+        self.uploads()?.create_animated_model(data)
     }
 
     fn tell(&self, progress: Progress) {
@@ -112,10 +111,15 @@ impl Gpu {
         answer.recv().map_err(|_| gone())?
     }
 
+    /// Meshes are made on this thread. Each still waits for its turn in a frame, so that
+    /// not all of them come at once, and so that a loading that was given up ends.
+    fn uploads(&self) -> Result<Uploads, ModelError> {
+        self.ask(|ctx| Ok(ctx.uploads()))
+    }
+
     /// As [`Context::create_mesh`].
     pub fn create_mesh(&self, data: &MeshData) -> Result<Mesh, ModelError> {
-        let data = data.clone();
-        self.ask(move |ctx| ctx.create_mesh(&data))
+        self.uploads()?.create_mesh(data)
     }
 
     /// As [`Context::create_grass`].

@@ -87,6 +87,27 @@ pub(super) struct Uploader {
     pub textures: Textures,
 }
 
+/// Puts meshes on the graphics device from any thread; see [`Context::uploads`].
+///
+/// [`Context::uploads`]: crate::Context::uploads
+#[derive(Clone)]
+pub struct Uploads(pub(super) Arc<Uploader>);
+
+impl Uploads {
+    /// As [`Context::create_mesh`](crate::Context::create_mesh).
+    pub fn create_mesh(&self, data: &MeshData) -> Result<Mesh, ModelError> {
+        Mesh::upload(&self.0, data, None)
+    }
+
+    /// As [`Context::create_animated_model`](crate::Context::create_animated_model).
+    pub fn create_animated_model(
+        &self,
+        data: &AnimatedModelData,
+    ) -> Result<AnimatedModel, ModelError> {
+        AnimatedModel::upload(&self.0, data)
+    }
+}
+
 impl Uploader {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         Self {

@@ -266,6 +266,12 @@ impl Context {
         self.create_animated_model(&load_animated_gltf(path)?)
     }
 
+    /// For a thread that loads: a mesh is prepared for longer than it is uploaded, the more
+    /// so the first time, when its textures are compressed.
+    pub fn uploads(&self) -> crate::Uploads {
+        self.renderer.uploads()
+    }
+
     /// Water, clouds and rain need something that is only made when they are first drawn,
     /// which takes some tenths of a second altogether. This has it made on threads now, for
     /// whoever will show a landscape in a moment and must not stop for it. `water`: how it

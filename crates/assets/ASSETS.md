@@ -32,7 +32,8 @@ the log then ("399 files in use, ...").
 
 ## Loading on another thread
 
-Only the thread of the window may put something on the graphics card.
+A thread asks the window before it puts something on the graphics card, and then
+makes meshes and their textures itself; grass is made by the window.
 `assets::load(|gpu| ...)` runs a closure on a thread of its own; `gpu` has
 `create_mesh`, `create_grass` and `create_grass_patch` like the engine's
 `Context`, and each waits until the window has done it. The window calls
