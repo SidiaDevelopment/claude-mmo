@@ -1,7 +1,27 @@
 {
+  "bundles": [
+    { "name": "interface", "about": "Screens, panels, components and images of the interface." },
+    { "name": "effects", "about": "The effects and their pictures." },
+    { "name": "sounds", "about": "Every sound." },
+    { "name": "world", "about": "What maps are built of: buildings, props, plants, the ground and its pictures, the light of each map." },
+    {
+      "name": "characters",
+      "about": "Who moves: the player, monsters, animals, townsfolk, and what they hold or carry.",
+      "files": [
+        "models/player.glb", "models/merchant.glb", "models/bandit.glb", "models/boar.glb",
+        "models/wolf.glb", "models/cat.glb", "models/folk_*", "models/load_*", "models/tool_*",
+        "models/sword.glb", "models/saber.glb", "models/fang_blade.glb", "models/townsfolk.toml",
+        "models/textures/char_*", "models/textures/animal_*", "models/textures/folk_*",
+        "models/textures/load_*", "models/textures/tool_*", "models/textures/weapon_*"
+      ]
+    }
+  ],
   "folders": [
     { "folder": "", "texture": { "max_size": 2048 } },
-    { "folder": "ui", "texture": { "compress": false, "mipmaps": false, "wrap": "clamp" } },
-    { "folder": "vfx", "texture": { "max_size": 1024 } }
+    { "folder": "ui", "bundle": "interface", "texture": { "compress": false, "mipmaps": false, "wrap": "clamp" } },
+    { "folder": "vfx", "bundle": "effects", "texture": { "max_size": 1024 } },
+    { "folder": "sounds", "bundle": "sounds" },
+    { "folder": "models", "bundle": "world" },
+    { "folder": "lightmaps", "bundle": "world" }
   ]
 }
