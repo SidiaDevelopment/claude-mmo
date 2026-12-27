@@ -69,7 +69,7 @@ impl EffectPicture {
         memory: &Arc<Memory>,
         (width, height): (u32, u32),
         rgba: &[u8],
-        how: TextureImport,
+        (how, from): (TextureImport, Option<&Path>),
     ) -> Result<Self, ModelError> {
         let expected = u64::from(width) * u64::from(height) * 4;
         let most = device.limits().max_texture_dimension_2d;
@@ -95,7 +95,9 @@ impl EffectPicture {
             Some(cache) => {
                 let mut hasher = DefaultHasher::new();
                 ("effect", width, height, rgba, how.mipmaps).hash(&mut hasher);
-                Mips::imported(&cache, hasher.finish(), true, make)
+                let key = hasher.finish();
+                import::came_from(&cache, &import::kept_name(key), from);
+                Mips::imported(&cache, key, true, make)
             }
             None => make(),
         };
@@ -204,7 +206,14 @@ mod tests {
         let memory = Arc::new(Memory::default());
         let how = TextureImport::default();
         let upload = |size: (u32, u32), bytes: usize| {
-            EffectPicture::upload(&device, &queue, &memory, size, &vec![200; bytes], how)
+            EffectPicture::upload(
+                &device,
+                &queue,
+                &memory,
+                size,
+                &vec![200; bytes],
+                (how, None),
+            )
         };
         let picture = upload((8, 4), 8 * 4 * 4).unwrap();
         assert_eq!(picture.size(), (8, 4));

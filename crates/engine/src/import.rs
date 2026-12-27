@@ -385,19 +385,22 @@ fn sweep(cache: &Path) -> usize {
     removed
 }
 
-/// The file in the folder of the import that says where each kept file came
-/// from: a line for each, its name (`textures/<number>.tex`), a tab and the
-/// file of the asset. A name may be there several times; the last line counts.
-/// `crates/bundle` reads it, to pack what was imported with its asset.
+/// The file in the folder of the import that lists the kept files that are in
+/// use, and where each came from: a line for each, its name
+/// (`textures/<number>.tex`), a tab and the file of the asset, or `-` for what
+/// is of no file (made by the game). A name may be there several times; the
+/// last line counts. `crates/bundle` reads it: it packs what was imported with
+/// its asset, and leaves out what is not listed.
 pub const SOURCES: &str = "sources.txt";
 
 /// What [`came_from`] has said in this run or found said before, by folder.
-static CAME_FROM: LazyLock<Mutex<HashMap<PathBuf, HashMap<String, PathBuf>>>> =
-    LazyLock::new(Mutex::default);
+type Sources = HashMap<String, Option<PathBuf>>;
+static CAME_FROM: LazyLock<Mutex<HashMap<PathBuf, Sources>>> = LazyLock::new(Mutex::default);
 
 /// Notes that the kept file `name` (from the folder of the import, with `/`)
-/// is made from the asset `source`. Written only when it is news.
-pub(crate) fn came_from(cache: &Path, name: &str, source: &Path) {
+/// is in use, and made from the asset `source` if it is of one. Written only
+/// when it is news; that it is of no file is no news about one that has one.
+pub(crate) fn came_from(cache: &Path, name: &str, source: Option<&Path>) {
     use std::io::Write;
     if !writes() {
         return;
@@ -407,14 +410,19 @@ pub(crate) fn came_from(cache: &Path, name: &str, source: &Path) {
         let text = std::fs::read_to_string(cache.join(SOURCES)).unwrap_or_default();
         let lines = text.lines().filter_map(|line| line.split_once('\t'));
         lines
-            .map(|(name, source)| (name.to_owned(), PathBuf::from(source)))
+            .map(|(name, source)| (name.to_owned(), (source != "-").then(|| source.into())))
             .collect()
     });
-    if known.get(name).is_some_and(|said| said == source) {
-        return;
+    match (known.get(name), source) {
+        (Some(_), None) => return,
+        (Some(Some(said)), Some(source)) if said == source => return,
+        _ => {}
     }
-    known.insert(name.to_owned(), source.to_owned());
-    let line = format!("{name}\t{}\n", source.to_string_lossy().replace('\\', "/"));
+    known.insert(name.to_owned(), source.map(Path::to_owned));
+    let source = source.map_or("-".into(), |source| {
+        source.to_string_lossy().replace('\\', "/")
+    });
+    let line = format!("{name}\t{source}\n");
     let written = std::fs::create_dir_all(cache).and_then(|()| {
         let mut file = std::fs::OpenOptions::new();
         let mut file = file.create(true).append(true).open(cache.join(SOURCES))?;

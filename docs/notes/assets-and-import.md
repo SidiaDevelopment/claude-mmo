@@ -282,3 +282,12 @@ several kinds, a new character, monster or thing they hold has to be
 named in `files` of `characters` in `assets/import.json` (or get a
 `.meta` with `"bundle"`); else it lands in `world`. `mmo-bundle pack`
 prints how many files each bundle got: look at it after adding content.
+
+### Problem: a packed game starts slowly, or `mmo-bundle pack` left much out
+
+**Cause:** `pack` leaves out every prepared file that
+`.import/sources.txt` does not list, and the list only has what a run of
+the game used. A packed game makes what is missing again at every start.
+**Fix:** delete `.import/sources.txt`, run the game over all content with
+the same build (`client/scripts/maps.mmo` covers the two maps), pack
+again. Read the line `import: ... left out` that `pack` prints.

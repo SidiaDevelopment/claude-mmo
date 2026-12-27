@@ -221,13 +221,15 @@ answers from its bundles; see `crates/bundle/BUNDLES.md`.
 every picture of a model that is loaded afterwards: 1 for half the size.
 The client's option "Textures" (full, half, quarter) sets it at the start.
 
-## Where a kept file came from
+## Which kept files are in use, and where they came from
 
-`.import/sources.txt` has a line for each kept file that the engine could
-trace: its name, a tab, the file of the asset (`import::came_from`). A
-picture is traced to its file, the maps of a surface to the first of
-their pictures that is a file, a mesh to its model as long as it is that
-model unchanged (`MeshData::source`; whoever builds a new mesh from
-several loses it). `crates/bundle` reads the file to pack what was
-imported beside its asset. It is only added to, a line at a time; delete
-it with the folder.
+`.import/sources.txt` has a line for each kept file the engine read or
+made: its name, a tab, and the file of the asset or `-`
+(`import::came_from`). A picture is traced to its file, the maps of a
+surface to the first of their pictures that is a file, an effect picture
+to its file, a mesh to its model as long as it is that model unchanged
+(`MeshData::source`; whoever builds a new mesh from several loses it, and
+it is listed with `-`). `crates/bundle` reads the list: it packs what was
+imported beside its asset and leaves out what is not listed. It is only
+added to, a line at a time, so it also names what older versions of an
+asset left: delete it before a run whose list is to be packed.

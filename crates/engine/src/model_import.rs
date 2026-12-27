@@ -90,9 +90,7 @@ pub(crate) fn import(
         return make(vertices, skin, indices, parts, levels);
     };
     let key = key_of(vertices, skin, indices, parts, levels);
-    if let Some(source) = source {
-        crate::import::came_from(&cache, &name_of(key), source);
-    }
+    crate::import::came_from(&cache, &name_of(key), source);
     if let Some(kept) = kept(&cache, key, parts.len()) {
         return kept;
     }

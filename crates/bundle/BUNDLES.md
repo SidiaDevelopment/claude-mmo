@@ -38,15 +38,29 @@ A file gets its tag from the first of these that says one:
 
 **What was imported goes with its asset.** The compressed pictures and the
 prepared meshes in the folder of the import (`--with import=.import`) are
-named by numbers. The engine notes in `.import/sources.txt` which asset
-each was made from, whenever it reads or makes one, and `mmo-bundle` packs
-it into the bundle of that asset: the compressed walls of the town are in
-`world` beside their PNG. What nobody has noted stays in a bundle
-`import`: files of older versions of an asset, pictures of effects, and
-meshes that the game puts together from several models (the ground of a
-map). `sources.txt` itself is never packed. So before packing, run the
-game once over every map with the build that packs, or most of it lands
-in `import`.
+named by numbers. The engine lists in `.import/sources.txt` every one it
+reads or makes, with the asset it was made from, and `mmo-bundle` goes by
+that list:
+
+* a file made from an asset goes into the bundle of that asset: the
+  compressed walls of the town are in `world` beside their PNG;
+* a file that is in use but of no asset (what the game puts together
+  itself, like the ground of a map) goes into a bundle `import`;
+* a file that is **not listed is left out**: nobody uses it. The folder
+  of the import keeps what older versions of the assets left there, and
+  none of that is to be given out.
+
+`sources.txt` itself is never packed. A folder without one (`data`) is
+packed whole.
+
+**So, before packing a set that is given out:** delete
+`.import/sources.txt`, run the game once over everything it has (every
+map, every character, every effect) with the build that packs, then pack.
+What that run did not show is not in the set, and a packed game makes it
+again at every start, since it keeps nothing: it works, and starts
+slowly. `mmo-bundle pack` prints how many files went where and how much
+was left out. The list is only ever added to, so one that was not
+deleted still names what an older version of an asset left.
 
 A `.meta` goes where the file it is about goes. A tag that is not in the
 list is refused when packing, with the list. A file without a tag goes
@@ -172,9 +186,8 @@ it trusts (`certs/ca.pem`), which is to be compiled into the program.
 * The certificate the client trusts (`certs/ca.pem`) is a file beside the
   game.
 * The editor reads files only.
-* The folder of the import is packed as it is, with what older versions
-  of the assets left there: nothing says that a kept file is of no use
-  any more. Those files make the bundle `import` larger than it has to be.
+* Nothing checks that the run before packing showed everything. A list of
+  all assets, walked by a tool without a window, would.
 * The pictures are packed as PNG, and what was imported of them besides.
   A picture is known by the bytes of its file, so the client still reads
   each PNG once to hash it, and the first bytes for its size. The hash is

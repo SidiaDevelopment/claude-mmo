@@ -473,9 +473,7 @@ impl Textures {
         // Also what is not compressed: making it takes longer than reading it.
         let mut mips = match import::cache() {
             Some(cache) => {
-                if let Some(from) = from {
-                    import::came_from(&cache, &import::kept_name(kept), from);
-                }
+                import::came_from(&cache, &import::kept_name(kept), from);
                 Mips::imported(&cache, kept, compress, make)
             }
             None => make(),
