@@ -1028,3 +1028,185 @@ fn a_house_takes_its_garden_along() {
         assert_eq!(window.doc().things(), expected);
     }
 }
+
+fn person(window: &Window, key: &str) -> gamedata::map::file::Person {
+    let mut people = window.doc().map.people.iter();
+    people.find(|p| p.key == key).unwrap().clone()
+}
+
+fn person_item(window: &Window, key: &str) -> Item {
+    Item::Of(At::Person(person(window, key).id))
+}
+
+/// Where an hour is in the row of somebody.
+fn on_day(window: &Window, key: &str, hour: f32) -> Pos2 {
+    let bar = window.rect("day of", key);
+    pos2(bar.left() + bar.width() * hour / 24.0, bar.center().y)
+}
+
+#[test]
+fn a_day_is_changed_on_the_scale_and_with_its_fields() {
+    let mut window = Window::new("day", "town");
+    window.maps.lower = Lower::Days;
+    window.wait(2);
+    let before = person(&window, "smith");
+    // The side stays as wide as it is, or the scale would move under the mouse.
+    let bar = window.rect("day of", "smith");
+    let item = person_item(&window, "smith");
+    window.maps.doc_mut().unwrap().choose(vec![item]);
+    window.wait(6);
+    assert_eq!(window.rect("day of", "smith"), bar);
+    window.maps.doc_mut().unwrap().choose(Vec::new());
+    // The noon of the smith begins earlier.
+    window.drag(
+        on_day(&window, "smith", 12.0),
+        on_day(&window, "smith", 11.0),
+    );
+    let after = person(&window, "smith");
+    assert_eq!((before.day[2].from, after.day[2].from), (12.0, 11.0));
+    assert_eq!(window.doc().chosen, [person_item(&window, "smith")]);
+    assert_eq!(window.maps.days.entry, Some((after.id, 2)));
+    // One step, however far it was pulled.
+    window.keys(Modifiers::COMMAND, Key::Z);
+    assert_eq!(person(&window, "smith"), before);
+    // Not beyond the next one.
+    window.drag(
+        on_day(&window, "smith", 12.0),
+        on_day(&window, "smith", 16.0),
+    );
+    assert_eq!(person(&window, "smith").day[2].from, 12.75);
+    window.keys(Modifiers::COMMAND, Key::Z);
+
+    // Another spot, clicked in the scene.
+    window.click(on_day(&window, "smith", 15.0));
+    assert_eq!(window.maps.days.entry, Some((before.id, 3)));
+    window.wait(2);
+    let spots = window.doc().map.spots.clone();
+    let spot = spots
+        .iter()
+        .find(|s| s.at.is_some() && s.key != "anvil" && s.key.starts_with("maypole"));
+    let spot = spot.or(spots.iter().find(|s| s.at.is_some())).unwrap();
+    window.look(spot.at.unwrap(), 14.0);
+    window.click(window.rect("pick for", "3").center());
+    assert!(window.maps.days.picking);
+    window.wait(2);
+    let sign = window.rect("sign", &format!("{:?}", Item::Of(At::Spot(spot.id))));
+    window.click(sign.center());
+    assert!(!window.maps.days.picking, "{}", window.maps.note);
+    assert_eq!(person(&window, "smith").day[3].spot, spot.key);
+
+    // Saved, and the server walks it.
+    window.keys(Modifiers::COMMAND, Key::S);
+    window.saved();
+    assert!(window.maps.dialog.is_none(), "{}", window.maps.note);
+    let data = GameData::load(&window.folder.path).unwrap();
+    let smith = &data.people["town"].persons["smith"];
+    assert_eq!(smith.day[3].spot, gamedata::Stay::Spot(spot.id));
+}
+
+#[test]
+fn people_are_added_copied_and_deleted() {
+    let mut window = Window::new("people", "town");
+    let known = window.doc().map.people.len();
+    window.look([0.0, 12.0], 20.0);
+    window.maps.add(acts::New::Person);
+    window.wait(2);
+    assert_eq!(window.maps.lower, Lower::Days);
+    let new = window.doc().map.people.last().unwrap().clone();
+    assert_eq!(window.doc().map.people.len(), known + 1);
+    assert_eq!((new.key.as_str(), new.day.len()), ("person", 2));
+    window.maps.duplicate();
+    let copy = window.doc().map.people.last().unwrap().clone();
+    assert_eq!(copy.key, "person_2");
+    assert_eq!(copy.day, new.day);
+    assert_ne!(copy.id, new.id);
+    window.checked();
+    let wrong = &window.maps.store.checked.as_ref().unwrap().problems;
+    assert!(!wrong.iter().any(|found| found.error), "{wrong:?}");
+    window.maps.save_open();
+    window.saved();
+    assert!(window.maps.dialog.is_none(), "{}", window.maps.note);
+    let data = GameData::load(&window.folder.path).unwrap();
+    assert_eq!(data.people["town"].persons.iter().count(), known + 2);
+
+    // Gone again, and the number is never given to another one.
+    let item = Item::Of(At::Person(copy.id));
+    window.maps.doc_mut().unwrap().choose(vec![item]);
+    window.maps.delete();
+    assert_eq!(window.doc().map.people.len(), known + 1);
+    assert!(window.doc().map.retired.people.contains(&copy.id));
+    window.maps.add(acts::New::Person);
+    assert!(window.doc().map.people.last().unwrap().id > copy.id);
+}
+
+#[test]
+fn what_a_day_cannot_be_is_said_before_saving() {
+    let mut window = Window::new("late", "town");
+    let said = |window: &mut Window, item: Item| -> Vec<Found> {
+        window.checked();
+        let all = &window.maps.store.checked.as_ref().unwrap().problems;
+        let mine = all.iter().filter(|found| found.item == Some(item));
+        mine.cloned().collect()
+    };
+    let smith = person_item(&window, "smith");
+    assert!(said(&mut window, smith).is_empty());
+    // No time for the way: the hours alone change no way, so this is known at once.
+    let change = |window: &mut Window, by: &dyn Fn(&mut gamedata::map::file::Person)| {
+        let mut one = person(window, "smith");
+        by(&mut one);
+        let changed = vec![(At::Person(one.id), edit::Entry::Person(one))];
+        window.maps.change(edit::MapEdit {
+            changed,
+            ..Default::default()
+        });
+    };
+    change(&mut window, &|one| one.day[2].from = one.day[3].from - 0.02);
+    let late = said(&mut window, smith);
+    assert!(late
+        .iter()
+        .any(|f| f.reason.contains("never arrives") && !f.error));
+    // Two entries at the same hour.
+    change(&mut window, &|one| one.day[2].from = one.day[3].from);
+    assert!(said(&mut window, smith).iter().any(|found| found.error));
+    window.maps.run(&crate::shell::Command::Undo);
+    window.maps.run(&crate::shell::Command::Undo);
+    assert!(said(&mut window, smith).is_empty());
+
+    // A spot where nobody can get to: a wall all around it.
+    let spots = window.doc().map.spots.clone();
+    let spot = spots
+        .iter()
+        .find(|s| s.key == "gate_well" || s.at.is_some());
+    let at = spot.unwrap().at.unwrap_or([0.0, 12.0]);
+    let id = window.maps.store.free_spot().unwrap();
+    let mut new = spots[0].clone();
+    (new.id, new.key, new.at) = (id, "locked".to_owned(), Some(at));
+    (new.of, new.mark, new.group) = (None, None, None);
+    new.beside.clear();
+    let mut edit = edit::add(&window.doc().map, edit::Entry::Spot(new));
+    for (x, z, half) in [
+        (-3.0, 0.0, [0.5, 4.0]),
+        (3.0, 0.0, [0.5, 4.0]),
+        (0.0, -3.0, [4.0, 0.5]),
+        (0.0, 3.0, [4.0, 0.5]),
+    ] {
+        edit.added
+            .push(edit::Entry::Wall(gamedata::map::component::Solid::Box {
+                center: [at[0] + x, at[1] + z],
+                half,
+                height: 3.0,
+                yaw: 0.0,
+                soft: false,
+            }));
+    }
+    window.maps.change(edit);
+    change(&mut window, &|one| one.day[3].spot = "locked".to_owned());
+    let locked = said(&mut window, Item::Of(At::Spot(id)));
+    assert!(
+        locked
+            .iter()
+            .any(|found| found.reason.contains("people can walk to")),
+        "{:?}",
+        window.maps.store.checked.as_ref().unwrap().problems
+    );
+}

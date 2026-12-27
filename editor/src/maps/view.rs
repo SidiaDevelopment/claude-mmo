@@ -282,16 +282,30 @@ impl Maps {
             return Vec::new();
         };
         let mut lines = Lines::new(lens, rect.expand(20.0));
+        let mut show = self.show;
+        // What is looked for has to be seen.
+        show.spots |= self.is_picking();
         let view = overlay::View {
             store: &self.store,
             map: &doc.map,
             stage,
-            show: &self.show,
+            show: &show,
             chosen: &doc.chosen,
-            ways: doc.draft.ways.as_ref(),
+            walkers: self.store.walkers(doc.key()),
+            folk: if self.lower == super::Lower::Days {
+                self.folk()
+            } else {
+                Vec::new()
+            },
             grid: self.snap.grid,
         };
         let icons = view.draw(&mut lines);
+        #[cfg(test)]
+        for icon in &icons {
+            let at = Rect::from_center_size(pos2(icon.at.x, icon.at.y), egui::Vec2::ZERO);
+            let id = egui::Id::unique(("sign", format!("{:?}", icon.item).as_str()));
+            painter.ctx().data_mut(|data| data.insert_temp(id, at));
+        }
         // The same object twice: once for the ground, once for its place in the window.
         let on_ground = std::mem::replace(&mut lines, Lines::new(lens, rect));
         on_ground.paint(painter);
@@ -632,6 +646,10 @@ impl Maps {
         mouse: Vec2,
         modifiers: egui::Modifiers,
     ) {
+        if self.is_picking() {
+            self.picked(nearest_icon(icons, mouse));
+            return;
+        }
         // A corner of the chosen area.
         if let Some(Grip::Point(i)) = self.over(lens, icons, mouse).grip {
             if let Some(doc) = self.doc_mut() {

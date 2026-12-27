@@ -8,6 +8,7 @@
 mod acts;
 mod brush;
 mod camera;
+mod days;
 mod doc;
 mod fresh;
 mod gizmo;
@@ -102,6 +103,7 @@ pub struct InstanceDrag(pub AssetId);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Lower {
     Components,
+    Days,
     Problems,
 }
 
@@ -175,6 +177,7 @@ pub struct Maps {
     tree: tree::Tree,
     shelf: shelf::Shelf,
     lower: Lower,
+    days: days::Days,
     inspector: inspector::State,
     dialog: Option<Dialog>,
     /// Said about the open map at the bottom.
@@ -226,6 +229,7 @@ impl Maps {
             tree: tree::Tree::default(),
             shelf: shelf::Shelf::default(),
             lower: Lower::Components,
+            days: days::Days::default(),
             inspector: inspector::State::default(),
             dialog: None,
             note: String::new(),
@@ -569,6 +573,7 @@ impl Maps {
         match &entry {
             Entry::Wall(_) => self.show.blocks = true,
             Entry::Spot(_) => self.show.spots = true,
+            Entry::Person(_) => self.lower = Lower::Days,
             Entry::Water(_) | Entry::Bridge(_) => self.show.waters = true,
             _ => {}
         }
@@ -881,8 +886,9 @@ impl Maps {
             }
         }
         let busy = self.store.keep_checked() || self.store.doing().is_some();
+        let plays = self.play(ctx.input(|input| input.stable_dt));
         let drawing = self.thumbs.as_mut().is_some_and(|t| t.collect(ctx));
-        if busy || drawing {
+        if busy || drawing || plays {
             ctx.request_repaint();
         }
         // A change ends when nothing is held or typed any more.
@@ -1077,6 +1083,9 @@ impl Maps {
     }
 
     fn escape(&mut self) {
+        if std::mem::take(&mut self.days.picking) {
+            return;
+        }
         self.ghost = None;
         if self.drag.take().is_some() {
             if let Some(doc) = self.doc_mut() {
@@ -1415,8 +1424,8 @@ impl Maps {
         }
         egui::Panel::right("map inspector")
             .resizable(true)
-            .default_size(340.0)
-            .size_range(280.0..=560.0)
+            .default_size(360.0)
+            .size_range(360.0..=560.0)
             .show(root, |ui| self.inspect(ui));
     }
 

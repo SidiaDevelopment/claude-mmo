@@ -772,11 +772,31 @@ Only a file that is no map at all does not.
 around it, in which players can walk at once. To be reached, it needs a portal
 on another map.
 
+### The days of the people
+
+"Days" below the scene shows the days of everybody on one scale of hours.
+
+* A border between two blocks is pulled to another hour, in quarters; it stops
+  before the next one. A block that is clicked is chosen, also in the
+  inspector. The right button splits the day there, or takes a part out.
+* The scale of hours sets the hour of the scene, and "Play" lets it go by.
+  Small rings with a pole show where everybody is then, also on the way.
+* The inspector has every field: the hour (typed as 7:30 or pulled), what is
+  done, the spot from a list, or "Pick" and a click on a spot in the scene;
+  also the round, where to go in the rain, and the home.
+* "Person +" (or Add) makes somebody new; Ctrl+D, Ctrl+C and Ctrl+V copy
+  people like all else. On another map a copy keeps only the parts of its day
+  whose spots were copied along.
+* A moment after a change the ways are searched beside the window, and what is
+  wrong is in the list of problems at once: a spot that nobody can get to, a
+  way that is missing, hours that are not in order (all these are refused by
+  the game or lead nowhere), a walk that takes longer than there is time, and
+  two on the same seat. Saving uses the ways that were found.
+
 ### Not yet
 
 * The ground cannot get higher or lower than the pictures of its map reach
   (`low` and `high`), and a new map has no other size than it was made with.
-* The days of people are shown but not changed, and people cannot be copied.
 * Components are chosen and placed, not changed.
 * "Play here" is missing.
 
@@ -800,7 +820,7 @@ changes something. `@FILE` instead of the steps reads them from a file.
 | `stroke PACE X,Z X,Z ...` | goes over these places with it, in PACE pictures for each metre, and prints how long they took |
 | `undo`, `redo`, `again` | `again` makes the whole picture anew |
 | `mouse X,Y` | the mouse over a point of the window |
-| `components WORDS`, `problems`, `tree WORDS`, `inspector Y` | the panels |
+| `components WORDS`, `days`, `problems`, `tree WORDS`, `inspector Y` | the panels |
 | `new-map NAME`, `make NAME` | the question; a new map without it |
 | `wait FRAMES` | |
 | `measure FRAMES`, `drag FRAMES` | turns the view, or drags what is chosen, and prints how long the frames took |
@@ -808,7 +828,7 @@ changes something. `@FILE` instead of the steps reads them from a file.
 ### In the code
 
 `editor/src/maps`: `store` (all maps, the check, saving), `doc` (one map with
-undo), `brush` (strokes on the ground), `acts` (what can be done to what is chosen), `fresh` (a new map),
+undo), `brush` (strokes on the ground), `days` (the people), `acts` (what can be done to what is chosen), `fresh` (a new map),
 `stage` (the scene and where things are in it), `camera`, `gizmo` (handles),
 `shapes`, `lines` and `overlay` (what is drawn over the scene), `view` (the
 mouse), `tree`, `shelf` and `thumbs` (the components and their pictures),

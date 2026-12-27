@@ -6,15 +6,16 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use gamedata::map::component::{Components, MarkKind, Solid};
 use gamedata::map::edit::{self, tidy, tidy_degrees, Entry, MapEdit, Unfit};
 use gamedata::map::file::{
-    Area, Bridge, MapFile, Npc, Object, Portal, Spawner, Spot, Thing, Water,
+    Area, Bridge, Home, Hour, MapFile, Npc, Object, Person, Portal, Spawner, Spot, Thing, Water,
 };
 use gamedata::map::groups::{Copies, Group};
 use gamedata::map::painted::Painted;
 use gamedata::map::place::{place, Placed};
 use gamedata::map::problem::At;
-use gamedata::{Pose, Shape};
-use ids::{AreaId, Id, ObjectId, SpotId};
+use gamedata::{PersonKind, Pose, Shape};
+use ids::{AreaId, Id, ObjectId, PersonId, SpotId};
 
+use super::days;
 use super::doc::Item;
 use super::names;
 use super::shapes::{self, Place};
@@ -31,6 +32,7 @@ pub enum New {
     Npc,
     Object,
     Spot,
+    Person,
     BoxWall,
     RoundWall,
     Stream,
@@ -39,10 +41,11 @@ pub enum New {
 }
 
 impl New {
-    pub const ALL: [(Self, &'static str, &'static str); 12] = [
+    pub const ALL: [(Self, &'static str, &'static str); 13] = [
         (Self::Circle, "Area, a circle", "circle"),
         (Self::Outline, "Area, an outline", "outline"),
         (Self::Spot, "Spot", "spot"),
+        (Self::Person, "Person", "person"),
         (Self::Npc, "NPC", "npc"),
         (Self::Spawner, "Monsters", "monsters"),
         (Self::Portal, "Portal", "portal"),
@@ -136,6 +139,46 @@ pub fn new_entry(store: &Store, map: &MapFile, what: New, at: Place, height: f32
                 doing: data.activities.iter().next()?.key.clone(),
             })
         }
+        New::Person => {
+            let id = store.free_person()?;
+            let game = &data.game.townsfolk;
+            let doing = |id| data.activities.get(id).map(|a| a.key.clone());
+            let far = |spot: &&Spot| {
+                let to = spot.at.unwrap_or([f32::MAX; 2]);
+                (to[0] - at[0]).hypot(to[1] - at[1])
+            };
+            let near = map.spots.iter().min_by(|a, b| far(a).total_cmp(&far(b)));
+            let mut day = vec![Hour {
+                from: 21.0,
+                spot: days::HOME.to_owned(),
+                doing: doing(game.indoors)?,
+            }];
+            if let Some(spot) = near {
+                let hour = Hour {
+                    from: 7.0,
+                    spot: spot.key.clone(),
+                    doing: spot.doing.clone(),
+                };
+                day.insert(0, hour);
+            }
+            Entry::Person(Person {
+                id,
+                key: store.free_key(At::Person(id), "person"),
+                name: "Somebody new".to_owned(),
+                role: "townsperson".to_owned(),
+                kind: PersonKind::Person,
+                home: Some(Home {
+                    at: Some(at),
+                    of: None,
+                    mark: None,
+                }),
+                day,
+                round: Vec::new(),
+                rain: None,
+                storm_at_night: None,
+                carries: None,
+            })
+        }
         New::BoxWall => Entry::Wall(Solid::Box {
             center: at,
             half: [2.0, 0.5],
@@ -211,10 +254,10 @@ pub struct Clip {
 }
 
 impl Clip {
-    /// People and the place where players appear cannot be copied.
+    /// The place where players appear cannot be copied.
     pub fn of(map: &MapFile, items: &[Item]) -> Option<Self> {
         let entries = items.iter().filter_map(|item| match item {
-            Item::Of(At::Person(_)) | Item::Spawn => None,
+            Item::Spawn => None,
             Item::Of(at) => map.entry(*at),
         });
         let entries: Vec<Entry> = entries.collect();
@@ -243,6 +286,13 @@ impl Clip {
         let mut areas = store.free_area();
         let mut objects = store.free_object();
         let mut spots = store.free_spot();
+        let mut people = store.free_person();
+        // Copied people go to the copies of the spots that were copied with them.
+        let mut goes_to: HashMap<String, String> = HashMap::new();
+        if self.map == map.key {
+            goes_to.extend(map.spots.iter().map(|s| (s.key.clone(), s.key.clone())));
+        }
+        goes_to.insert(days::HOME.to_owned(), days::HOME.to_owned());
         let mut keys = HashSet::new();
         let mut key = |at: At, old: &str| {
             let mut key = store.free_key(at, old);
@@ -255,7 +305,9 @@ impl Clip {
             key
         };
         let mut added = Vec::new();
-        for entry in &self.entries {
+        let is_person = |entry: &&Entry| matches!(entry, Entry::Person(_));
+        let others = self.entries.iter().filter(|entry| !is_person(entry));
+        for entry in others.chain(self.entries.iter().filter(is_person)) {
             let mut entry = entry.clone();
             shapes::move_entry(&mut entry, by);
             // What belongs to an instance goes with a copy of that instance, or stays with
@@ -292,10 +344,33 @@ impl Clip {
                     e.group = group.map(|group| groups.number(group));
                     follow(&mut e.of)
                         && give(&mut spots, &mut e.id, |id: SpotId| {
-                            e.key = key(At::Spot(id), &e.key);
+                            let new = key(At::Spot(id), &e.key);
+                            goes_to.insert(std::mem::replace(&mut e.key, new.clone()), new);
                         })
                 }
-                Entry::Person(_) => false,
+                Entry::Person(e) => {
+                    let lives = e.home.as_mut().is_none_or(|home| follow(&mut home.of));
+                    // What is not on this map is no part of the day any more.
+                    let there = |spot: &mut String| match goes_to.get(spot) {
+                        Some(key) => {
+                            spot.clone_from(key);
+                            true
+                        }
+                        None => false,
+                    };
+                    e.day.retain_mut(|hour| there(&mut hour.spot));
+                    e.round.retain_mut(|spot| there(spot));
+                    for shelter in [&mut e.rain, &mut e.storm_at_night] {
+                        if shelter.as_mut().is_some_and(|spot| !there(spot)) {
+                            *shelter = None;
+                        }
+                    }
+                    lives
+                        && !e.day.is_empty()
+                        && give(&mut people, &mut e.id, |id: PersonId| {
+                            e.key = key(At::Person(id), &e.key);
+                        })
+                }
                 _ => true,
             };
             if fits {

@@ -107,9 +107,10 @@ impl Maps {
         let errors = problems.iter().filter(|found| found.error).count();
         let warnings = problems.len() - errors;
         ui.horizontal(|ui| {
-            for tab in [Lower::Components, Lower::Problems] {
+            for tab in [Lower::Components, Lower::Days, Lower::Problems] {
                 let words = match tab {
                     Lower::Components => RichText::new("Components"),
+                    Lower::Days => RichText::new("Days"),
                     Lower::Problems if errors > 0 => {
                         RichText::new(format!("Problems  {errors}")).color(crate::shell::BAD)
                     }
@@ -122,6 +123,9 @@ impl Maps {
                 if ui.add(button.min_size(vec2(96.0, 24.0))).clicked() {
                     self.lower = tab;
                 }
+            }
+            if self.lower == Lower::Days {
+                self.days_bar(ui);
             }
             if self.lower == Lower::Components {
                 ui.add_space(12.0);
@@ -140,6 +144,7 @@ impl Maps {
         ui.separator();
         match self.lower {
             Lower::Components => self.components(ui),
+            Lower::Days => self.days_panel(ui),
             Lower::Problems => self.problems(ui),
         }
     }

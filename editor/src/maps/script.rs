@@ -67,6 +67,7 @@ enum Act {
     Mouse(Pos2),
     Components(String),
     Problems,
+    Days,
     Tree(String),
     Inspector(f32),
     Save,
@@ -192,6 +193,7 @@ impl Act {
             }
             "components" => Self::Components(rest.join(" ")),
             "problems" => Self::Problems,
+            "days" => Self::Days,
             "tree" => Self::Tree(rest.join(" ")),
             "inspector" => Self::Inspector(numbers::<1>(rest)?[0]),
             "save" => Self::Save,
@@ -405,6 +407,7 @@ impl Maps {
                 }
             }
             Act::Problems => self.lower = Lower::Problems,
+            Act::Days => self.lower = Lower::Days,
             Act::Tree(search) => self.tree.search_for(&search),
             Act::Inspector(to) => self.inspector.scrolled = Some(to),
             Act::Save => self.run(&Command::Save),

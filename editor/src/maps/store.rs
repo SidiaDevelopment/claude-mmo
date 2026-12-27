@@ -1,23 +1,24 @@
 //! All maps of the game with what they are checked against: reading, checking and saving
 //! them. The checks and the search for ways run beside the window.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use gamedata::map::component::Components;
+use gamedata::map::days;
 use gamedata::map::edit::next_id;
 use gamedata::map::file::MapFile;
 use gamedata::map::pictures::Pictures;
-use gamedata::map::problem::At;
+use gamedata::map::problem::{At, Problem};
 use gamedata::map::resolve::RetiredIds;
 use gamedata::map::ways::{fingerprint, Ways};
 use gamedata::map::{Draft, MapFiles};
 use gamedata::StoryFiles;
 use gamedata::{GameData, MapDef, People, Registry};
-use ids::{AreaId, Id, MapId, ObjectId, SpotId};
+use ids::{AreaId, Id, MapId, ObjectId, PersonId, SpotId};
 
 use super::doc::{Doc, Item};
 
@@ -47,10 +48,24 @@ pub struct Found {
     pub error: bool,
 }
 
+/// The ways that were found for a state of a map without writing them, to know whether
+/// everybody gets everywhere.
+pub struct Searched {
+    fingerprint: String,
+    ways: Ways,
+    /// All of them, also those that are only warnings.
+    problems: Vec<Found>,
+    took: Duration,
+}
+
+/// The last ones of each map, by its key.
+type AllSearched = HashMap<String, Arc<Searched>>;
+
 /// All maps as they are at a moment.
 pub struct Subject {
     base: Arc<Base>,
     drafts: Vec<Draft>,
+    searched: AllSearched,
     /// The sum of the revisions, to know which changes were looked at.
     revision: u64,
 }
@@ -60,6 +75,8 @@ pub struct Checked {
     pub problems: Vec<Found>,
     /// The maps whose people have ways that were found for another state of it.
     pub stale: BTreeSet<String>,
+    /// Those of them whose ways were not even searched yet, and for which state.
+    unknown: BTreeMap<String, String>,
     people: Registry<People>,
     maps: Registry<MapDef>,
 }
@@ -90,6 +107,27 @@ fn plain(reason: &str) -> String {
     plain
 }
 
+fn found(problem: Problem) -> Found {
+    Found {
+        map: problem.map,
+        item: Some(Item::Of(problem.at)),
+        reason: plain(&problem.reason),
+        error: !problem.is_warning,
+    }
+}
+
+/// Finds the ways of everybody on a map.
+fn search(map: &MapDef, people: &People) -> Searched {
+    let start = Instant::now();
+    let (ways, problems) = collision::ways::find(map, people);
+    Searched {
+        fingerprint: ways.fingerprint.clone(),
+        ways,
+        problems: problems.into_iter().map(found).collect(),
+        took: start.elapsed(),
+    }
+}
+
 impl Subject {
     fn files(&self) -> MapFiles {
         MapFiles {
@@ -101,13 +139,7 @@ impl Subject {
     pub fn check(&self) -> Checked {
         let base = &self.base;
         let resolved = base.data.check_maps(&self.files(), &base.retired);
-        let problems = resolved.problems.into_iter().map(|problem| Found {
-            map: problem.map,
-            item: Some(Item::Of(problem.at)),
-            reason: plain(&problem.reason),
-            error: !problem.is_warning,
-        });
-        let mut problems: Vec<Found> = problems.collect();
+        let mut problems: Vec<Found> = resolved.problems.into_iter().map(found).collect();
         let data = GameData {
             maps: resolved.maps,
             people: resolved.people,
@@ -123,16 +155,43 @@ impl Subject {
             reason: format!("The story {problem}"),
             error: true,
         }));
-        let stale = self.drafts.iter().filter_map(|draft| {
+        let mut stale = BTreeSet::new();
+        let mut unknown = BTreeMap::new();
+        for draft in &self.drafts {
             let key = &draft.file.key;
-            let (map, people) = data.maps.by_key(key).zip(data.people.by_key(key))?;
-            let known = draft.ways.as_ref().map(|ways| ways.fingerprint.as_str());
-            (known != Some(&fingerprint(map, people))).then(|| key.clone())
-        });
+            let Some((map, people)) = data.maps.by_key(key).zip(data.people.by_key(key)) else {
+                continue;
+            };
+            let print = fingerprint(map, people);
+            let whole = Some(Item::Of(At::Map));
+            let broken = problems
+                .iter()
+                .any(|found| found.error && found.map == *key && found.item == whole);
+            let mut ways = draft.ways.as_ref().filter(|ways| ways.fingerprint == print);
+            if ways.is_none() {
+                stale.insert(key.clone());
+                match self.searched.get(key).filter(|s| s.fingerprint == print) {
+                    Some(searched) => {
+                        problems.extend(searched.problems.iter().cloned());
+                        ways = Some(&searched.ways);
+                    }
+                    // Where the map itself is wrong nobody gets anywhere.
+                    None if broken => {}
+                    None => {
+                        unknown.insert(key.clone(), print);
+                    }
+                }
+            }
+            if let Some(ways) = ways {
+                let doubts = days::doubts(key, people, ways, &data.game);
+                problems.extend(doubts.into_iter().map(found));
+            }
+        }
         Checked {
             revision: self.revision,
             problems,
-            stale: stale.collect(),
+            stale,
+            unknown,
             people: data.people,
             maps: data.maps,
         }
@@ -192,17 +251,17 @@ impl Order {
             let lives = checked.maps.by_key(&key).zip(checked.people.by_key(&key));
             if let Some((map, people)) = lives.filter(|_| wrong.is_empty()) {
                 if checked.stale.contains(&key) {
-                    tell(format!("Finding the ways of the people of {}…", map.name));
-                    let start = Instant::now();
-                    let (found, problems) = collision::ways::find(map, people);
-                    took = Some(took.unwrap_or_default() + start.elapsed());
-                    let errors = problems.into_iter().filter(|p| !p.is_warning);
-                    wrong.extend(errors.map(|problem| Found {
-                        map: problem.map,
-                        item: Some(Item::Of(problem.at)),
-                        reason: plain(&problem.reason),
-                        error: true,
-                    }));
+                    // Mostly they were already searched while the map was changed.
+                    let known = self.after.searched.get(&key);
+                    let known = known.filter(|_| !checked.unknown.contains_key(&key));
+                    let searched = known.cloned().unwrap_or_else(|| {
+                        tell(format!("Finding the ways of the people of {}…", map.name));
+                        Arc::new(search(map, people))
+                    });
+                    took = Some(took.unwrap_or_default() + searched.took);
+                    let errors = searched.problems.iter().filter(|p| p.error);
+                    wrong.extend(errors.cloned());
+                    let found = searched.ways.clone();
                     // The game must be able to read what is written.
                     if let Err(reason) = people.clone().walk(map, &found) {
                         wrong.push(Found {
@@ -263,7 +322,12 @@ pub struct Store {
     pub docs: Vec<Doc>,
     pub checked: Option<Checked>,
     checking: Option<Receiver<Checked>>,
+    searched: AllSearched,
+    /// The ways of a map are being found, for this state of it.
+    searching: Option<(String, Receiver<Searched>)>,
     saving: Option<Saving>,
+    /// The maps are to be checked again though nobody changed them.
+    look_again: bool,
     /// When a map was last changed, and what the sum of the revisions was then.
     changed: (Instant, u64),
     stamps: Stamps,
@@ -290,7 +354,10 @@ impl Store {
             docs: Vec::new(),
             checked: None,
             checking: None,
+            searched: AllSearched::new(),
+            searching: None,
             saving: None,
+            look_again: false,
             changed: (Instant::now(), 0),
             stamps: Stamps::new(),
             looked: Instant::now(),
@@ -327,6 +394,7 @@ impl Store {
         Subject {
             base: self.base.clone(),
             drafts: self.docs.iter().map(Doc::as_draft).collect(),
+            searched: self.searched.clone(),
             revision: self.revision(),
         }
     }
@@ -363,13 +431,32 @@ impl Store {
                 Err(TryRecvError::Disconnected) => self.checking = None,
             }
         }
+        if let Some((key, searching)) = &self.searching {
+            match searching.try_recv() {
+                Ok(searched) => {
+                    self.searched.insert(key.clone(), Arc::new(searched));
+                    self.searching = None;
+                    // What was found out is part of what is wrong with the maps.
+                    self.look_again = true;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    // Not again and again.
+                    if let Some(checked) = &mut self.checked {
+                        checked.unknown.remove(key);
+                    }
+                    self.searching = None;
+                }
+            }
+        }
         let known = self.checked.as_ref().map(|checked| checked.revision);
-        if known == Some(revision) {
-            return false;
+        if known == Some(revision) && !self.look_again {
+            return self.search_ways();
         }
         if known.is_some() && self.changed.0.elapsed() < CALM {
             return true;
         }
+        self.look_again = false;
         let subject = self.now();
         let (give, take) = channel();
         std::thread::spawn(move || {
@@ -380,11 +467,66 @@ impl Store {
         true
     }
 
+    /// Finds the ways of a map that nobody knows yet, one map after the other. True while
+    /// that goes on.
+    fn search_ways(&mut self) -> bool {
+        if self.searching.is_some() {
+            return true;
+        }
+        let Some(checked) = &self.checked else {
+            return false;
+        };
+        let lives = checked.unknown.iter().find_map(|(key, _)| {
+            let lives = checked.maps.by_key(key).zip(checked.people.by_key(key));
+            lives.map(|(map, people)| (key.clone(), map.clone(), people.clone()))
+        });
+        let Some((key, map, people)) = lives else {
+            return false;
+        };
+        let (give, take) = channel();
+        std::thread::spawn(move || {
+            let _ = give.send(search(&map, &people));
+        });
+        self.searching = Some((key, take));
+        true
+    }
+
+    /// Whether the ways of a map are being found just now.
+    pub fn is_searching(&self, key: &str) -> bool {
+        self.searching.as_ref().is_some_and(|(of, _)| of == key)
+    }
+
+    /// The people of a map with the ways that were found last, which may be a moment older
+    /// than the map.
+    pub fn walkers(&self, key: &str) -> Option<(&People, &Ways)> {
+        let checked = self.checked.as_ref()?;
+        let people = checked.people.by_key(key)?;
+        let own = self.docs.get(self.by_key(key)?)?.draft.ways.as_ref();
+        let searched = self.searched.get(key).map(|searched| &searched.ways);
+        let ways = if checked.stale.contains(key) {
+            searched.or(own)
+        } else {
+            own
+        };
+        Some((people, ways?))
+    }
+
     /// The same at once.
     #[cfg(test)]
     pub fn check_now(&mut self) -> &Checked {
-        self.checking = None;
-        let checked = self.now().check();
+        (self.checking, self.searching) = (None, None);
+        let mut checked = self.now().check();
+        if !checked.unknown.is_empty() {
+            for key in checked.unknown.keys() {
+                let lives = checked.maps.by_key(key).zip(checked.people.by_key(key));
+                if let Some((map, people)) = lives {
+                    let searched = Arc::new(search(map, people));
+                    self.searched.insert(key.clone(), searched);
+                }
+            }
+            checked = self.now().check();
+        }
+        self.look_again = false;
         self.checked.insert(checked)
     }
 
@@ -403,6 +545,7 @@ impl Store {
             Subject {
                 base: self.base.clone(),
                 drafts: drafts.collect(),
+                searched: self.searched.clone(),
                 revision: 0,
             }
         };
@@ -626,6 +769,14 @@ impl Store {
         let used = self.states().flat_map(|map| {
             let gone = map.retired.spots.iter().copied();
             map.spots.iter().map(|s| s.id).chain(gone)
+        });
+        next_id(used)
+    }
+
+    pub fn free_person(&self) -> Option<PersonId> {
+        let used = self.states().flat_map(|map| {
+            let gone = map.retired.people.iter().copied();
+            map.people.iter().map(|p| p.id).chain(gone)
         });
         next_id(used)
     }

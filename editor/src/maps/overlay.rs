@@ -8,7 +8,8 @@ use gamedata::map::edit::Entry;
 use gamedata::map::file::MapFile;
 use gamedata::map::problem::At;
 use gamedata::map::ways::Ways;
-use gamedata::Obstacle;
+use gamedata::{Obstacle, People, Stay};
+use ids::PersonId;
 
 use super::acts;
 use super::doc::Item;
@@ -180,7 +181,10 @@ pub struct View<'a> {
     pub stage: &'a Stage,
     pub show: &'a Overlays,
     pub chosen: &'a [Item],
-    pub ways: Option<&'a Ways>,
+    /// The people as they were last checked, with their ways.
+    pub walkers: Option<(&'a People, &'a Ways)>,
+    /// Where everybody is at the hour that is shown, and who is on the way.
+    pub folk: Vec<(PersonId, Place, bool)>,
     /// Metres between the lines of the grid.
     pub grid: f32,
 }
@@ -242,6 +246,19 @@ impl View<'_> {
         }
         if self.show.marks {
             self.marks(lines);
+        }
+        for (person, at, walks) in &self.folk {
+            let color = of_person(person.0);
+            self.stand(
+                lines,
+                *at,
+                None,
+                0.35,
+                color,
+                if *walks { 3.5 } else { 2.0 },
+            );
+            let top = self.on(*at, 1.7);
+            lines.line(self.on(*at, ABOVE), top, 2.5, color);
         }
         let mut icons = Vec::new();
         let lens = lines.lens();
@@ -427,7 +444,7 @@ impl View<'_> {
     }
 
     fn ways(&self, lines: &mut Lines) {
-        let Some(ways) = self.ways else {
+        let Some((_, ways)) = self.walkers else {
             return;
         };
         for way in &ways.lines {
@@ -498,24 +515,49 @@ impl View<'_> {
                 }
             }
             Entry::Person(person) => {
-                // Only seen while chosen: the home, and lines to where the day goes.
-                let Some(home) = place_of(self.stage, entry) else {
-                    return;
+                // Only seen while chosen: the home, and the ways of the day.
+                let home = place_of(self.stage, entry);
+                if let Some(home) = home {
+                    self.stand(lines, home, None, 0.45, color, width);
+                }
+                let place = |key: &str| {
+                    if key == super::days::HOME {
+                        return home;
+                    }
+                    let spot = self.map.spots.iter().find(|spot| spot.key == key)?;
+                    place_of(self.stage, &Entry::Spot(spot.clone()))
                 };
-                self.stand(lines, home, None, 0.45, color, width);
-                let mut from = home;
-                for hour in &person.day {
-                    let to = if hour.spot == "home" {
-                        Some(home)
-                    } else {
-                        let spot = self.map.spots.iter().find(|spot| spot.key == hour.spot);
-                        spot.and_then(|s| place_of(self.stage, &Entry::Spot(s.clone())))
+                let known = self.walkers.and_then(|(people, ways)| {
+                    people.persons.get(person.id).map(|person| (person, ways))
+                });
+                let stay = |key: &str| {
+                    if key == super::days::HOME {
+                        return Some(Stay::Home);
+                    }
+                    let spot = self.map.spots.iter().find(|spot| spot.key == key)?;
+                    Some(Stay::Spot(spot.id))
+                };
+                let before = person.day.iter().cycle().skip(person.day.len().max(1) - 1);
+                for (last, hour) in before.zip(&person.day) {
+                    let Some((from, to)) = place(&last.spot).zip(place(&hour.spot)) else {
+                        continue;
                     };
-                    let Some(to) = to else { continue };
+                    if from == to {
+                        continue;
+                    }
+                    let way = known.and_then(|(person, ways)| {
+                        ways.between(person, stay(&last.spot)?, stay(&hour.spot)?)
+                    });
+                    if let Some(way) = way {
+                        let points = shapes::outline(&way, false, 2.0);
+                        lines.path(&self.along(&points), 2.6, color);
+                        self.stand(lines, to, None, 0.25, color, width);
+                        continue;
+                    }
+                    // Straight, as long as the way is not known.
                     let points = shapes::outline(&[from, to], false, 1.0);
                     lines.dashed(&self.along(&points), 2.0, color.gamma_multiply(0.8));
                     self.stand(lines, to, None, 0.25, color, width);
-                    from = to;
                 }
             }
             Entry::Thing(_) => {}

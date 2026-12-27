@@ -3,7 +3,7 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::RangeInclusive;
 
-use engine::egui::{self, Color32, DragValue, RichText, Ui};
+use engine::egui::{self, DragValue, RichText, Ui};
 use gamedata::map::component::{Behaviour, Solid};
 use gamedata::map::edit::{self, tidy, tidy_degrees, Entry, Head, MapEdit};
 use gamedata::map::file::{MapFile, Thing, Water};
@@ -826,6 +826,7 @@ impl Maps {
         let stage = self.stages.get(&self.open)?;
         let (store, lists) = (&self.store, &self.lists);
         let key = &mut self.inspector.key;
+        let days = &mut self.days;
         let around = super::overlay::place_of(stage, &entry).unwrap_or_default();
         match &mut entry {
             Entry::Thing(thing) => {
@@ -1024,9 +1025,10 @@ impl Maps {
                     words(ui, "Name", &mut e.name, "", &mut focus);
                     words(ui, "Does", &mut e.role, "blacksmith", &mut false);
                     key_field(ui, key, at, &e.key, wish);
+                    super::days::kind(ui, e);
+                    ui.add_space(4.0);
+                    super::days::has_home(ui, e, around.map(tidy));
                     if let Some(home) = &mut e.home {
-                        ui.add_space(4.0);
-                        ui.label("Home, where they go in at night");
                         let of = home.of.zip(home.mark.as_deref());
                         match belongs(ui, store, map, stage, of, around) {
                             Some(Some((n, mark))) => {
@@ -1043,10 +1045,7 @@ impl Maps {
                         }
                     }
                 });
-                card(ui, "Their day", |ui| {
-                    day(ui, map, e, wish);
-                    about(ui, "The day cannot be changed here yet.");
-                });
+                super::days::fields(ui, map, lists, e, days);
             }
             Entry::Water(water) => card(ui, "Water", |ui| match water {
                 Water::Stream { line, width, depth } => {
@@ -1206,31 +1205,6 @@ fn users(ui: &mut Ui, store: &Store, map: &MapFile, at: At, wish: &mut Option<Wi
             }
         }
     });
-}
-
-fn day(ui: &mut Ui, map: &MapFile, person: &gamedata::map::file::Person, wish: &mut Option<Wish>) {
-    for hour in &person.day {
-        ui.horizontal(|ui| {
-            let minutes = (hour.from * 60.0).round() as u32;
-            ui.monospace(format!("{:02}:{:02}", minutes / 60, minutes % 60));
-            let spot = map.spots.iter().find(|spot| spot.key == hour.spot);
-            match spot {
-                Some(spot) => {
-                    if ui.link(names::words(&spot.name)).clicked() {
-                        *wish = Some(Wish::Choose(Item::Of(At::Spot(spot.id))));
-                    }
-                }
-                None => {
-                    ui.label(names::words(&hour.spot));
-                }
-            }
-            ui.label(
-                RichText::new(names::words(&hour.doing))
-                    .small()
-                    .color(Color32::from_gray(150)),
-            );
-        });
-    }
 }
 
 fn other_shape(shape: &Outline) -> Outline {

@@ -8,6 +8,7 @@
 pub mod bare;
 mod check;
 pub mod component;
+pub mod days;
 pub mod edit;
 pub mod file;
 pub mod groups;
