@@ -152,3 +152,10 @@ None, &mut blob)` takes the part inside a `.glb` or a `data:` address, and
 `gltf::buffer::Data(bytes)` wraps bytes that came from anywhere (filled up
 to a multiple of four, as the crate does). `image::Data::from_source`
 wants a folder even for a picture inside the model; any path will do.
+
+### A picture of the caustics
+
+The code calls them "net of light" (`water_light.rs`), so a search for "caustic" finds
+nothing there. They need `effect water high`, `weather clear`, a high sun (`time hour 11`) and
+water 0.2 to 1.5 m deep; most of the beach is under foam. `eye -30 1.4 62 -33 -1.6 65.5 55`
+in the town shows them. The sea stands still in scripts, so waiting for less foam does not help.

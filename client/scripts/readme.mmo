@@ -1,0 +1,112 @@
+# The pictures of the town, the weather, the water and the effects in README.md,
+# offline and hidden, in 16:9:
+#   mmo-client --showcase --script client/scripts/readme.mmo --size 1600x900
+set out docs/screenshots
+overall_timeout 300
+timeout 60
+
+login showcase showcase1
+character Mira
+enter
+expect map town
+panel none
+interface off
+effect view_distance far
+effect clouds high
+effect shadows high
+effect lighting high
+effect water high
+effect rain high
+effect grass high
+effect ambient_occlusion high
+effect light_shadows 32
+cue players_gone
+# Behind a house, where no picture looks.
+walk_to -37.3 -80.8
+
+# --- The town
+weather fair
+time hour 10
+cue townsfolk 10
+eye 40 26 66 0 5 0 50
+wait 3
+screenshot ${out}/town.png
+eye 34 9 -48 28 5 -10 55
+wait 2
+screenshot ${out}/town-stream.png
+time hour 12.3
+cue townsfolk 13
+cue townsfolk_put baker sell_bread
+cue townsfolk_put greengrocer sell_vegetables
+cue townsfolk_put weaver sell_cloth
+cue townsfolk_put fishwife sell_fish
+cue townsfolk_put beekeeper fountain_bench 0
+cue townsfolk_put herbalist fountain_bench 1
+eye 13.4 7.7 -17 5 6.3 -20.5 55
+wait 3
+screenshot ${out}/town-market.png
+time hour 20.6
+cue townsfolk 20
+eye 11.8 7.3 -28.6 18 6.6 -33.2 55
+wait 3
+screenshot ${out}/town-evening.png
+
+# --- The water. The net of light needs the sun and `effect water high`.
+weather clear
+time hour 12.3
+cue townsfolk 13
+eye 40 12 40 10 -1 58 55
+wait 2
+screenshot ${out}/water.png
+time hour 11
+eye -30 1.4 62 -33 -1.6 65.5 55
+wait 2
+screenshot ${out}/water-caustics.png
+eye 20 0.6 70 14 -0.4 66 60
+wait 2
+screenshot ${out}/water-boat.png
+
+# --- The weather, twice from where town.png was taken
+time hour 15
+weather mist
+eye 40 26 66 0 5 0 50
+wait 3
+screenshot ${out}/weather-mist.png
+weather heavy_rain
+wait 3
+screenshot ${out}/weather-rain.png
+time hour 16.8
+cue townsfolk 15
+eye 10 7.7 -9 -5 6.5 -19 55
+wait 3
+screenshot ${out}/weather-market.png
+time hour 18.4
+weather thunderstorm
+weather_time 10
+cue townsfolk_gone
+eye 26 3.1 42 8 5 57 58
+wait 3
+lightning 3500 289 0.05
+wait 0.4
+screenshot ${out}/weather-storm.png
+no_lightning
+eye off
+
+# --- The effects
+weather fair
+weather_time running
+time hour 19.3
+# From the harbour side, to be seen from behind.
+walk_to 5.5 -5.5
+walk_to 3 -9.5
+camera 215 14 7
+wait 1
+vfx holy_wave
+# Later the light swallows whoever casts it.
+wait 3.1
+screenshot ${out}/vfx-holy-wave.png
+vfx stop
+vfx campfire at -7.5 47
+eye -3 1.7 43 -10.5 1 50 50
+wait 4
+screenshot ${out}/vfx-campfire.png

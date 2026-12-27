@@ -5,7 +5,7 @@ service-based backend. Two maps (a safe town and a hunting field) on two map
 servers, skills, levels, gold, a shop, trading, chat, friends, parties and
 guilds.
 
-![A fight in the meadow: Whirlwind among wolves, a boar, a bandit and the elite wolf](docs/screenshots/fight.png)
+![Stonebridge, the harbour town, from above on a fair morning](docs/screenshots/town.png)
 
 ## What is going on here
 
@@ -38,36 +38,92 @@ way, with reasons: [docs/decisions.md](docs/decisions.md).
 
 ## Screenshots
 
-All of them are taken by the client itself, playing from a script
-(`mmo-client --showcase --script client/scripts/showcase.mmo --size 1080x900`),
-and are shown as they were saved.
+All of them are taken by the game and its editor themselves, without a person
+at the keyboard, and are shown as they were saved.
 
-| | |
+### The town
+
+Stonebridge is a harbour town whose people have homes, work and a daily round.
+
+![The stream between gardens and houses, with a footbridge](docs/screenshots/town-stream.png)
+
+| ![The market square at noon, with the fountain and the market hall](docs/screenshots/town-market.png) | ![Guests on the benches before the tavern, by lamplight](docs/screenshots/town-evening.png) |
 |---|---|
-| ![Trading with another player in town](docs/screenshots/trade.png) Trade: nothing changes hands until both have confirmed the same offer. | ![The merchant's shop](docs/screenshots/shop.png) The merchant in Stonebridge, with the inventory. |
-| ![Level 5, facing the elite wolf](docs/screenshots/elite.png) A new level, and Greyfang the Alpha. | ![Arriving in town with the help open](docs/screenshots/town.png) Arriving in Stonebridge, the safe town. |
 
-## The interface editor
+### The weather
 
-The screens of the interface are data, not code: `assets/ui/hud.json` is a
-tree of named frames, texts, bars, icons and buttons, each placed from an
-anchor so that it holds in every window shape. `mmo-editor` edits these files,
-and draws them with the same code as the game (`crates/interface`).
+The weather follows from the server's clock, so everybody on a map sees the
+same. It changes in fronts: clouds come up on the horizon, the wind rises, it
+gets dark, and then the first drops fall. Afterwards the ground dries last.
 
-![The editor with the health bar of the game screen selected](docs/screenshots/editor.png)
+| ![The town in mist](docs/screenshots/weather-mist.png) | ![The town in heavy rain, with lights in the windows](docs/screenshots/weather-rain.png) |
+|---|---|
+| ![Rain on the wet cobbles of the market square](docs/screenshots/weather-market.png) | ![Lightning over the harbour at dusk](docs/screenshots/weather-storm.png) |
+
+### The water
+
+Waves run to the beach, break where it gets shallow, and leave foam and wet
+sand behind. They gather the sunlight into **caustics**, the moving net of
+bright lines on the ground below. On the highest setting it is calculated
+anew in every frame from two million rays, and the sea throws the same light
+up onto hulls and piers. More: [crates/engine/WATER.md](crates/engine/WATER.md).
+
+![Caustics: a net of sunlight on the sand below shallow water, between threads of foam](docs/screenshots/water-caustics.png)
+
+| ![The beach with the pier, the crane and the lighthouse](docs/screenshots/water.png) | ![A boat at the pier, with lines of reflected sunlight on its hull](docs/screenshots/water-boat.png) |
+|---|---|
+
+### The effects
+
+Spells are files in `assets/vfx`, made of layers of particles, surfaces and
+light ([crates/vfx/VFX.md](crates/vfx/VFX.md)). They light up what is around
+them.
+
+| ![A spell of light cast on the market square at night](docs/screenshots/vfx-holy-wave.png) | ![A campfire on the beach at night, with the lighthouse behind](docs/screenshots/vfx-campfire.png) |
+|---|---|
+
+To take the pictures of the town, the weather, the water and the effects again:
+
+```powershell
+target\release\mmo-client.exe --showcase --script client/scripts/readme.mmo --size 1600x900
+```
+
+## The editor
+
+`mmo-editor` is one window for everything in the game that is data: maps,
+effects, the screens of the interface, and what people say and which quests
+they give.
 
 ```powershell
 cargo run -p editor
 ```
 
-On the left are the elements and the values the game offers
-(`{player.name}`, `player.health.part`, ...), in the middle the screen for a
-window of 2560 x 1440 with sample values, on the right the fields of the
-chosen element. Drag to move, pull a corner to resize. A running game reads
-the file again when it is saved. Every element has a reference such as
-`hud/own/health`, which is also how a person tells an agent what to change.
-The dashed boxes are parts the game still draws itself. More:
-[editor/README.md](editor/README.md).
+**Maps** are drawn with the same code as the game. Things are dragged in from
+the list below, moved, turned and sized, and the ground is shaped and painted.
+
+![The editor with the map of the town, the fountain selected](docs/screenshots/editor-map.png)
+
+**Effects** play on a timeline that shows every layer. Their colours and sizes
+can be tried out on the right and saved as a variant.
+
+![The editor with the holy wave spell on its timeline](docs/screenshots/editor-effects.png)
+
+**Stories** are drawn as boxes with lines between them: who is spoken to, what
+is said, which answers there are and what a quest asks for. Here the baker asks
+for help, and the first answer starts the quest. A story can be tried out right
+in the editor, and mistakes are listed while one writes.
+
+![The editor with the quest "Flour for the baker": a conversation, its answers and the first stage](docs/screenshots/editor-story.png)
+
+**The interface** is data, not code: `assets/ui/hud.json` is a tree of named
+elements, each placed from an anchor so that it holds in every window shape.
+A running game reads the file again when it is saved. Every element has a
+reference such as `hud/own/health`, which is also how a person tells an agent
+what to change. The dashed boxes are parts the game still draws itself.
+
+![The editor with the health bar of the game screen selected](docs/screenshots/editor.png)
+
+More: [editor/README.md](editor/README.md).
 
 ## How it is built
 
@@ -272,7 +328,7 @@ on the development PostgreSQL).
 crates/     ids, protocol, rpc, gamedata, svc-common, rules, collision, engine, netclient, interface, scenery, assets, bundle
 services/   login, gateway, world, core, social, chat
 client/     the game client
-editor/     the editor for the screens of the interface
+editor/     the editor for maps, effects, stories and the screens of the interface
 tools/      bots (checks), migrate, devcert, assetgen, maptool (checks maps, finds ways), storycheck, blender (models)
 data/       game rules, items, monsters, skills, npcs, maps
 docs/       architecture, decisions, the guide for the agents

@@ -504,6 +504,7 @@ step runs; for moments closer together, play the effect again (`vfx stop`, then
 | `vfx-trail.mmo` | the trail of the blade in a blow of the bandit and of the player, one blow in slow motion from two sides, and Whirlwind, offline; pictures in `screenshots/vfx/` |
 | `townsfolk.mmo` | townsfolk at work, walking and at their doors, offline; pictures in `screenshots/gfx/townsfolk/` |
 | `townsfolk-near.mmo` | the same from close by: names, light under roofs, tools in hands, seats; pictures in `screenshots/gfx/townsfolk-fixes/` |
+| `readme.mmo` | the pictures of the town, the weather, the water and the effects in the main README, offline, in about two minutes (`--size 1600x900`); written to `docs/screenshots/` |
 | `town-video.ps1` | makes the film about the town, `videos/town-tour.mp4`, a small copy of it and pictures, offline and hidden (`town-video.mmo`), in about twenty minutes; needs ffmpeg |
 
 They save screenshots to `client/screenshots/` (`--var out=FOLDER`).
