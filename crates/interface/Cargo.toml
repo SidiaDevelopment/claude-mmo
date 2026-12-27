@@ -9,6 +9,7 @@ description = "Screens of the game as data: their format, their look and how the
 workspace = true
 
 [dependencies]
+vfs.workspace = true
 engine.workspace = true
 ids.workspace = true
 serde.workspace = true

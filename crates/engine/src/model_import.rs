@@ -185,6 +185,9 @@ fn read_kept(bytes: &[u8], parts: usize) -> Option<Imported> {
 
 /// Keeps an imported mesh. If that fails it is made again next time.
 fn keep(cache: &std::path::Path, key: u64, mesh: &Imported) {
+    if !crate::import::writes() {
+        return;
+    }
     let mut bytes = Vec::new();
     bytes.extend(MAGIC);
     let counts = [

@@ -9,6 +9,7 @@ description = "The one way from a path under `assets` to what is shown and playe
 workspace = true
 
 [dependencies]
+vfs.workspace = true
 engine.workspace = true
 bundle.workspace = true
 

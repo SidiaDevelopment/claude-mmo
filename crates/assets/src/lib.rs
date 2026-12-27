@@ -36,7 +36,7 @@ use anyhow::Context as _;
 
 use engine::{AnimatedModel, AnimatedModelData, Context, Mesh, ModelError};
 
-pub use files::{decode_png, Files, Reader};
+pub use files::{decode_png, mount, Files, Reader};
 pub use gpu::{load, Gpu, Loading, Maker, Progress};
 pub use handle::Handle;
 use handle::Shelf;

@@ -130,7 +130,7 @@ pub fn path(folder: &Path, name: &str) -> PathBuf {
 
 /// Reads a component and refuses one that is not sound.
 pub fn load(path: &Path) -> Result<Component, String> {
-    let text = std::fs::read_to_string(path)
+    let text = vfs::read_to_string(path)
         .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
     let component = Component::parse(&text)
         .map_err(|error| format!("{} is not a component: {error}", path.display()))?;
@@ -375,7 +375,7 @@ impl Components {
         let mut changed = false;
         let mut now = BTreeMap::new();
         for path in paths {
-            let stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+            let stamp = vfs::modified(&path);
             let known = before.remove(&path).filter(|file| file.stamp == stamp);
             let file = known.unwrap_or_else(|| {
                 changed = true;

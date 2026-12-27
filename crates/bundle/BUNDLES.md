@@ -24,6 +24,31 @@ file's part follows from its path alone. So:
 * Only when a folder grows past 32, 64, 128... MB do all of its parts
   change once.
 
+## Encrypted
+
+A bundle is encrypted: the list at its front and every file in it. Only
+the first 16 bytes (that it is a bundle, its version, how many files, how
+long the list is) can be read without the key.
+
+* **The key** is compiled into the programs (`bundle::key`). It comes from
+  the environment variable `MMO_BUNDLE_KEY` as it is when the program is
+  built: any text, the longer the better. Without it the key follows from a
+  text in the source, which is no secret: fine for development, not for a
+  game that is given out. `mmo-bundle` and `mmo-client` have to be built
+  with the same, or the game says "the bundle was made with another key".
+* **How.** BLAKE3 with the key gives a stream of bytes that the contents
+  are mixed with. The stream of a file follows from its path and the hash
+  of its contents, the stream of a list from the list. So the same files
+  still make the same bytes, a changed file still changes one bundle, and
+  a file is read by going to its place and decrypting it alone: the bundle
+  is never read as a whole, however large it is.
+* **Checked.** A list read with the wrong key is refused; a file whose
+  bytes were changed is refused by its hash, as before.
+* **What it is worth.** Nobody opens a bundle with a hex editor or a small
+  program any more. The key is in `mmo-client.exe`: somebody who takes
+  the program apart finds it, and what the game shows can always be
+  captured from the running game. It stops the easy copy, nothing more.
+
 ## Patching
 
 `Manifest::changes_from(&old)` gives the bundles somebody with the old set
@@ -48,22 +73,46 @@ like everything else.
 
 ## The client reads them
 
-`client/src/assets/files.rs` takes a file from `assets` if it is there,
-and else from the bundles: in a folder `bundles` beside `assets` that has
-a `bundles.json`, or in the folder `--bundles FOLDER` names. Without such
-a folder nothing changes. So a set can be tried without moving anything:
+`crates/assets` takes a file from `assets` if it is there, and else from
+the bundles: in a folder `bundles` that is found like `assets` (in the
+working directory, beside the program or up to three folders above it), or
+in the folder `--bundles FOLDER` names. Without such a folder nothing
+changes.
 
-```
-cargo run -p bundle -- pack assets OUT --with import=.import
-mmo-client --assets FOLDER --bundles OUT
-```
-
-where `FOLDER` holds only what is not read from bundles yet (see below).
 How a file is imported (`import.json`, `.meta`) is found in the bundles
 too, and what was packed under `import/` is used where the folder of the
 import has nothing: pictures and meshes are then neither decoded nor made.
 The numbers in `import/` only fit the program that made them: pack with
 the folder the same build has filled.
+
+## A game of bundles alone
+
+```
+cargo run -p bundle -- pack assets GAME/bundles --with import=.import --with data=data
+copy target\debug\mmo-client.exe GAME
+```
+
+`GAME` then needs neither `assets` nor `data`, and the game writes nothing
+of itself there: no file of the game is ever taken out of the bundles.
+
+Three folders are read and listed by the crates that own them, file by
+file: the interface (`ui`), the effects (`vfx`) and the game data (`data`).
+These crates read through `crates/vfs`, which reads the disk like
+`std::fs` unless a folder was *mounted*. At the start the client mounts
+each of the three that is not there as a folder (`assets::mount`): from
+then on reading and listing below `assets/ui`, `assets/vfx` and `data`
+is answered from the bundles, in memory. A folder that exists
+(`assets/ui`, `assets/vfx`, a `data` that is found or named with `--data`)
+is used as it is: that is what development has.
+
+When the game has bundles and no `assets` folder, nothing is written into
+the folder of the import either (`engine::import::set_writes(false)`): what
+was packed under `import/` is used, and what is missing there is made again
+in every run. So pack with `--with import=.import`.
+
+What a packed game still has as files beside it: the program, the
+bundles, the settings of the player (`settings.json`) and the certificate
+it trusts (`certs/ca.pem`), which is to be compiled into the program.
 
 ## In code
 
@@ -73,11 +122,8 @@ the folder the same build has filled.
 
 ## Not there yet
 
-* These are still read as files and have to be in `assets`: the effects
-  (`assets/vfx`, read and watched by `crates/vfx`, with their pictures) and
-  the interface (`assets/ui`: screens, components, panels and images, read
-  by `crates/interface`, which finds the folder by itself). The game data
-  (`data/`) is not part of the assets and is not packed.
+* The certificate the client trusts (`certs/ca.pem`) is a file beside the
+  game.
 * The editor reads files only.
 * The pictures are packed as PNG, and what was imported of them besides.
   A picture is known by the bytes of its file, so the client still reads

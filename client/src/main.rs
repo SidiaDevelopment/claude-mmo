@@ -264,9 +264,12 @@ fn run(options: Options) -> anyhow::Result<()> {
             character: Some(showcase::HERO.to_owned()),
         }));
     }
-    let data = options.data.clone().or_else(GameData::locate_dir);
-    let data = data.context("cannot find the data directory; use --data")?;
+    // A game that was packed has `bundles` and neither `assets` nor `data`.
+    let packed = || locate("bundles").filter(|folder| folder.join("bundles.json").is_file());
+    let bundles = options.bundles.clone().or_else(packed);
     let assets = options.assets.clone().or_else(|| locate("assets"));
+    let beside = |bundles: &PathBuf| bundles.with_file_name("assets");
+    let assets = assets.or_else(|| bundles.as_ref().map(beside));
     let assets = assets.context("cannot find the assets directory; use --assets")?;
     // What is imported is made once and kept beside the assets. To measure
     // what that is worth: `MMO_IMPORT=off` uses every picture as it is.
@@ -274,8 +277,37 @@ fn run(options: Options) -> anyhow::Result<()> {
     if !as_they_are {
         engine::import::set_cache(Some(engine::import::cache_beside(&assets)));
     }
-    if let Some(folder) = &options.bundles {
+    if let Some(folder) = &bundles {
         assets::Files::use_bundles(folder)?;
+    }
+    // The interface, the effects and the game data read their folders by
+    // themselves: where there is none, the bundles stand in its place. Nothing
+    // of a packed game is written out as files.
+    let stands_at = |name: &str, at: &Path| match &bundles {
+        Some(bundles) => assets::mount(bundles, name, at),
+        None => Ok(false),
+    };
+    let data = options.data.clone().or_else(GameData::locate_dir);
+    let data = match data {
+        Some(data) => Some(data),
+        None => {
+            let at = assets.with_file_name("data");
+            stands_at("data", &at)?.then_some(at)
+        }
+    };
+    let data = data.context("cannot find the data directory; use --data")?;
+    for name in ["ui", "vfx"] {
+        let at = assets.join(name);
+        if !at.is_dir() {
+            stands_at(name, &at)?;
+        }
+    }
+    if vfs::is_dir(assets.join("ui")) {
+        interface::file::stand_for("assets/ui", assets.join("ui"));
+    }
+    if bundles.is_some() && !assets.is_dir() {
+        // What was imported was packed: nothing is kept beside the game.
+        engine::import::set_writes(false);
     }
     let preferences = PreferencesFile::open(options.settings_file(&data));
     let graphics_interface = preferences.preferences().graphics.interface;

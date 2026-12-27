@@ -36,7 +36,7 @@ A thread asks the window before it puts something on the graphics card, and then
 makes meshes and their textures itself; grass is made by the window.
 `assets::load(|gpu| ...)` runs a closure on a thread of its own; `gpu` has
 `create_mesh`, `create_grass` and `create_grass_patch` like the engine's
-`Context`, and each waits until the window has done it. The window calls
+`Context`, and each waits for the window. The window calls
 `Loading::serve(ctx, budget)` in every frame: with a budget it does what was
 asked for that long and goes on drawing; with `None` it waits for the result.
 What comes back has to be `Send`, so a scenery holds `Arc` where it shares
@@ -44,8 +44,9 @@ something, and what the maps have in common (clock, chimneys, lamps) is
 behind a `Mutex`.
 
 What is built from files takes a `&dyn Maker` instead of a `Context`: both
-the `Context` (the editor, which builds where it draws) and a `Gpu` (the
-client's thread that loads) are one.
+the `Context` (who builds where it draws) and a `Gpu` (the threads that load,
+of the client and of the editor) are one. A thread says with `Maker::tell` how far
+it is, and `Loading::progress` reads that.
 
 ## What is loaded when
 
@@ -143,7 +144,13 @@ in use when it changes is simply read when it is first needed.
   for the folder (`Reader::path`).
 * The screens, components, panels and images of the interface
   (`crates/interface`, which finds `assets/ui` by itself).
+* The game data (`data/`, `crates/gamedata`).
 * Animated models do not share decoded pictures with each other.
+
+The first three read and list folders, through `crates/vfs`. In a game of
+bundles alone the client makes the bundles stand where these folders would
+be (`assets::mount`), and nothing is written out; see
+`crates/bundle/BUNDLES.md`.
 
 ## Bundles
 
@@ -153,8 +160,7 @@ folder, or the one `--bundles FOLDER` names (`Files::use_bundles`). The
 engine gets bytes from it and opens none of these files itself: a model
 with a function for the files it names, a sound, a picture. How files are
 imported and what was imported ahead of time come from the bundles as well
-(`engine::import::set_packed`). Only `assets/vfx` and `assets/ui` (the
-first two points above) have to be in the folder.
+(`engine::import::set_packed`).
 
 A picture is not decoded when it is read: `Reader::picture` and the
 pictures of a model know their size and what they are, and read their

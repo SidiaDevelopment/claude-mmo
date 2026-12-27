@@ -760,7 +760,7 @@ impl GameData {
         }
         candidates
             .into_iter()
-            .find(|c| c.join("game.toml").is_file())
+            .find(|c| vfs::is_file(c.join("game.toml")))
     }
 
     fn validate(&self) -> Result<(), DataError> {

@@ -9,5 +9,6 @@ description = "The numbers that identify everything the game knows: items, monst
 workspace = true
 
 [dependencies]
+vfs.workspace = true
 serde.workspace = true
 uuid.workspace = true

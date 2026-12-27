@@ -242,3 +242,33 @@ workspace is opened anew.
 `RUST_LOG=warn,mmo_client=info,scenery=info,assets=info` with `--watch`:
 `assets: changed: ...` names the files, then either `followed the files`
 (put in where it stands) or `built the scenery` (the whole map again).
+
+### Tip: try the game as a player gets it, from bundles alone
+
+Pack into a folder outside the checkout and copy the client beside it
+(`crates/bundle/BUNDLES.md`, "A game of bundles alone"), then start it
+with that folder as the working directory. Inside the checkout it proves
+nothing: `assets` and `data` are found up to three folders above the
+program and win over the bundles. A full set with `--with import=.import`
+is about 850 MB: delete it afterwards.
+
+### Rule: files of the game are read with `vfs`, not `std::fs`
+
+In `crates/interface`, `crates/vfx`, `crates/gamedata` and
+`ids::asset::files`, read with `vfs::read`, `vfs::read_to_string`,
+`vfs::read_dir`, `vfs::exists`, `vfs::is_file`, `vfs::is_dir` and
+`vfs::modified`. A packed game has no `assets/ui`, `assets/vfx` or `data`
+folder: they are mounted from the bundles, and `std::fs` or
+`path.exists()` sees nothing there. It shows only in a game of bundles
+alone, never in development, so try that after adding a reader (the tip
+above). Writing stays `std::fs`: only the editor writes, and it works on
+folders. A mounted file has the time zero (`vfs::modified`), so code that
+rereads a file when its time changes reads it once and never again.
+
+### Problem: "the bundle was made with another key, or is damaged"
+
+**Cause:** bundles are encrypted with a key that is compiled in from
+`MMO_BUNDLE_KEY` at build time. `mmo-bundle` and the game were built with
+different values (or one with none), or the set is of an older build.
+**Fix:** build both with the same `MMO_BUNDLE_KEY` and pack again. For
+tests leave it unset everywhere.

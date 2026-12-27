@@ -24,10 +24,7 @@ const INTERVAL: Duration = Duration::from_millis(400);
 type Stamp = (Option<SystemTime>, u64);
 
 fn stamp(path: &Path) -> Stamp {
-    match std::fs::metadata(path) {
-        Ok(data) => (data.modified().ok(), data.len()),
-        Err(_) => (None, 0),
-    }
+    vfs::stamp(path).unwrap_or((None, 0))
 }
 
 /// What is played: an effect, and which of its variants.
@@ -205,7 +202,7 @@ impl Library {
         let sounds: Option<BTreeSet<String>> = sounds.map(|files| files.into_keys().collect());
 
         // Not there at all is an error here, although nothing is in it either way.
-        let found = std::fs::read_dir(&self.folder).and_then(|_| files(&self.folder, "vfx"));
+        let found = vfs::read_dir(&self.folder).and_then(|_| files(&self.folder, "vfx"));
         let paths = found.unwrap_or_else(|error| {
             let folder = self.folder.display();
             self.other_errors
@@ -259,8 +256,7 @@ impl Library {
             let known = before.remove(&path).filter(|(then, _)| *then == now);
             let read = known.unwrap_or_else(|| {
                 changed = true;
-                let text =
-                    std::fs::read_to_string(&path).map_err(|e| format!("cannot be read: {e}"));
+                let text = vfs::read_to_string(&path).map_err(|e| format!("cannot be read: {e}"));
                 (now, text.and_then(|text| read_variants(&text)))
             });
             self.variant_files.insert(path, read);
@@ -582,11 +578,10 @@ impl Library {
 /// The files of a folder with this ending, by their names without it.
 fn files_of(folder: &Path, ending: &str) -> std::io::Result<BTreeMap<String, PathBuf>> {
     let mut files = BTreeMap::new();
-    for entry in std::fs::read_dir(folder)? {
-        let path = entry?.path();
+    for (path, is_folder) in vfs::read_dir(folder)? {
         let fits = path.extension().and_then(|e| e.to_str()) == Some(ending);
         let name = path.file_stem().and_then(|name| name.to_str());
-        if let (true, Some(name), true) = (fits, name, path.is_file()) {
+        if let (true, Some(name), false) = (fits, name, is_folder) {
             files.insert(name.to_owned(), path.clone());
         }
     }
@@ -666,7 +661,7 @@ fn read(
         warnings: Vec::new(),
     };
     let (mut id, mut name, mut effect) = (None, None, None);
-    match std::fs::read_to_string(path) {
+    match vfs::read_to_string(path) {
         Err(error) => report
             .errors
             .push(format!("{file}: cannot be read: {error}")),
