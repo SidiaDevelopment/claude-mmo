@@ -10,14 +10,14 @@
 //! is no seam to close, and a tile that is not there yet is hardly missed.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use engine::{Color, Context, Displacement, Mat4, Material, Mesh, MeshData, ModelError};
 use engine::{Vec2, Vec3};
 
-use super::ground::{self, Block, Floor, BLOCK, FINE};
+use super::ground::{self, Block, Floor, Ground, BLOCK, FINE};
 use super::land::{self, Land};
 use super::layout::Layout;
 
@@ -73,9 +73,15 @@ pub struct Cobbles {
     sink: Sink,
     /// The sunk ground, and what is known about it. Also keeps the textures of
     /// the tiles on the graphics device: uploading them again would take long.
-    grounds: Vec<(Vec<Mesh>, Floor)>,
+    grounds: Vec<(BTreeMap<Block, Mesh>, Floor)>,
+    tiles: RefCell<HashMap<Block, Tile>>,
+}
+
+struct Tile {
     /// `None`: only grass after all.
-    tiles: RefCell<HashMap<Block, Option<Mesh>>>,
+    mesh: Option<Mesh>,
+    /// It is shown until there is one of the ground as it is now.
+    old: bool,
 }
 
 impl Cobbles {
@@ -93,7 +99,7 @@ impl Cobbles {
         let grounds = grounds.into_iter().map(|(mut mesh, floor)| {
             sink.apply(&mut mesh);
             let pieces = ground::pieces(&mesh).into_iter();
-            let pieces = pieces.map(|piece| ctx.create_mesh(&piece));
+            let pieces = pieces.map(|(at, piece)| Ok((at, ctx.create_mesh(&piece)?)));
             Ok((pieces.collect::<Result<_, _>>()?, floor))
         });
         Ok(Some(Self {
@@ -103,6 +109,39 @@ impl Cobbles {
             grounds: grounds.collect::<Result<_, ModelError>>()?,
             tiles: RefCell::default(),
         }))
+    }
+
+    /// The ground is another one now, but it looks different only in these pieces.
+    /// `pieces`: each for the grounds in their order. `areas`: where exactly it is another.
+    pub fn replace(
+        &mut self,
+        ctx: &Context,
+        layout: Rc<Layout>,
+        pieces: &[(Block, [Ground; 2])],
+        areas: &[(Vec2, Vec2)],
+    ) -> Result<(), ModelError> {
+        for (at, grounds) in pieces {
+            for ((meshes, floor), ground) in self.grounds.iter_mut().zip(grounds) {
+                floor.repave(*at, &ground.floor.paved);
+                if ground.mesh.indices.is_empty() {
+                    meshes.remove(at);
+                    continue;
+                }
+                let mut mesh = ground.mesh.clone();
+                self.sink.apply(&mut mesh);
+                meshes.insert(*at, ctx.create_mesh(&mesh)?);
+            }
+        }
+        self.layout = layout;
+        // Edges wander, and slopes are measured over a little distance.
+        const MORE: f32 = 1.5;
+        for (block, tile) in self.tiles.borrow_mut().iter_mut() {
+            let corner = ground::corner_of(*block);
+            tile.old |= areas.iter().any(|(low, high)| {
+                corner.cmplt(*high + MORE).all() && (corner + BLOCK).cmpgt(*low - MORE).all()
+            });
+        }
+        Ok(())
     }
 
     /// Frees the memory of the tiles while nobody wants to see them.
@@ -117,17 +156,19 @@ impl Cobbles {
         tiles.retain(|block, _| distance(&self.layout.land, eye, *block) < FADE.1 + AHEAD + KEPT);
         let mut missing = Vec::new();
         for (ground, floor) in &self.grounds {
-            for piece in ground {
+            for piece in ground.values() {
                 ctx.draw(piece, Mat4::IDENTITY, Color::WHITE);
             }
             for block in &floor.paved {
                 let distance = distance(&self.layout.land, eye, *block);
-                match tiles.get(block) {
-                    Some(Some(tile)) if distance < FADE.1 => {
-                        ctx.draw(tile, Mat4::IDENTITY, Color::WHITE);
+                let tile = tiles.get(block);
+                if let Some(mesh) = tile.and_then(|tile| tile.mesh.as_ref()) {
+                    if distance < FADE.1 {
+                        ctx.draw(mesh, Mat4::IDENTITY, Color::WHITE);
                     }
-                    None if distance < FADE.1 + AHEAD => missing.push((distance, *block, floor)),
-                    _ => {}
+                }
+                if tile.is_none_or(|tile| tile.old) && distance < FADE.1 + AHEAD {
+                    missing.push((distance, *block, floor));
                 }
             }
         }
@@ -146,7 +187,7 @@ impl Cobbles {
                 tracing::error!("cannot raise the stones: {error}");
                 None
             });
-            tiles.insert(block, mesh);
+            tiles.insert(block, Tile { mesh, old: false });
             count += 1;
             if start.elapsed() > PAUSE {
                 break;

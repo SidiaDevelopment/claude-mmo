@@ -85,19 +85,25 @@ pub struct Turf<'a> {
 }
 
 impl<'a> Turf<'a> {
+    #[cfg(test)]
+    fn new(map: &'a MapDef, layout: &'a Layout, near: &'a Floor, objects: &[Object]) -> Self {
+        Self::among(map, layout, near, rooted(objects))
+    }
+
     /// `near`: the ground around the playable area; the other one lies around it.
-    pub fn new(
+    /// `things`: see [`rooted`].
+    pub fn among(
         map: &'a MapDef,
         layout: &'a Layout,
         near: &'a Floor,
-        objects: &'a [Object],
+        things: Vec<(Vec2, f32)>,
     ) -> Self {
         Self {
             map,
             layout,
             near,
             wildness: Wildness::of(map.safe),
-            things: objects.iter().filter_map(footprint).collect(),
+            things,
             solids: solids(map),
             trodden: trodden(map),
         }
@@ -283,6 +289,11 @@ impl Shades {
         let [r, g, b, _] = ground::blend(&self.blocks[index], place - block);
         Color::linear(r, g, b)
     }
+}
+
+/// Middle and radius of where the objects of the scenery leave no room for grass.
+pub fn rooted(objects: &[Object]) -> Vec<(Vec2, f32)> {
+    objects.iter().filter_map(footprint).collect()
 }
 
 /// Where grass cannot grow because of a thing that is no obstacle.

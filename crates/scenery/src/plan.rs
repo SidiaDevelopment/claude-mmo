@@ -53,6 +53,17 @@ impl Plan {
     pub fn new(map: &MapDef, layout: &Layout, textures: &Textures) -> Self {
         let grounds = ground::create(textures, map, layout, SURROUNDINGS);
         let (grounds, floors) = grounds.into_iter().map(|g| (g.mesh, g.floor)).unzip();
+        let (objects, tufts) = Self::objects(map, layout);
+        Self {
+            objects,
+            grounds,
+            floors,
+            tufts,
+        }
+    }
+
+    /// What stands and grows there, and the tufts.
+    pub fn objects(map: &MapDef, layout: &Layout) -> (Vec<Object>, Vec<Object>) {
         let mut objects = Vec::new();
         let mut add = |role: Role, placed: &[Placed]| {
             let there = placed.iter().map(|p| object(&layout.land, role, p));
@@ -71,12 +82,8 @@ impl Plan {
         add(Role::Plant, &plants.green);
         let tufts = plants.tufts.iter();
         let tufts = tufts.map(|p| object(&layout.land, Role::Plant, p));
-        Self {
-            objects,
-            grounds,
-            floors,
-            tufts: tufts.filter(|o| layout.keeps(o)).collect(),
-        }
+        let tufts = tufts.filter(|o| layout.keeps(o)).collect();
+        (objects, tufts)
     }
 }
 

@@ -3,12 +3,12 @@
 
 use ids::MapId;
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use engine::{
-    load_gltf_sharing, Color, Context, InlandWater, Mat4, Mesh, ModelError, Quat, Ray,
+    load_gltf_sharing, Color, Context, InlandWater, Mat4, Mesh, MeshData, ModelError, Quat, Ray,
     SurfaceDetail, Surroundings, Vec2, Vec3, Water, WaterQuality,
 };
 use gamedata::map::place::Placed;
@@ -20,7 +20,7 @@ use super::coast::Coast;
 use super::cobbles::Cobbles;
 use super::fresh_water::fresh_water;
 use super::grass::{Field, GrassOptions};
-use super::ground::Floor;
+use super::ground::{Block, Floor};
 use super::lamps::{Lamps, Lantern};
 use super::land::Land;
 use super::layout::Layout;
@@ -79,8 +79,8 @@ pub struct Scenery {
     /// The part of that which belongs to the ground, and the corners of the space.
     casting: (Vec<Cast>, Vec3, Vec3),
     layout: Rc<Layout>,
-    /// Flat.
-    ground: Vec<Mesh>,
+    /// Flat. By the number of the ground and the place of the piece in it.
+    ground: BTreeMap<(usize, Block), Mesh>,
     /// Around both, for those who see far.
     ground_beyond: Option<Mesh>,
     things: ThingScene,
@@ -95,6 +95,10 @@ pub struct Scenery {
     /// Drawn instead of the grass if there is to be none.
     tufts: Vec<Patch>,
     grass: Field,
+    /// The ground around the playable area, and around that.
+    floors: Vec<Floor>,
+    /// What stands and grows by rules is still that of another ground.
+    undressed: bool,
     /// Where smoke and sparks rise.
     rising: Vec<(Rising, Vec3)>,
     /// The sea and what is at it.
@@ -130,6 +134,60 @@ pub struct Eyes {
     /// 1: one sees as far as on foot. For an eye that is far away, small things and the end
     /// of the fog are so many times farther out.
     pub reach: f32,
+}
+
+/// Where the ground of a map was changed: the corners of areas on it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Touched {
+    /// How high it is.
+    pub heights: Option<(Vec2, Vec2)>,
+    /// Cobbles and earth.
+    pub cover: Option<(Vec2, Vec2)>,
+    /// Where grass grows, or what stands in it.
+    pub grass: Vec<(Vec2, Vec2)>,
+}
+
+/// What stands and grows on the ground by rules.
+struct Dress {
+    around: Vec<(Prop, Vec<(Mat4, Color)>)>,
+    forest: Vec<Object>,
+    patches: Vec<Patch>,
+    tufts: Vec<Patch>,
+}
+
+impl Dress {
+    fn new(map: &MapDef, layout: &Layout, objects: Vec<Object>, tufts: &[Object]) -> Self {
+        let mut around: HashMap<Prop, Vec<(Mat4, Color)>> = HashMap::new();
+        let (mut forest, mut plants) = (Vec::new(), Vec::new());
+        for object in objects {
+            match object.role {
+                Role::Forest => forest.push(object),
+                Role::Plant => plants.push(object),
+                Role::Fence | Role::Beyond => {
+                    let places = around.entry(object.prop).or_default();
+                    places.push((object.transform, light_of(&object)));
+                }
+            }
+        }
+        forest.extend(beyond::trees(map, layout));
+        Self {
+            around: around.into_iter().collect(),
+            forest,
+            patches: patches(&plants),
+            tufts: patches(tufts),
+        }
+    }
+}
+
+fn light_of(object: &Object) -> Color {
+    Color::WHITE.scaled(object.light)
+}
+
+/// Gives a ground what it looks like from close by.
+fn finish(props: &Props, mesh: &mut MeshData) {
+    props.surfaces.apply(&props.textures, mesh);
+    let level = mesh.vertices.iter_mut().filter(|v| v.tangent == [0.0; 4]);
+    level.for_each(|v| v.tangent = ground::TANGENT);
 }
 
 /// What it takes to make a scenery, for whoever makes them singly and changes them.
@@ -219,51 +277,17 @@ impl Scenery {
         let floor = plan.floors.first();
         let corners = floor.map(|floor| lit_space(floor, &layout, &layout.land));
         let grass = Field::new(ctx, &props.grass, map, &layout, &plan.floors, &plan.objects)?;
-        let look = |object: &Object| Color::WHITE.scaled(object.light);
-        let tufts = patches(&plan.tufts);
-        let mut around: HashMap<Prop, Vec<(Mat4, Color)>> = HashMap::new();
-        let (mut forest, mut plants) = (Vec::new(), Vec::new());
-        for object in plan.objects {
-            match object.role {
-                Role::Forest => forest.push(object),
-                Role::Plant => plants.push(object),
-                Role::Fence | Role::Beyond => {
-                    let places = around.entry(object.prop).or_default();
-                    places.push((object.transform, look(&object)));
-                }
-            }
-        }
-        forest.extend(beyond::trees(map, &layout));
-        let ground_beyond = match plan.floors.last() {
-            Some(floor) => {
-                let mut mesh = beyond::ground(&props.textures, map, &layout, floor);
-                props.surfaces.apply(&props.textures, &mut mesh);
-                Some(ctx.create_mesh(&mesh)?)
-            }
-            None => None,
-        };
-        let (mut flat, mut grounds) = (Vec::new(), Vec::new());
-        for (mut mesh, floor) in plan.grounds.into_iter().zip(plan.floors) {
-            props.surfaces.apply(&props.textures, &mut mesh);
-            let vertices = mesh.vertices.iter_mut();
-            let level = vertices.filter(|v| v.tangent == [0.0; 4]);
-            level.for_each(|v| v.tangent = ground::TANGENT);
-            for piece in ground::pieces(&mesh) {
-                flat.push(ctx.create_mesh(&piece)?);
+        let dress = Dress::new(map, &layout, plan.objects, &plan.tufts);
+        let ground_beyond = beyond_ground(ctx, props, map, &layout, plan.floors.last())?;
+        let floors = plan.floors.clone();
+        let (mut flat, mut grounds) = (BTreeMap::new(), Vec::new());
+        for (i, (mut mesh, floor)) in plan.grounds.into_iter().zip(plan.floors).enumerate() {
+            finish(props, &mut mesh);
+            for (at, piece) in ground::pieces(&mesh) {
+                flat.insert((i, at), ctx.create_mesh(&piece)?);
             }
             grounds.push((mesh, floor));
         }
-        let mut casting: Vec<Cast> = Vec::new();
-        let ground = flat.iter().chain(&ground_beyond);
-        casting.extend(ground.map(|mesh| (mesh.clone(), Mat4::IDENTITY, Color::WHITE)));
-        for (prop, places) in &around {
-            let mesh = props.mesh(*prop);
-            casting.extend(places.iter().map(|(at, look)| (mesh.clone(), *at, *look)));
-        }
-        // Flowers are as thin as grass.
-        let bushes = plants.iter().filter(|plant| plant.prop == Prop::Bush);
-        let green = forest.iter().chain(bushes);
-        casting.extend(green.map(|o| (props.mesh(o.prop).clone(), o.transform, look(o))));
         let (low, high) = corners.unwrap_or((Vec3::ZERO, Vec3::ONE));
         let cobbles = Cobbles::new(ctx, layout.clone(), grounds)?;
         // Between houses there is more pavement than grass.
@@ -284,14 +308,16 @@ impl Scenery {
             ground_beyond,
             cobbles,
             surroundings: Surroundings::new(low, high, []),
-            casting: (casting, low, high),
+            casting: (Vec::new(), low, high),
             layout,
             objects: Vec::new(),
-            around: around.into_iter().collect(),
-            forest,
-            patches: patches(&plants),
-            tufts,
+            around: dress.around,
+            forest: dress.forest,
+            patches: dress.patches,
+            tufts: dress.tufts,
             grass,
+            floors,
+            undressed: false,
             rising: Vec::new(),
             rained_on: Ground::new(roofs, shore.is_some()),
             shore,
@@ -302,9 +328,129 @@ impl Scenery {
             dark: Cell::new(0.0),
             hour: Cell::new(NOON),
         };
+        scenery.casting.0 = scenery.cast();
         scenery.set_objects(ctx, whole)?;
         scenery.follow_things(whole);
         Ok(scenery)
+    }
+
+    /// What takes light away and belongs to the ground.
+    fn cast(&self) -> Vec<Cast> {
+        let mut casting: Vec<Cast> = Vec::new();
+        let ground = self.ground.values().chain(&self.ground_beyond);
+        casting.extend(ground.map(|mesh| (mesh.clone(), Mat4::IDENTITY, Color::WHITE)));
+        for (prop, places) in &self.around {
+            let mesh = self.props.mesh(*prop);
+            casting.extend(places.iter().map(|(at, look)| (mesh.clone(), *at, *look)));
+        }
+        let trees = self.forest.iter();
+        casting.extend(trees.map(|o| {
+            let mesh = self.props.mesh(o.prop).clone();
+            (mesh, o.transform, light_of(o))
+        }));
+        // Flowers are as thin as grass.
+        let plants = self.patches.iter().flat_map(|patch| &patch.plants);
+        let bushes = plants.filter(|(prop, ..)| *prop == Prop::Bush);
+        casting.extend(bushes.map(|(prop, _, at, look)| {
+            let mesh = self.props.mesh(*prop).clone();
+            (mesh, *at, *look)
+        }));
+        casting
+    }
+
+    /// The ground of the map was changed there. Only these parts of it are made again, so
+    /// that it can follow a brush; the plants, the forest and the light wait for
+    /// [`Self::settle`].
+    pub fn set_ground(
+        &mut self,
+        ctx: &Context,
+        map: &MapDef,
+        touched: &Touched,
+    ) -> Result<(), ModelError> {
+        /// So much farther a change is seen in the grass.
+        const MORE: f32 = 1.0;
+        let map = &*Coast::land(map);
+        self.layout = Rc::new(Layout::of(map));
+        self.land = self.layout.land.clone();
+        let areas: Vec<_> = touched.heights.into_iter().chain(touched.cover).collect();
+        let mut squares: Vec<Block> = Vec::new();
+        for (low, high) in &areas {
+            squares.extend(ground::pieces_around(*low, *high));
+        }
+        squares.sort_unstable();
+        squares.dedup();
+        let pieces = self.lay(map, &squares);
+        for (at, grounds) in &pieces {
+            for (i, ground) in grounds.iter().enumerate() {
+                if ground.mesh.indices.is_empty() {
+                    self.ground.remove(&(i, *at));
+                } else {
+                    let mesh = ctx.create_mesh(&ground.mesh)?;
+                    self.ground.insert((i, *at), mesh);
+                }
+                if let Some(floor) = self.floors.get_mut(i) {
+                    floor.repave(*at, &ground.floor.paved);
+                }
+            }
+        }
+        if let Some(cobbles) = &mut self.cobbles {
+            cobbles.replace(ctx, self.layout.clone(), &pieces, &areas)?;
+        }
+        self.undressed |= !areas.is_empty() || self.layout.painted.is_none();
+        let mut grass = touched.grass.clone();
+        grass.extend(areas.iter().map(|(low, high)| (*low - MORE, *high + MORE)));
+        let kind = &self.props.grass;
+        self.grass.regrow(ctx, kind, map, &self.layout, &grass)
+    }
+
+    /// Some pieces of the ground, on several processor cores.
+    fn lay(&self, map: &MapDef, squares: &[Block]) -> Vec<(Block, [super::ground::Ground; 2])> {
+        let (props, layout) = (&*self.props, &*self.layout);
+        let (textures, surroundings) = (&props.textures, super::plan::SURROUNDINGS);
+        let laid = std::thread::scope(|scope| {
+            let lay = |at: Block| ground::lay_piece(textures, map, layout, surroundings, at);
+            let threads: Vec<_> = squares
+                .iter()
+                .map(|at| (*at, scope.spawn(move || lay(*at))))
+                .collect();
+            let laid = threads.into_iter().map(|(at, thread)| {
+                let grounds = thread.join();
+                // A panic goes on here.
+                (at, grounds.unwrap_or_else(|p| std::panic::resume_unwind(p)))
+            });
+            laid.collect::<Vec<_>>()
+        });
+        let finished = laid.into_iter().map(|(at, mut grounds)| {
+            for ground in &mut grounds {
+                finish(props, &mut ground.mesh);
+            }
+            (at, grounds)
+        });
+        finished.collect()
+    }
+
+    /// Everything that follows from the ground by rules.
+    fn dress(&mut self, ctx: &Context, map: &MapDef) -> Result<(), ModelError> {
+        let map = &*Coast::land(map);
+        let (objects, tufts) = Plan::objects(map, &self.layout);
+        let roots = self.grass.root(&objects);
+        if !roots.is_empty() {
+            let kind = &self.props.grass;
+            self.grass.regrow(ctx, kind, map, &self.layout, &roots)?;
+        }
+        let dress = Dress::new(map, &self.layout, objects, &tufts);
+        self.around = dress.around;
+        self.forest = dress.forest;
+        self.patches = dress.patches;
+        self.tufts = dress.tufts;
+        let floor = self.floors.last();
+        self.ground_beyond = beyond_ground(ctx, &self.props, map, &self.layout, floor)?;
+        if let Some(near) = self.floors.first() {
+            (self.casting.1, self.casting.2) = lit_space(near, &self.layout, &self.land);
+        }
+        self.casting.0 = self.cast();
+        self.undressed = false;
+        Ok(())
     }
 
     /// The things of the map were changed. Cheap enough for every picture of a drag: light,
@@ -327,6 +473,9 @@ impl Scenery {
             }
             self.shore = shore;
             self.set_things(ctx, map)?;
+        }
+        if self.undressed {
+            self.dress(ctx, map)?;
         }
         let (lanterns, rising) = (self.lanterns.clone(), self.rising.clone());
         self.follow_things(map);
@@ -493,7 +642,7 @@ impl Scenery {
                 if let Some(cobbles) = cobbles {
                     cobbles.clear();
                 }
-                for mesh in &self.ground {
+                for mesh in self.ground.values() {
                     ctx.draw(mesh, Mat4::IDENTITY, Color::WHITE);
                 }
             }
@@ -595,6 +744,22 @@ impl Scenery {
             ctx.draw_instanced(self.props.mesh(kind), visible);
         }
     }
+}
+
+/// The ground around that of the plan.
+fn beyond_ground(
+    ctx: &Context,
+    props: &Props,
+    map: &MapDef,
+    layout: &Layout,
+    floor: Option<&Floor>,
+) -> Result<Option<Mesh>, ModelError> {
+    let made = floor.map(|floor| {
+        let mut mesh = beyond::ground(&props.textures, map, layout, floor);
+        props.surfaces.apply(&props.textures, &mut mesh);
+        ctx.create_mesh(&mesh)
+    });
+    made.transpose()
 }
 
 /// The sea of a map with a coast.

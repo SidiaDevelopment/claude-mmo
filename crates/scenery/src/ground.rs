@@ -68,6 +68,7 @@ impl Edge {
 pub type Block = (i32, i32);
 
 /// Where a part of the ground is. Its light map lies flat over it.
+#[derive(Clone)]
 pub struct Floor {
     pub corner: Vec2,
     pub size: Vec2,
@@ -88,6 +89,27 @@ pub fn create(
     layout: &Layout,
     surroundings: f32,
 ) -> [Ground; 2] {
+    lay(textures, map, layout, surroundings, None)
+}
+
+/// The same, but only one of the squares that [`pieces`] makes of it.
+pub fn lay_piece(
+    textures: &Textures,
+    map: &MapDef,
+    layout: &Layout,
+    surroundings: f32,
+    piece: Block,
+) -> [Ground; 2] {
+    lay(textures, map, layout, surroundings, Some(piece))
+}
+
+fn lay(
+    textures: &Textures,
+    map: &MapDef,
+    layout: &Layout,
+    surroundings: f32,
+    only: Option<Block>,
+) -> [Ground; 2] {
     let first = ((Vec2::from(map.min) - surroundings) / BLOCK).floor();
     let last = ((Vec2::from(map.max) + surroundings) / BLOCK).ceil();
     let near = [
@@ -97,8 +119,13 @@ pub fn create(
     let mut blocks = Vec::new();
     let mut paved = HashSet::new();
     let mut splits = HashMap::new();
+    // The blocks beside a piece say how its edge has to be divided.
+    let wanted = |i: i32, piece: i32| (piece * PIECE - 1..=(piece + 1) * PIECE).contains(&i);
     for ix in first.x as i32..last.x as i32 {
         for iz in first.y as i32..last.y as i32 {
+            if only.is_some_and(|(x, z)| !wanted(ix, x) || !wanted(iz, z)) {
+                continue;
+            }
             if layout
                 .coast
                 .is_some_and(|c| corner_of((ix, iz)).y >= c.edge)
@@ -127,7 +154,10 @@ pub fn create(
                 paved: Vec::new(),
             },
         };
-        for block in &blocks {
+        for block in blocks
+            .iter()
+            .filter(|b| only.is_none_or(|p| p == piece_of(**b)))
+        {
             let at = corner_of(*block) / BLOCK;
             let is_near = at.cmpge(near[0]).all() && at.cmplt(near[1]).all();
             if is_near == wanted {
@@ -145,17 +175,31 @@ pub fn create(
     [build(true, near[0], near[1]), build(false, first, last)]
 }
 
-/// Cuts a ground of more than a few triangles into squares, so that only those that
-/// are seen have to be drawn.
-pub fn pieces(mesh: &MeshData) -> Vec<MeshData> {
-    const SIDE: f32 = 9.0 * BLOCK;
-    const FEW: usize = 40_000;
+/// Blocks along each side of a piece.
+const PIECE: i32 = 9;
+
+pub fn piece_of((x, z): Block) -> Block {
+    (x.div_euclid(PIECE), z.div_euclid(PIECE))
+}
+
+/// The pieces that look different after something was changed between these corners.
+pub fn pieces_around(low: Vec2, high: Vec2) -> Vec<Block> {
+    // Edges wander, light falls over a slope, and a block goes by those beside it.
+    const MORE: f32 = BLOCK + 1.5;
+    let first = ((low - MORE) / BLOCK).floor().as_ivec2();
+    let last = ((high + MORE) / BLOCK).floor().as_ivec2();
+    let (first, last) = (piece_of(first.into()), piece_of(last.into()));
+    let all = (first.0..=last.0).flat_map(|x| (first.1..=last.1).map(move |z| (x, z)));
+    all.collect()
+}
+
+/// Cuts a ground into squares, so that only those that are seen have to be drawn, and only
+/// those that change have to be made again.
+pub fn pieces(mesh: &MeshData) -> Vec<(Block, MeshData)> {
+    const SIDE: f32 = PIECE as f32 * BLOCK;
     let [part] = mesh.textured.as_slice() else {
-        return vec![mesh.clone()];
+        return vec![((0, 0), mesh.clone())];
     };
-    if mesh.indices.len() / 3 < FEW {
-        return vec![mesh.clone()];
-    }
     let mut squares: BTreeMap<Block, (MeshData, HashMap<u32, u32>)> = BTreeMap::new();
     for triangle in mesh.indices.as_chunks::<3>().0 {
         let corners = triangle.map(|i| mesh.vertices[i as usize].position);
@@ -173,9 +217,9 @@ pub fn pieces(mesh: &MeshData) -> Vec<MeshData> {
             piece.indices.push(new);
         }
     }
-    let pieces = squares.into_values();
+    let pieces = squares.into_iter();
     pieces
-        .map(|(piece, _)| piece.textured(part.material.clone()))
+        .map(|(at, (piece, _))| (at, piece.textured(part.material.clone())))
         .collect()
 }
 
@@ -363,6 +407,12 @@ impl Part<'_> {
 }
 
 impl Floor {
+    /// The squares of a piece have something else on them now.
+    pub fn repave(&mut self, piece: Block, paved: &[Block]) {
+        self.paved.retain(|block| piece_of(*block) != piece);
+        self.paved.extend_from_slice(paved);
+    }
+
     pub fn contains(&self, at: Vec2) -> bool {
         let inside = at - self.corner;
         inside.cmpge(Vec2::ZERO).all() && inside.cmplt(self.size).all()
@@ -561,6 +611,35 @@ mod tests {
                 map.key
             );
             assert!(edges.values().all(|n| *n == 1));
+        }
+    }
+
+    #[test]
+    fn a_piece_that_is_laid_again_is_the_same() {
+        let textures = Textures::load(&testing::assets()).unwrap();
+        let data = testing::lands();
+        for map in &data.maps {
+            let layout = Layout::of(map);
+            let all = create(&textures, map, &layout, 70.0);
+            // Around the spawn, and at the edge of both grounds.
+            let edge = Vec2::from(map.min) + 1.0;
+            let mut places = pieces_around(Vec2::from(map.spawn), Vec2::from(map.spawn));
+            places.extend(pieces_around(edge, edge));
+            for place in places {
+                let again = lay_piece(&textures, map, &layout, 70.0, place);
+                for (all, again) in all.iter().zip(&again) {
+                    let paved = |floor: &Floor| {
+                        let paved = floor.paved.iter().filter(|b| piece_of(**b) == place);
+                        paved.copied().collect::<Vec<_>>()
+                    };
+                    assert_eq!(paved(&all.floor), again.floor.paved);
+                    let old = pieces(&all.mesh).into_iter().find(|(at, _)| *at == place);
+                    let new = pieces(&again.mesh).into_iter().next();
+                    let old = old.map(|(_, mesh)| (mesh.vertices, mesh.indices));
+                    let new = new.map(|(_, mesh)| (mesh.vertices, mesh.indices));
+                    assert!(old == new, "{} {place:?}", map.key);
+                }
+            }
         }
     }
 }
