@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use collision::{distance, CollisionWorld};
+use collision::{distance, CollisionWorld, Touch};
 use gamedata::{Heightfield, MapDef, Obstacle, Terrain, TerrainConfig};
 use protocol::{Vec3, TICK_DT};
 
@@ -197,4 +197,38 @@ fn blocked_places_are_left_for_the_nearest_free_one() {
         assert!(distance(p, at(x, 1.0)) < nearest + 0.5, "{x}: {p:?}");
         assert_eq!(p.y, world.height_at(p.x, p.z));
     }
+}
+
+#[test]
+fn it_says_what_one_pushes_against() {
+    let boxed = |x: f32| Obstacle::Box {
+        center: [x, 0.0],
+        half_extents: [1.0, 3.0],
+        height: 2.0,
+        rotation: 0.0,
+    };
+    // Up a cliff in the east, into a lake in the west.
+    let ground = terrain(0.5, Some(-1.0), |x, _| {
+        (x - 10.0).max(0.0) * 3.0 - (-10.0 - x).max(0.0) * 0.4
+    });
+    let world = CollisionWorld::new(&map(Some(ground), vec![boxed(-15.0), boxed(5.0)]));
+    let against = |from: Vec3, dir: [f32; 2]| {
+        let p = walk(&world, from, dir, 200);
+        (world.touched(p, dir, RADIUS), p)
+    };
+    let (east, west, south) = ([1.0, 0.0], [-1.0, 0.0], [0.0, 1.0]);
+    let (wall, p) = against(at(0.0, 0.0), east);
+    assert_eq!(wall, Some(Touch::Obstacle(1)));
+    assert_eq!(world.touched(p, west, RADIUS), None, "away from it");
+    assert_eq!(world.touched(p, south, RADIUS), None, "along it");
+    assert_eq!(world.touched(p, [0.0, 0.0], RADIUS), None);
+    assert_eq!(world.touched(at(0.0, 0.0), east, RADIUS), None, "far away");
+    assert_eq!(world.touched(p, [f32::NAN, 0.0], RADIUS), None);
+    assert_eq!(against(at(0.0, 8.0), east).0, Some(Touch::Slope));
+    assert_eq!(against(at(0.0, 8.0), west).0, Some(Touch::Water));
+    assert_eq!(against(at(0.0, 8.0), south).0, Some(Touch::Border));
+    // Into the corner of a wall and the edge: what is more in the way.
+    let p = walk(&world, at(0.0, 8.0), [1.0, 1.0], 200);
+    assert_eq!(world.touched(p, [1.0, 0.2], RADIUS), Some(Touch::Slope));
+    assert_eq!(world.touched(p, [0.2, 1.0], RADIUS), Some(Touch::Border));
 }

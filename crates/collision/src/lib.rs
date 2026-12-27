@@ -26,7 +26,7 @@ mod terrain;
 pub mod ways;
 mod world;
 
-pub use world::CollisionWorld;
+pub use world::{CollisionWorld, Touch};
 
 use protocol::Vec3;
 

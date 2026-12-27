@@ -160,6 +160,19 @@ impl Solid {
     }
 }
 
+/// What stops somebody, see [`CollisionWorld::touched`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Touch {
+    /// By its place in [`MapDef::obstacle`].
+    Obstacle(usize),
+    /// Ground that is too steep.
+    Slope,
+    /// Water that is too deep.
+    Water,
+    /// The edge of the map.
+    Border,
+}
+
 /// The solid parts of one map: its border rectangle, its obstacles and the
 /// ground that is too steep or too deep under water.
 ///
@@ -168,7 +181,9 @@ pub struct CollisionWorld {
     min: Vector,
     max: Vector,
     spawn: Vector,
+    /// The obstacles of the map in their order, and after them its ground.
     solids: Vec<Solid>,
+    obstacles: usize,
     tree: Bvh,
     /// Gap kept between a moving circle and an obstacle, so that rounding
     /// can never put the circle inside it. Grows with the size of the
@@ -199,6 +214,7 @@ impl CollisionWorld {
             spawn: Vector::new(map.spawn[0], map.spawn[1]),
             tree: Bvh::from_leaves(BvhBuildStrategy::default(), &boxes),
             solids,
+            obstacles: map.obstacle.len(),
             skin: (largest * 2e-6).max(1e-3),
             terrain: map.terrain.clone(),
         }
@@ -286,6 +302,79 @@ impl CollisionWorld {
             .solids_in(&area)
             .all(|s| passes(s, from, to - from, radius));
         clear
+    }
+
+    /// What a circle at a free position pushes against when it wants to go in
+    /// the direction `dir`, as in [`step`](Self::step): of all it touches what
+    /// is most in the way. `None`: nothing holds it up. To tell people; moving
+    /// does not need it.
+    pub fn touched(&self, position: Vec3, dir: [f32; 2], radius: f32) -> Option<Touch> {
+        let radius = usable_radius(radius);
+        let p = Vector::new(position.x, position.z);
+        let motion = self.wanted_motion(dir, 1.0, 1.0);
+        let length = motion.length();
+        if length <= 1e-6 || !p.is_finite() {
+            return None;
+        }
+        // Half a degree along a wall is not against it.
+        let least = length * 0.01;
+        // `slide` stops within two skins.
+        let near = 3.0 * self.skin;
+        let mut most: Option<(f32, Touch)> = None;
+        let mut push = |approach: f32, touch: Touch| {
+            if approach > least && most.is_none_or(|(before, _)| approach > before) {
+                most = Some((approach, touch));
+            }
+        };
+        let reach = radius + near;
+        let area = Aabb::from_half_extents(p, Vector::new(reach, reach));
+        for i in self.tree.intersect_aabb(&area).map(|i| i as usize) {
+            let Some(solid) = self.solids.get(i) else {
+                continue;
+            };
+            let contact = solid.contact(p);
+            if contact.distance - radius > near {
+                continue;
+            }
+            let touch = if i < self.obstacles {
+                Touch::Obstacle(i)
+            } else {
+                self.kind_of_ground(p - contact.normal * contact.distance, contact.normal)
+            };
+            push(-motion.dot(contact.normal), touch);
+        }
+        let (lo, hi) = self.bounds(radius);
+        for (gap, approach) in [
+            (p.x - lo.x, -motion.x),
+            (hi.x - p.x, motion.x),
+            (p.y - lo.y, -motion.y),
+            (hi.y - p.y, motion.y),
+        ] {
+            if gap <= near {
+                push(approach, Touch::Border);
+            }
+        }
+        most.map(|(_, touch)| touch)
+    }
+
+    /// Why the ground behind a point on the surface of a solid cannot be entered.
+    fn kind_of_ground(&self, surface: Vector, normal: Vector) -> Touch {
+        let Some(terrain) = &self.terrain else {
+            return Touch::Slope;
+        };
+        let heights = terrain.heights();
+        let cell = Vector::from(heights.position(1, 1)) - Vector::from(heights.position(0, 0));
+        // At corners that are filled the cell itself is one that could be entered.
+        let behind = [0.1, 0.5, 1.0].map(|part| surface - normal * (cell.length() * part));
+        let deep = behind
+            .iter()
+            .find(|at| !terrain.is_walkable(at.x, at.y))
+            .is_some_and(|at| terrain.is_too_deep(at.x, at.y));
+        if deep {
+            Touch::Water
+        } else {
+            Touch::Slope
+        }
     }
 
     /// The displacement asked for, never longer than the map's diagonal.

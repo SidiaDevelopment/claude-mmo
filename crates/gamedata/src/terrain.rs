@@ -340,10 +340,19 @@ impl Terrain {
     /// Whether the cell between the samples (i, j) and (i + 1, j + 1) can be
     /// entered.
     pub fn is_cell_walkable(&self, i: usize, j: usize) -> bool {
+        !self.is_cell_too_deep([i, j])
+            && self.heights.steepest_squared([i, j]) <= self.max_slope * self.max_slope
+    }
+
+    fn is_cell_too_deep(&self, cell: [usize; 2]) -> bool {
         let deepest = self.water_level.map(|level| level - self.wading_depth);
-        let lowest = self.heights.corners([i, j]).into_iter().reduce(f32::min);
-        let too_deep = deepest.is_some_and(|deepest| lowest.is_some_and(|l| l < deepest));
-        !too_deep && self.heights.steepest_squared([i, j]) <= self.max_slope * self.max_slope
+        let lowest = self.heights.corners(cell).into_iter().reduce(f32::min);
+        deepest.is_some_and(|deepest| lowest.is_some_and(|l| l < deepest))
+    }
+
+    /// Whether water is why the cell at this place cannot be entered.
+    pub fn is_too_deep(&self, x: f32, z: f32) -> bool {
+        self.is_cell_too_deep(self.heights.spot([x, z]).cell)
     }
 
     /// Whether the cell at this place can be entered. Obstacles, and the room
