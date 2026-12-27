@@ -82,12 +82,6 @@ them.
 | ![A spell of light cast on the market square at night](docs/screenshots/vfx-holy-wave.png) | ![A campfire on the beach at night, with the lighthouse behind](docs/screenshots/vfx-campfire.png) |
 |---|---|
 
-To take the pictures of the town, the weather, the water and the effects again:
-
-```powershell
-target\release\mmo-client.exe --showcase --script client/scripts/readme.mmo --size 1600x900
-```
-
 ## The editor
 
 `mmo-editor` is one window for everything in the game that is data: maps,
