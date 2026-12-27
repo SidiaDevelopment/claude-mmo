@@ -173,6 +173,14 @@ impl TextureData {
         self.import
     }
 
+    /// The file it is of, if it is of one.
+    pub fn file(&self) -> Option<&Path> {
+        match &self.from {
+            From::Pixels(_) => None,
+            From::File(file) => Some(&file.name),
+        }
+    }
+
     /// One white pixel, for a [`Material`] that has only a [`Detail`].
     pub fn white() -> Arc<Self> {
         static WHITE: LazyLock<Arc<TextureData>> = LazyLock::new(|| {

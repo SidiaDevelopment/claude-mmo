@@ -28,17 +28,40 @@ fn run(arguments: &[String]) -> anyhow::Result<()> {
             let mut files = bundle::files_under(assets)
                 .with_context(|| format!("cannot read {}", assets.display()))?;
             // Which bundle each goes into, where it or its folder says so.
-            let tags = bundle::tags::of(assets, &files)?;
+            let mut tags = bundle::tags::of(assets, &files)?;
+            let asset_files = files.clone();
             // More folders, each under a name of its own.
             let mut rest = arguments[3..].iter();
             while let Some(flag) = rest.next() {
                 let more = rest.next().filter(|_| flag == "--with").context(USAGE)?;
                 let (name, from) = more.split_once('=').context(USAGE)?;
                 let from = PathBuf::from(from);
-                let inside = bundle::files_under(&from)
+                let mut inside = bundle::files_under(&from)
                     .with_context(|| format!("cannot read {}", from.display()))?;
+                // What was imported goes with the asset it was made from.
+                let made = match inside.remove(bundle::tags::SOURCES) {
+                    Some(sources) => {
+                        let text = std::fs::read_to_string(&sources)
+                            .with_context(|| format!("cannot read {}", sources.display()))?;
+                        bundle::tags::made_from(&text, &asset_files)
+                    }
+                    None => Default::default(),
+                };
+                let mut traced = 0;
                 for (path, file) in inside {
+                    let asset = made.get(&path);
+                    let tag = asset.map(|asset| match tags.get(asset) {
+                        Some(tag) => tag.clone(),
+                        None => bundle::group(asset, 1, 1),
+                    });
+                    traced += usize::from(tag.is_some());
+                    if let Some(tag) = tag {
+                        tags.insert(format!("{name}/{path}"), tag);
+                    }
                     files.insert(format!("{name}/{path}"), file);
+                }
+                if !made.is_empty() {
+                    println!("{name}: {traced} files go with the asset they were made from");
                 }
             }
             let manifest = bundle::pack(&files, &tags, out)?;

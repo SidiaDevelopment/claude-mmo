@@ -220,3 +220,14 @@ answers from its bundles; see `crates/bundle/BUNDLES.md`.
 `Context::set_texture_skip(levels)` leaves out the largest versions of
 every picture of a model that is loaded afterwards: 1 for half the size.
 The client's option "Textures" (full, half, quarter) sets it at the start.
+
+## Where a kept file came from
+
+`.import/sources.txt` has a line for each kept file that the engine could
+trace: its name, a tab, the file of the asset (`import::came_from`). A
+picture is traced to its file, the maps of a surface to the first of
+their pictures that is a file, a mesh to its model as long as it is that
+model unchanged (`MeshData::source`; whoever builds a new mesh from
+several loses it). `crates/bundle` reads the file to pack what was
+imported beside its asset. It is only added to, a line at a time; delete
+it with the folder.

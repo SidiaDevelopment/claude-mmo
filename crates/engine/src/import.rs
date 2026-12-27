@@ -385,6 +385,46 @@ fn sweep(cache: &Path) -> usize {
     removed
 }
 
+/// The file in the folder of the import that says where each kept file came
+/// from: a line for each, its name (`textures/<number>.tex`), a tab and the
+/// file of the asset. A name may be there several times; the last line counts.
+/// `crates/bundle` reads it, to pack what was imported with its asset.
+pub const SOURCES: &str = "sources.txt";
+
+/// What [`came_from`] has said in this run or found said before, by folder.
+static CAME_FROM: LazyLock<Mutex<HashMap<PathBuf, HashMap<String, PathBuf>>>> =
+    LazyLock::new(Mutex::default);
+
+/// Notes that the kept file `name` (from the folder of the import, with `/`)
+/// is made from the asset `source`. Written only when it is news.
+pub(crate) fn came_from(cache: &Path, name: &str, source: &Path) {
+    use std::io::Write;
+    if !writes() {
+        return;
+    }
+    let mut known = CAME_FROM.lock().unwrap_or_else(PoisonError::into_inner);
+    let known = known.entry(cache.to_owned()).or_insert_with(|| {
+        let text = std::fs::read_to_string(cache.join(SOURCES)).unwrap_or_default();
+        let lines = text.lines().filter_map(|line| line.split_once('\t'));
+        lines
+            .map(|(name, source)| (name.to_owned(), PathBuf::from(source)))
+            .collect()
+    });
+    if known.get(name).is_some_and(|said| said == source) {
+        return;
+    }
+    known.insert(name.to_owned(), source.to_owned());
+    let line = format!("{name}\t{}\n", source.to_string_lossy().replace('\\', "/"));
+    let written = std::fs::create_dir_all(cache).and_then(|()| {
+        let mut file = std::fs::OpenOptions::new();
+        let mut file = file.create(true).append(true).open(cache.join(SOURCES))?;
+        file.write_all(line.as_bytes())
+    });
+    if let Err(error) = written {
+        tracing::warn!(%error, "cannot note where an imported file came from");
+    }
+}
+
 static WRITES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// `false`: nothing is written into the folder of the import from now on. What
@@ -734,7 +774,7 @@ pub(crate) struct Kept {
 }
 
 /// Where a picture is kept, from the folder of the import.
-fn kept_name(key: u64) -> String {
+pub(crate) fn kept_name(key: u64) -> String {
     format!("textures/{key:016x}.tex")
 }
 

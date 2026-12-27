@@ -53,6 +53,9 @@ pub struct MeshData {
     /// The triangles that have a texture, in the order of `indices`. The others
     /// only have their vertex colours.
     pub textured: Vec<TexturedPart>,
+    /// The file of the model it was read from, as long as it is that model:
+    /// what is imported of it is packed with that file.
+    pub source: Option<std::sync::Arc<std::path::Path>>,
 }
 
 /// Point of a [`MeshData::revolve`] outline.

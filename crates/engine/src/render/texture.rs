@@ -318,7 +318,7 @@ impl Textures {
         let color = |texture: &Arc<TextureData>| {
             let key = color_key(texture, cutoff);
             let how = texture.import();
-            self.picture(device, queue, key, COLORS, how, || {
+            self.picture(device, queue, key, COLORS, (how, texture.file()), || {
                 Mips::new(texture, cutoff)
             })
         };
@@ -337,6 +337,12 @@ impl Textures {
                 Last::Metallic
             };
             let key = detail_key(detail, ground, color);
+            // Made of several pictures: it goes with the first that is a file.
+            let normal = detail.normal.as_ref().map(|map| &map.texture);
+            let height = detail.height.as_ref().map(|map| &map.texture);
+            let maps = [normal, detail.metallic_roughness.as_ref(), height, color];
+            let from = maps.into_iter().flatten().find_map(|map| map.file());
+            let from = from.or(material.texture.file());
             if ground {
                 // As it is, in one picture: with three layers, two pictures
                 // for each are three more to read for every pixel, which
@@ -347,14 +353,16 @@ impl Textures {
                     compress: false,
                     ..of_surface
                 };
-                let packed = self.picture(device, queue, key, NUMBERS, how, || pack(detail, &last));
+                let packed = self.picture(device, queue, key, NUMBERS, (how, from), || {
+                    pack(detail, &last)
+                });
                 return vec![packed];
             }
             // Packed once for both, and only if one of them is not known.
             let parts = RefCell::new(None);
             let part = |part: u8| {
                 let key = part_key(key, part);
-                self.picture(device, queue, key, NUMBERS, of_surface, || {
+                self.picture(device, queue, key, NUMBERS, (of_surface, from), || {
                     let mut parts = parts.borrow_mut();
                     let parts = parts.get_or_insert_with(|| split(&pack(detail, &last)).map(Some));
                     parts[usize::from(part)].take().expect("made once")
@@ -444,7 +452,7 @@ impl Textures {
         queue: &wgpu::Queue,
         key: u64,
         format: wgpu::TextureFormat,
-        how: TextureImport,
+        (how, from): (TextureImport, Option<&std::path::Path>),
         make: impl FnOnce() -> Mips,
     ) -> Arc<Picture> {
         let skip = self.skip.load(Ordering::Relaxed);
@@ -464,7 +472,12 @@ impl Textures {
         };
         // Also what is not compressed: making it takes longer than reading it.
         let mut mips = match import::cache() {
-            Some(cache) => Mips::imported(&cache, kept, compress, make),
+            Some(cache) => {
+                if let Some(from) = from {
+                    import::came_from(&cache, &import::kept_name(kept), from);
+                }
+                Mips::imported(&cache, kept, compress, make)
+            }
             None => make(),
         };
         mips.skip(skip);

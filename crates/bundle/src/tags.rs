@@ -145,6 +145,31 @@ pub fn of(root: &Path, files: &BTreeMap<String, PathBuf>) -> io::Result<BTreeMap
     Ok(tags)
 }
 
+/// The file in a folder of the import that says where each file in it came
+/// from (`engine::import::SOURCES`). It names files of whoever built the
+/// game, so it is never packed.
+pub const SOURCES: &str = "sources.txt";
+
+/// For the files of a folder of the import: the asset each was made from, by
+/// its path in that folder. `text` is its [`SOURCES`], and `assets` says which
+/// paths are assets. A source is found by the end of its path, since it was
+/// written with the whole path of some checkout.
+pub fn made_from(text: &str, assets: &BTreeMap<String, PathBuf>) -> BTreeMap<String, String> {
+    let mut made = BTreeMap::new();
+    for (name, source) in text.lines().filter_map(|line| line.split_once('\t')) {
+        let source = source.replace('\\', "/");
+        // The longest end that is an asset.
+        let ends = source.match_indices('/').map(|(at, _)| &source[at + 1..]);
+        let asset = std::iter::once(source.as_str()).chain(ends);
+        match asset.into_iter().find(|end| assets.contains_key(*end)) {
+            // The last line about a file counts.
+            Some(asset) => made.insert(name.to_owned(), asset.to_owned()),
+            None => made.remove(name),
+        };
+    }
+    made
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,5 +227,21 @@ mod tests {
             "{refused}"
         );
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn what_was_imported_is_traced_to_its_asset() {
+        let assets = ["models/wolf.glb", "wolf.glb", "models/textures/a.png"];
+        let assets = assets.map(|path| (path.to_owned(), PathBuf::new())).into();
+        let text = "textures/01.tex\tD:/game/assets/models/textures/a.png\n\
+                    meshes/02.mesh\tD:\\other\\assets\\models\\wolf.glb\n\
+                    meshes/03.mesh\tD:/game/assets/models/gone.glb\n\
+                    meshes/04.mesh\tD:/game/assets/models/wolf.glb\n\
+                    meshes/04.mesh\tD:/game/assets/models/gone.glb\n";
+        let made = made_from(text, &assets);
+        let of = |name: &str| made.get(name).map(String::as_str);
+        assert_eq!(of("textures/01.tex"), Some("models/textures/a.png"));
+        assert_eq!(of("meshes/02.mesh"), Some("models/wolf.glb"));
+        assert_eq!((of("meshes/03.mesh"), of("meshes/04.mesh")), (None, None));
     }
 }

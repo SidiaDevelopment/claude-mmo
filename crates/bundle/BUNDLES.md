@@ -36,6 +36,18 @@ A file gets its tag from the first of these that says one:
 3. the line of its folder in `import.json`:
    `{ "folder": "models", "bundle": "world" }` (the narrowest folder wins).
 
+**What was imported goes with its asset.** The compressed pictures and the
+prepared meshes in the folder of the import (`--with import=.import`) are
+named by numbers. The engine notes in `.import/sources.txt` which asset
+each was made from, whenever it reads or makes one, and `mmo-bundle` packs
+it into the bundle of that asset: the compressed walls of the town are in
+`world` beside their PNG. What nobody has noted stays in a bundle
+`import`: files of older versions of an asset, pictures of effects, and
+meshes that the game puts together from several models (the ground of a
+map). `sources.txt` itself is never packed. So before packing, run the
+game once over every map with the build that packs, or most of it lands
+in `import`.
+
 A `.meta` goes where the file it is about goes. A tag that is not in the
 list is refused when packing, with the list. A file without a tag goes
 into the bundle of its top folder; so does what `--with` adds (`data`,
@@ -160,9 +172,9 @@ it trusts (`certs/ca.pem`), which is to be compiled into the program.
 * The certificate the client trusts (`certs/ca.pem`) is a file beside the
   game.
 * The editor reads files only.
-* What was imported ahead of time (`import/`) is one bundle of its own and
-  does not follow the tags: its files are named by numbers that only the
-  engine can trace back to a picture. It is most of a set.
+* The folder of the import is packed as it is, with what older versions
+  of the assets left there: nothing says that a kept file is of no use
+  any more. Those files make the bundle `import` larger than it has to be.
 * The pictures are packed as PNG, and what was imported of them besides.
   A picture is known by the bytes of its file, so the client still reads
   each PNG once to hash it, and the first bytes for its size. The hash is

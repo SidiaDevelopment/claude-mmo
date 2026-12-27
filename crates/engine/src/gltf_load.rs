@@ -129,7 +129,9 @@ pub fn load_gltf_from(
         shared: pictures.clone(),
         ..File::read(bytes, path, beside)?
     };
-    read_static(&file).map_err(|reason| unsupported(path, reason))
+    let mut mesh = read_static(&file).map_err(|reason| unsupported(path, reason))?;
+    mesh.source = Some(path.into());
+    Ok(mesh)
 }
 
 fn read_static(file: &File) -> Result<MeshData, String> {
@@ -304,7 +306,9 @@ pub fn load_animated_gltf_from(
     beside: &Beside,
 ) -> Result<AnimatedModelData, ModelError> {
     let file = File::read(bytes, path, beside)?;
-    read_animated(&file).map_err(|reason| unsupported(path, reason))
+    let mut model = read_animated(&file).map_err(|reason| unsupported(path, reason))?;
+    model.mesh.source = Some(path.into());
+    Ok(model)
 }
 
 fn unsupported(path: &Path, reason: String) -> ModelError {
@@ -1040,6 +1044,7 @@ fn read_primitive(primitive: &gltf::Primitive<'_>, file: &File) -> Result<Part, 
                 .collect(),
             indices,
             textured: Vec::new(),
+            source: None,
         },
     };
     if let Some((material, _)) = surface {
