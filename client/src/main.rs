@@ -43,8 +43,9 @@ use script::{Runner, Script};
 #[derive(Parser)]
 #[command(about = "The game client")]
 struct Options {
-    /// Login server.
-    #[arg(long, default_value = "https://localhost:8443")]
+    /// Login server. The default is what `MMO_LOGIN_URL` was when the program
+    /// was built, for a release; else the one on this computer.
+    #[arg(long, default_value = option_env!("MMO_LOGIN_URL").unwrap_or("https://localhost:8443"))]
     login_url: String,
     /// Certificate authority to trust [default: certs/ca.pem, found like the
     /// data directory]

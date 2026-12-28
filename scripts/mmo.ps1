@@ -15,6 +15,14 @@ Backend control. Run from anywhere:  scripts\mmo.ps1 <command>
   stories         Check data\stories: prints every problem as  file: node N: reason.
   maps            Check data\maps, all maps together, and find the ways of the townsfolk again
                   where they are out of date. With --check it only reports.
+  release <name>  Build, pack, try and sign the next release into releases\ (channel "next").
+                  --notes <file>: what is new. --allow-changes: also with uncommitted changes.
+                  For players set MMO_LOGIN_URL and MMO_DOWNLOAD_URL first; else it is for this PC.
+  try-release     Hand out releases\ on this PC and open the launcher for the channel "next".
+  publish         Give the release on "next" to the players. --to <folder>: and copy what is
+                  new to the folder of a web server.
+  server <what>   The server for players: setup, update, status, logs, backup, fetch-backups,
+                  restore. See deploy\README.md.
   check           Quick check, a few minutes, no Docker: everything compiles, lint, fast tests.
   check-full      Full diagnostic on the separate test backend (under an hour): failure
                   checks, 200 bots for 10 minutes, audit of every item and all gold.
@@ -79,6 +87,32 @@ function Confirm-Destructive([string]$What) {
     $answer = Read-Host "Type YES to continue"
     if ($answer -cne "YES") { Write-Host "Cancelled. Nothing was changed."; exit 1 }
 }
+
+# Runs a program and stops if it fails.
+function Invoke-Checked([string]$What, [string]$Program, [string[]]$ProgramArgs) {
+    & $Program @ProgramArgs
+    if ($LASTEXITCODE -ne 0) { throw "$What failed" }
+}
+
+# The same for a program with a window of its own, which PowerShell does not wait for.
+function Invoke-Client([string]$What, [string]$Program, [string]$Folder, [string[]]$ProgramArgs) {
+    $quoted = $ProgramArgs | ForEach-Object { '"' + $_ + '"' }
+    $p = Start-Process -FilePath $Program -ArgumentList $quoted -WorkingDirectory $Folder -NoNewWindow -PassThru
+    $null = $p.Handle # Without this the exit code is not kept.
+    $p.WaitForExit()
+    if ($p.ExitCode -ne 0) { throw "$What failed (exit code $($p.ExitCode))" }
+}
+
+# What releases are signed and packed with. Outside the repository on purpose.
+$ReleaseKeys = if ($env:MMO_RELEASE_KEYS) { $env:MMO_RELEASE_KEYS } else { Join-Path $HOME ".mmo-release" }
+$ReleaseTarget = Join-Path $Root "target-release"
+$ReleaseBin = Join-Path $ReleaseTarget "release"
+$Releases = Join-Path $Root "releases"
+# The server for players, once "server setup" has been run: its name, and how SSH reaches it.
+$ServerKeys = Join-Path $ReleaseKeys "server"
+$Server = if (Test-Path "$ServerKeys\server.json") { Get-Content "$ServerKeys\server.json" -Raw | ConvertFrom-Json }
+# Where the client and the servers must have the same version.
+$SharedPaths = "data", "crates/protocol", "crates/gamedata", "crates/story", "crates/rules", "crates/collision", "crates/worldclock"
 
 $TestEnvOverrides = @{
     POSTGRES_PORT       = "55432"
@@ -220,6 +254,116 @@ switch ($Command) {
     "maps" {
         cargo run --quiet -p maptool -- (Join-Path $Root "data") @Rest
         if ($LASTEXITCODE -ne 0) { throw "there are errors in data\maps" }
+    }
+    "release" {
+        $name = $null; $notes = $null; $allowChanges = $false
+        for ($i = 0; $i -lt $Rest.Count; $i++) {
+            switch ($Rest[$i]) {
+                "--notes" { $i++; $notes = (Resolve-Path $Rest[$i]).Path }
+                "--allow-changes" { $allowChanges = $true }
+                default { $name = $Rest[$i] }
+            }
+        }
+        if (-not $name) { throw "usage: scripts\mmo.ps1 release <name> [--notes <file>] [--allow-changes]" }
+        if (-not $allowChanges -and (git status --porcelain)) { throw "there are uncommitted changes; commit them, or use --allow-changes to try something" }
+        $before = @{}
+        $names = "MMO_BUNDLE_KEY", "MMO_RELEASE_KEY", "MMO_LOGIN_URL", "MMO_DOWNLOAD_URL", "MMO_SILENT", "CARGO_TARGET_DIR", "RUSTFLAGS"
+        foreach ($k in $names) { $before[$k] = [Environment]::GetEnvironmentVariable($k) }
+        $stage = Join-Path ([System.IO.Path]::GetTempPath()) "mmo-release-stage"
+        try {
+            if (-not $env:MMO_LOGIN_URL) { $env:MMO_LOGIN_URL = if ($Server) { "https://$($Server.name):8443" } else { "https://localhost:8443" } }
+            if (-not $env:MMO_DOWNLOAD_URL) { $env:MMO_DOWNLOAD_URL = if ($Server) { "https://$($Server.name)" } else { "http://127.0.0.1:8090" } }
+            # The game trusts one certificate authority: that of the server it is for.
+            $ca = if ($Server -and ([Uri]$env:MMO_LOGIN_URL).Host -eq $Server.name) { "$ServerKeys\ca.pem" } else { "certs\ca.pem" }
+            if (-not (Test-Path $ca)) { throw "$ca is missing: the game would trust no server (scripts\mmo.ps1 cert)" }
+            # Microsoft's C++ files become part of the programs: not every PC has them.
+            $env:RUSTFLAGS = "-C target-feature=+crt-static"
+            $env:MMO_SILENT = "1"
+            # A folder of its own: these programs have other keys and addresses built in.
+            $env:CARGO_TARGET_DIR = $ReleaseTarget
+            $signing = Join-Path $ReleaseKeys "signing.key"
+            $bundleKey = Join-Path $ReleaseKeys "bundle.key"
+            New-Item -ItemType Directory -Force $ReleaseKeys | Out-Null
+            if (-not (Test-Path $bundleKey)) { [System.IO.File]::WriteAllText($bundleKey, (New-Secret 32)) }
+            $newKey = -not (Test-Path $signing)
+            $env:MMO_BUNDLE_KEY = ([System.IO.File]::ReadAllText($bundleKey)).Trim()
+
+            Invoke-Checked "building the release tool" cargo @("build", "--release", "-p", "release")
+            $tool = Join-Path $ReleaseBin "mmo-release.exe"
+            $env:MMO_RELEASE_KEY = & $tool key $signing --create
+            if ($LASTEXITCODE -ne 0) { throw "no signing key" }
+            if ($newKey) {
+                Write-Host "New keys in $ReleaseKeys. Keep a copy in a safe place: without signing.key no launcher takes an update from you again." -ForegroundColor Yellow
+            }
+            Invoke-Checked "building" cargo @("build", "--release", "-p", "client", "-p", "bundle", "-p", "launcher")
+            foreach ($program in "mmo-client.exe", "mmo-launcher.exe") {
+                $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes((Join-Path $ReleaseBin $program)))
+                if ($text -match "(?i)(vcruntime|msvcp)\d+\.dll") { throw "$program needs $($Matches[0]), which players may not have" }
+            }
+
+            # What the game prepares from its assets: only what is used is packed.
+            Remove-Item ".import\sources.txt" -ErrorAction SilentlyContinue
+            $client = Join-Path $ReleaseBin "mmo-client.exe"
+            $pictures = Join-Path $ReleaseTarget "pictures"
+            foreach ($script in "maps", "showcase") {
+                Write-Host "Running through the game: $script"
+                Invoke-Client "the script $script" $client $Root @("--showcase", "--script", "client\scripts\$script.mmo", "--var", "out=$pictures\$script")
+            }
+
+            # Outside the repository, where the game would find assets and data as folders.
+            if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+            New-Item -ItemType Directory -Force "$stage\certs" | Out-Null
+            Invoke-Checked "packing" (Join-Path $ReleaseBin "mmo-bundle.exe") @("pack", "assets", "$stage\bundles", "--with", "import=.import", "--with", "data=data")
+            Copy-Item $client $stage
+            Copy-Item $ca "$stage\certs"
+            $packed = @(Get-ChildItem -Recurse -File $stage).Count
+            Write-Host "Trying the packed game"
+            Invoke-Client "the packed game" "$stage\mmo-client.exe" $stage @("--showcase", "--script", "$Root\client\scripts\maps.mmo", "--var", "out=$pictures\packed")
+            if (@(Get-ChildItem -Recurse -File $stage).Count -ne $packed) { throw "the game wrote files into its own folder: $stage" }
+
+            $makeArgs = @("make", $stage, $Releases, "--key", $signing, "--name", $name, "--launcher", (Join-Path $ReleaseBin "mmo-launcher.exe"))
+            if ($notes) { $makeArgs += @("--notes", $notes) }
+            Invoke-Checked "making the release" $tool $makeArgs
+            # For publish: what is built for this PC only is not for players.
+            [System.IO.File]::WriteAllText((Join-Path $Releases "addresses.txt"), "$($env:MMO_LOGIN_URL)`n$($env:MMO_DOWNLOAD_URL)`n")
+            # For "server update": does what it brings to the server belong to this game?
+            $commit = if (git status --porcelain -- $SharedPaths) { "changed" } else { git rev-parse HEAD }
+            [System.IO.File]::WriteAllText((Join-Path $Releases "commit.txt"), $commit)
+            Copy-Item (Join-Path $ReleaseBin "mmo-launcher.exe") $Releases
+            Write-Host "Login server: $($env:MMO_LOGIN_URL)   Download server: $($env:MMO_DOWNLOAD_URL)"
+            Write-Host "Try it:  scripts\mmo.ps1 try-release    Then:  scripts\mmo.ps1 publish"
+        }
+        finally {
+            foreach ($k in $names) { [Environment]::SetEnvironmentVariable($k, $before[$k]) }
+            if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+        }
+    }
+    "try-release" {
+        $tool = Join-Path $ReleaseBin "mmo-release.exe"
+        if (-not (Test-Path "releases\next.release")) { throw "there is no release yet (scripts\mmo.ps1 release <name>)" }
+        $server = Start-Process -FilePath $tool -ArgumentList @("serve", "`"$Releases`"") -NoNewWindow -PassThru
+        try {
+            Start-Sleep -Milliseconds 500
+            # Not below the repository: the game would find its assets there.
+            $p = Start-Process -FilePath "releases\mmo-launcher.exe" -PassThru -ArgumentList @("--channel", "next", "--url", "http://127.0.0.1:8090", "--folder", "`"$env:LOCALAPPDATA\MMO-try`"")
+            $p.WaitForExit()
+        }
+        finally { if (-not $server.HasExited) { Stop-Process -Id $server.Id } }
+    }
+    "publish" {
+        $publishArgs = @("publish", $Releases, "--key", (Join-Path $ReleaseKeys "signing.key"))
+        if ($Rest) {
+            if ($Rest.Count -ne 2 -or $Rest[0] -ne "--to") { throw "usage: scripts\mmo.ps1 publish [--to <folder>]" }
+            if ((Get-Content "releases\addresses.txt" -Raw) -match "localhost|127\.0\.0\.1") {
+                throw "this release only works on this PC: set MMO_LOGIN_URL and MMO_DOWNLOAD_URL and make it again"
+            }
+            $publishArgs += $Rest
+        }
+        Invoke-Checked "publishing" (Join-Path $ReleaseBin "mmo-release.exe") $publishArgs
+    }
+    "server" {
+        . "$PSScriptRoot\server.ps1"
+        Invoke-ServerCommand $Rest
     }
     "check" {
         # Quick: nothing here needs Docker or a database.

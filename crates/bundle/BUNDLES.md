@@ -77,11 +77,10 @@ alone. So:
 
 * The same files always make the same bytes. A bundle whose files did not
   change is the same in every build.
-* A changed or a new file changes one bundle. That bundle is fetched
-  whole: there are no differences inside one, so up to 1 GB for one
-  changed picture. A shop that sends only the changed pieces of a file
-  (Steam does, in pieces of 1 MB) makes that small again; a patcher of
-  our own would have to.
+* A changed or a new file changes one bundle. The launcher then fetches
+  only the files in it that changed (see "Patching"). Steam compares
+  files in pieces of 1 MB; there everything behind a file that grew is
+  new, so for Steam the files in a bundle would have to begin at whole MB.
 * Only when a tag grows past 1, 2, 4... GB do all of its parts change
   once.
 
@@ -95,7 +94,7 @@ long the list is) can be read without the key.
   the environment variable `MMO_BUNDLE_KEY` as it is when the program is
   built: any text, the longer the better. Without it the key follows from a
   text in the source, which is no secret: fine for development, not for a
-  game that is given out. `mmo-bundle` and `mmo-client` have to be built
+  game that is given out (`scripts\mmo.ps1 release` sets it). `mmo-bundle` and `mmo-client` have to be built
   with the same, or the game says "the bundle was made with another key".
 * **How.** BLAKE3 with the key gives a stream of bytes that the contents
   are mixed with. The stream of a file follows from its path and the hash
@@ -112,10 +111,13 @@ long the list is) can be read without the key.
 
 ## Patching
 
-`Manifest::changes_from(&old)` gives the bundles somebody with the old set
-has to fetch, and the old files that are of no use any more. Nothing here
-fetches anything: there is no patcher yet. Smaller steps than a bundle
-(differences inside one) are not made.
+The launcher does it ([launcher/README.md](../../launcher/README.md)). It
+needs neither the key nor this crate: the release tool cuts a bundle where
+the files in it begin and end (`bundle::index`), and an unchanged file is the
+same bytes in the old and the new bundle, only in another place.
+
+`Manifest::changes_from(&old)` and `mmo-bundle changes` compare whole bundles
+only.
 
 ## The tool
 

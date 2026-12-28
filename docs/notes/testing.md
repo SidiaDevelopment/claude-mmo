@@ -70,3 +70,25 @@ the editor set one. Tests see pictures as they are, so numbers of bytes in
 tests stay exact. A test that gives a folder itself (`Mips::imported`)
 gets the picture as it is the first time, and the kept one after
 `import::wait()`.
+
+### Tip: look at a small egui window without opening it
+
+`egui_kittest` (with the feature `wgpu`) draws a `Ui` into a picture.
+`launcher/src/window/tests.rs` does it for every state of the launcher; the
+black edge in the pictures is of the test, not of the window.
+
+### Tip: try the launcher without a window
+
+`mmo-launcher --no-window --folder F --url http://127.0.0.1:8090 --channel next`
+against `mmo-release serve releases`. Keep `F` outside of the repository, or
+the game finds `assets` up to three folders above and does not use its
+bundles. `MMO_RELEASE_KEYS=<folder>` makes `mmo.ps1 release` use throwaway keys.
+
+### A server to try `mmo.ps1 server` on, without having one
+
+Run Ubuntu 24.04 with `docker.io docker-compose-v2 openssh-server` as a
+`--privileged` container with a volume at `/var/lib/docker`, and map its ports to
+others than those of the dev backend. `MMO_RELEASE_KEYS` and `MMO_SSH_CONFIG` name
+throwaway keys and an SSH configuration of its own. After `server setup localhost`,
+set `MMO_SITE=http://localhost` and `PUBLIC_GATEWAY_ADDR` in its `.env`: Caddy
+cannot get a public certificate there. `docker stats` shows 0 B in it; use `ps`.

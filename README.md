@@ -191,6 +191,10 @@ reachable from this computer only.
 | `scripts\mmo.ps1 check-full` | full diagnostic on a separate test backend (under an hour); run it only on purpose |
 | `scripts\mmo.ps1 maps` | check the maps, and find the ways of the townsfolk again where they changed |
 | `scripts\mmo.ps1 stories` | check the conversations and quests |
+| `scripts\mmo.ps1 release <name>` | pack and sign the next release for the launcher ([launcher/README.md](launcher/README.md)) |
+| `scripts\mmo.ps1 try-release` | install that release on this PC with the launcher |
+| `scripts\mmo.ps1 publish` | give it to the players |
+| `scripts\mmo.ps1 server <what>` | set up, update and back up the server for players ([deploy/README.md](deploy/README.md)) |
 
 Stopping never deletes data. The tests use their own backend (`mmo-test`,
 other ports, its own database).
@@ -362,11 +366,12 @@ crates/     what the programs share:
               engine, scenery, character, interface, vfx, assets    what is seen and heard
               gamedata, rules, story, collision, worldclock, ids    how the game works
               protocol, rpc, netclient, svc-common                  how the parts talk
-              bundle, vfs                                           the files packed for players
+              bundle, vfs, patch                                    the files packed for players, and updates
 services/   login, gateway, world, core, social, chat
 client/     the game client
+launcher/   what players start: keeps the game up to date
 editor/     the editor for maps, effects, stories and the screens of the interface
-tools/      bots (checks), migrate, devcert, assetgen, maptool and storycheck (check maps and stories), blender (models)
+tools/      bots (checks), migrate, devcert, assetgen, maptool and storycheck (check maps and stories), release, blender (models)
 data/       game rules, items, monsters, skills, npcs, maps, stories
 assets/     models, sounds, effects, screens of the interface
 docs/       architecture, decisions, maps, stories, notes and the guide for the agents

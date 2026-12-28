@@ -70,7 +70,7 @@ services:
     image: mmo/world:${IMAGE_TAG:-dev}
     environment: *env
     volumes:
-      - ./data:/app/data:ro
+      - ${DATA_DIR:-./data}:/app/data:ro
     depends_on:
       migrate: { condition: service_completed_successfully }
 
@@ -89,7 +89,7 @@ services:
       WORLD_GRPC_URL: http://world:50052
       SOCIAL_GRPC_URL: http://social:50055
     volumes:
-      - ./data:/app/data:ro
+      - ${DATA_DIR:-./data}:/app/data:ro
     # Time for the core to save every character when asked to stop.
     stop_grace_period: 60s
     depends_on:
@@ -109,7 +109,7 @@ services:
       WORLD_GRPC_URL: http://world:50052
       SOCIAL_GRPC_URL: http://social:50055
     volumes:
-      - ./data:/app/data:ro
+      - ${DATA_DIR:-./data}:/app/data:ro
     stop_grace_period: 60s
     depends_on:
       migrate: { condition: service_completed_successfully }

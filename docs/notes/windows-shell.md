@@ -40,6 +40,12 @@ the Bash tool. Each call is a new shell: the next `cargo build` went to
 `target-agents/<name>` stayed as it was.
 **Fix:** write `CARGO_TARGET_DIR=...` in every call that runs cargo.
 
+### Quotes inside a command for `ssh`, `docker exec` and the like disappear
+
+**Cause:** PowerShell 5.1 drops double quotes inside an argument for a program.
+**Fix:** no double quotes in it, or send a script file. Binary data must not go
+through a PowerShell pipe either (`docker save | ssh`): write a file and `scp`.
+
 ## Tips
 
 ### Many edits at once

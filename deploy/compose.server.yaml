@@ -1,0 +1,62 @@
+# What a server for players has on top of compose.yaml: the launcher and the
+# releases over HTTPS, a daily backup, and logs that do not fill the disk.
+# Used through COMPOSE_FILE in the server's .env; see deploy/README.md.
+
+x-logs: &logs
+  logging:
+    driver: json-file
+    options: { max-size: 20m, max-file: "5" }
+
+services:
+  postgres: *logs
+  migrate: *logs
+  login: *logs
+  world: *logs
+  core-1: *logs
+  core-2: *logs
+  social: *logs
+  chat: *logs
+  gateway: *logs
+
+  downloads:
+    <<: *logs
+    image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    restart: unless-stopped
+    environment:
+      MMO_SITE: ${MMO_SITE:?made by server.sh}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./downloads:/srv:ro
+      # The certificates it has fetched.
+      - caddy:/data
+    ports:
+      - "80:80/tcp"
+      - "443:443/tcp"
+
+  backup:
+    <<: *logs
+    # The same as postgres in compose.yaml: pg_dump must not be older.
+    image: postgres:17.12@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
+    restart: unless-stopped
+    networks: [internal]
+    user: ${MMO_USER:?made by server.sh}
+    entrypoint: ["/backup.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: mmo
+      PGDATABASE: mmo
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./backup.sh:/backup.sh:ro
+      - ./backups:/backups
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      # Unhealthy once there is no backup of the last 26 hours.
+      test: ["CMD-SHELL", "find /backups -name 'daily-*.dump' -mmin -1560 | grep -q ."]
+      interval: 60s
+      start_period: 60s
+      start_interval: 2s
+
+volumes:
+  caddy:

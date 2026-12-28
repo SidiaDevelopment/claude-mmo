@@ -71,6 +71,9 @@ crates/collision    movement + collision on parry, shared by core, client, bots
 crates/scenery      draws a map: ground, things, grass, water, sky, weather; shared by client and editor
 crates/character    the player's own character: steps, keys, camera, body; shared by client and editor
 crates/assets       the one way from a path under assets to what is shown and played: handles, readers, loading on a thread, files that change
+crates/patch        what a release is, and how an installation is brought up to it
+launcher/           the program players start; see launcher/README.md
+tools/release       makes, signs and publishes releases
 crates/bundle       packs the assets into bundles with a manifest, and reads them
 crates/engine       client engine. Knows nothing about this game.
 crates/netclient    async client library: login HTTPS + QUIC session. Used by
@@ -375,6 +378,7 @@ Environment variables (see `.env.example`). Services read them through
 | `DATABASE_URL` | login, world, core, migrate | required |
 | `LOG_LEVEL` | all | `info` |
 | `MMO_DATA_DIR` | core, world | `./data` |
+| `DATA_DIR` | `compose.yaml` (the folder it mounts there) | `./data` |
 | `TLS_CERT_PATH`, `TLS_KEY_PATH` | login, gateway | `certs/server.pem`, `certs/server.key` |
 | `LOGIN_HTTPS_ADDR`, `LOGIN_GRPC_ADDR` | login | `0.0.0.0:8443`, `0.0.0.0:50051` |
 | `PUBLIC_GATEWAY_ADDR` | login | `localhost:4433` |

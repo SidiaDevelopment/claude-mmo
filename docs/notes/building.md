@@ -96,3 +96,8 @@ the pipe ends with grep's exit code and `;` goes on whatever happened, so
 a failed test did not stop the merge.
 **Fix:** run the tests in a call of their own and read the result before
 the call that commits and merges.
+
+### Waiting for a word in a build log stops at once
+
+**Cause:** cargo prints `Compiling thiserror`, which contains "error".
+**Fix:** look for `^error` or `error:` and for `Finished`.

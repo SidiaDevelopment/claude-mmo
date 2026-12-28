@@ -23,16 +23,19 @@ members = [
     "crates/vfx",
     "crates/assets",
     "crates/bundle",
+    "crates/patch",
     "crates/scenery",
     "crates/character",
     "client",
     "editor",
+    "launcher",
     "tools/bots",
     "tools/migrate",
     "tools/devcert",
     "tools/assetgen",
     "tools/storycheck",
     "tools/maptool",
+    "tools/release",
 ]
 
 exclude = ["redteam"]
