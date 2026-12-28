@@ -8,7 +8,7 @@ PC where the game is made, over SSH; nothing is built on the server.
 
 1. **Rent** a server with an ordinary processor (x86_64, not ARM), Ubuntu 24.04
    and 40 GB of disk or more. 2 GB of memory is
-   enough for a few players: with four connected, everything together took 1.25 GB.
+   plenty for a few players: with one connected, all containers together took 140 MB.
    A server that already runs something else will do if the ports below are free;
    `setup` checks that.
 2. **A name**: at the provider of your domain, add an `A` record such as

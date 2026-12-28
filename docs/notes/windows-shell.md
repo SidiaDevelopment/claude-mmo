@@ -46,6 +46,11 @@ the Bash tool. Each call is a new shell: the next `cargo build` went to
 **Fix:** no double quotes in it, or send a script file. Binary data must not go
 through a PowerShell pipe either (`docker save | ssh`): write a file and `scp`.
 
+### `ssh` in Git Bash is refused where it works in PowerShell
+
+**Cause:** they are two programs; only that of Windows asks its SSH agent for keys.
+**Fix:** `/c/Windows/System32/OpenSSH/ssh.exe`.
+
 ## Tips
 
 ### Many edits at once
