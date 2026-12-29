@@ -9,4 +9,5 @@ mod path;
 mod runner;
 
 pub use parse::{parse, Script};
+pub(crate) use runner::effect_points;
 pub use runner::Runner;

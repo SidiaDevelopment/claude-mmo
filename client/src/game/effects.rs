@@ -51,6 +51,15 @@ pub struct Corpse {
     pub start: f64,
 }
 
+/// A skill with an effect of `assets/vfx` that has just been used.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spell {
+    pub caster: EntityId,
+    /// Name of the effect.
+    pub vfx: String,
+    pub target: Vec3,
+}
+
 /// What a skill looks like.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Flare {

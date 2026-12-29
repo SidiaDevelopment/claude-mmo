@@ -315,7 +315,7 @@ pub enum Step {
     ClickGround,
     Attack,
     StopAttack,
-    /// By hotkey.
+    /// By hotkey; 0 is the secret one.
     Skill(u8),
     Kill(Option<String>),
     PickUp,
@@ -1108,6 +1108,8 @@ fn key(name: &str) -> Result<KeyCode> {
         "8" => KeyCode::Digit8,
         "9" => KeyCode::Digit9,
         "enter" => KeyCode::Enter,
+        "g" => KeyCode::KeyG,
+        "ctrl" => KeyCode::ControlLeft,
         "tab" => KeyCode::Tab,
         "esc" => KeyCode::Escape,
         "f3" => KeyCode::F3,

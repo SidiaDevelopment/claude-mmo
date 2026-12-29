@@ -31,7 +31,7 @@ pub struct Controls {
     pub scroll: f32,
 }
 
-const KEYS: [KeyCode; 32] = [
+const KEYS: [KeyCode; 35] = [
     KeyCode::KeyW,
     KeyCode::KeyA,
     KeyCode::KeyS,
@@ -64,6 +64,9 @@ const KEYS: [KeyCode; 32] = [
     KeyCode::F3,
     KeyCode::F4,
     KeyCode::Enter,
+    KeyCode::KeyG,
+    KeyCode::ControlLeft,
+    KeyCode::ControlRight,
 ];
 
 /// The character is leaving the world: Esc stops that.
@@ -151,6 +154,12 @@ impl Controls {
         self.pressed.contains(&key)
     }
 
+    /// Ctrl+G: the skill that is on no button and in no help.
+    pub fn secret(&self) -> bool {
+        let ctrl = [KeyCode::ControlLeft, KeyCode::ControlRight];
+        self.pressed(KeyCode::KeyG) && ctrl.iter().any(|key| self.held.contains(key))
+    }
+
     /// Wanted movement: (to the right, forward), length up to 1.
     pub fn movement(&self) -> Vec2 {
         let held = |a, b| self.held.contains(&a) || self.held.contains(&b);
@@ -190,6 +199,18 @@ mod tests {
         assert!(left.click.is_none() && left.orbit == Vec2::ZERO && left.scroll == 0.0);
         let left = everything(&[KeyCode::KeyF]).only(WHILE_LEAVING);
         assert!(left.pressed.is_empty(), "nothing is made up");
+    }
+
+    #[test]
+    fn the_secret_needs_both_keys() {
+        let with = |held: &[KeyCode]| Controls {
+            pressed: HashSet::from([KeyCode::KeyG]),
+            ..holding(held)
+        };
+        assert!(with(&[KeyCode::ControlLeft]).secret());
+        assert!(with(&[KeyCode::ControlRight, KeyCode::KeyW]).secret());
+        assert!(!with(&[]).secret());
+        assert!(!holding(&[KeyCode::ControlLeft, KeyCode::KeyG]).secret());
     }
 
     #[test]

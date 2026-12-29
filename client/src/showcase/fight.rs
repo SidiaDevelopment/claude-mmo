@@ -117,7 +117,7 @@ impl FakeServer {
         };
         let ready = self.cooldowns.get(&id).is_none_or(|t| *t <= self.tick);
         let target = target.filter(|id| self.monster(*id).is_some());
-        let single = skill.effect == SkillEffect::Damage;
+        let single = matches!(skill.effect, SkillEffect::Damage | SkillEffect::Blast);
         let problem = if self.dead {
             Some(ActionError::WrongState)
         } else if harms && self.map.safe {
@@ -139,15 +139,22 @@ impl FakeServer {
         let mut victims: Vec<EntityId> = match skill.effect {
             SkillEffect::Damage => target.into_iter().collect(),
             SkillEffect::AreaDamage => self.mobs.keys().copied().filter(near).collect(),
-            SkillEffect::Heal => Vec::new(),
+            SkillEffect::Heal | SkillEffect::Blast => Vec::new(),
         };
         victims.sort();
         self.mana -= skill.mana_cost;
         let ready = self.tick + ticks(skill.cooldown_ms);
         self.cooldowns.insert(id, ready);
+        let blast = skill.effect == SkillEffect::Blast;
+        let at = target.filter(|_| blast).map(|t| self.mobs[&t].position);
+        if let Some(at) = at {
+            let due = self.tick + ticks(skill.delay_ms);
+            self.blasts.push((due, at, id));
+        }
         let used = GameEvent::SkillUsed {
             caster: ME,
             skill: id,
+            at,
         };
         self.event(used);
         let damage = self.stats().attack as f32 * skill.damage_multiplier;
@@ -159,6 +166,25 @@ impl FakeServer {
             self.send_health();
         }
         self.send_stats();
+    }
+
+    /// Call once in every tick.
+    pub(super) fn strike_blasts(&mut self) {
+        let tick = self.tick;
+        let due: Vec<_> = self.blasts.extract_if(.., |b| b.0 <= tick).collect();
+        for (_, place, id) in due {
+            let Some(skill) = self.data.skills.get(id).cloned() else {
+                continue;
+            };
+            let damage = self.stats().attack as f32 * skill.damage_multiplier;
+            let near = |m: &Mob| distance(m.position, place) <= skill.radius;
+            let mobs = self.mobs.iter().filter(|(_, m)| near(m));
+            let mut victims: Vec<_> = mobs.map(|(id, _)| *id).collect();
+            victims.sort();
+            for victim in victims {
+                self.hit(victim, damage.round() as u32, Some(id));
+            }
+        }
     }
 
     fn hit(&mut self, target: EntityId, damage: u32, skill: Option<SkillId>) {

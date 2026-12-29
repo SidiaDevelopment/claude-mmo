@@ -187,6 +187,7 @@ fn skill_use_and_its_cooldown() {
     let used = GameEvent::SkillUsed {
         caster: YOU,
         skill: key,
+        at: None,
     };
     w.on_event(used, 1.2);
     let skill = Some(key);
@@ -203,6 +204,36 @@ fn skill_use_and_its_cooldown() {
     w.use_skill(0, 2.0);
     assert!(w.take_requests().is_empty(), "on cooldown");
     assert_eq!(w.effects.numbers[0].kind, HitKind::DealtSkill);
+}
+
+/// The secret one is asked for like any other, and others see where it goes.
+#[test]
+fn a_blast_shows_its_effect_at_the_place() {
+    let mut w = world();
+    let secret = w.skills.secret().unwrap();
+    w.on_event(wolf(7, 2.0), 0.0);
+    w.select(Some(EntityId(7)));
+    w.use_skill(secret, 0.0);
+    let skill = w.skills.0[secret].def.id;
+    let target = Some(EntityId(7));
+    assert_eq!(w.take_requests(), [GameRequest::UseSkill { skill, target }]);
+    let at = Some(protocol::Vec3::new(3.0, 0.0, 4.0));
+    let caster = YOU;
+    w.on_event(GameEvent::SkillUsed { caster, skill, at }, 0.1);
+    let spells = w.take_spells();
+    assert_eq!(
+        (spells.len(), spells[0].vfx.as_str()),
+        (1, "explosion_atomic")
+    );
+    assert_eq!((spells[0].target.x, spells[0].target.z), (3.0, 4.0));
+    w.use_skill(secret, 1.0);
+    assert!(w.take_requests().is_empty(), "on cooldown");
+    // The name in the data has to be one of the files.
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../assets/vfx/explosion_atomic.vfx"
+    );
+    assert!(std::path::Path::new(file).is_file());
 }
 
 #[test]

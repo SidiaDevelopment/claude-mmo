@@ -139,7 +139,10 @@ impl World {
             return;
         };
         let (id, name) = (skill.def.id, skill.def.name.clone());
-        let needs_target = skill.def.effect == gamedata::SkillEffect::Damage;
+        let needs_target = matches!(
+            skill.def.effect,
+            gamedata::SkillEffect::Damage | gamedata::SkillEffect::Blast
+        );
         let harms = skill.harms();
         let problem = match skill.readiness(self.stats.mana, now) {
             _ if self.dead => Some("You are dead.".to_owned()),

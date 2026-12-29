@@ -69,6 +69,8 @@ pub struct FakeServer {
     next_attack: u32,
     /// Tick at which each skill is ready.
     cooldowns: HashMap<SkillId, u32>,
+    /// Tick, place and skill of blasts that have not struck yet.
+    blasts: Vec<(u32, Vec3, SkillId)>,
     potion_ready: u32,
     deal: Option<Deal>,
     partner: Option<EntityId>,
@@ -118,6 +120,7 @@ impl FakeServer {
             target: None,
             next_attack: 0,
             cooldowns: HashMap::new(),
+            blasts: Vec::new(),
             potion_ready: 0,
             deal: None,
             partner: None,
@@ -277,6 +280,7 @@ impl FakeServer {
         self.position = self.collision.ground_at(at);
         (self.target, self.deal) = (None, None);
         self.cooldowns.clear();
+        self.blasts.clear();
         self.enter();
         self.circle.moved(self.map.id);
         self.send_state();
@@ -404,6 +408,7 @@ impl FakeServer {
         self.watch_talk();
         self.watch_story();
         self.fight();
+        self.strike_blasts();
         self.regenerate();
         let ack = MoveAck {
             input_seq: self.last_seq,

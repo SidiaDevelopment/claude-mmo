@@ -541,10 +541,14 @@ fn interaction(world: &World) -> Option<String> {
 
 fn skill_buttons(ui: &mut Ui, world: &World, now: f64, actions: &mut Vec<Action>) {
     for (i, skill) in world.skills.0.iter().enumerate() {
+        let Some(key) = skill.def.hotkey else {
+            continue;
+        };
         let no_mana = skill.readiness(world.stats.mana, now) == Readiness::NoMana;
         let glyph = match skill.def.effect {
             // From farther away than a blade reaches.
             SkillEffect::Damage if skill.def.range > 5.0 => Glyph::Bolt,
+            SkillEffect::Blast => Glyph::Bolt,
             SkillEffect::Damage => Glyph::Strike,
             SkillEffect::AreaDamage => Glyph::Whirl,
             SkillEffect::Heal => Glyph::Heal,
@@ -558,8 +562,7 @@ fn skill_buttons(ui: &mut Ui, world: &World, now: f64, actions: &mut Vec<Action>
             missing: no_mana,
             ..Look::default()
         };
-        let key = skill.def.hotkey.to_string();
-        let button = bar_button(ui, &key, look);
+        let button = bar_button(ui, &key.to_string(), look);
         if button.clicked() {
             actions.push(Action::UseSkill(i));
         }

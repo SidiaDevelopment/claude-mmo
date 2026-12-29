@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use super::attributes::self_stats;
 use super::belongings::Belongings;
-use super::combat::Fighter;
+use super::combat::{Blast, Fighter};
 use super::fixtures::{Fixture, PortalEntry};
 use super::grid::{Grid, GridEntry};
 use super::hints::Hints;
@@ -192,6 +192,7 @@ pub struct MapState {
     pub(super) drops: HashMap<EntityId, Drop>,
     pub(super) fixtures: HashMap<EntityId, Fixture>,
     pub(super) townsfolk: Townsfolk,
+    pub(super) blasts: Vec<Blast>,
     pub(super) deals: HashMap<u64, Deal>,
     pub(super) last_deal: u64,
     pub(super) versions: OfferVersions,
@@ -247,6 +248,7 @@ impl MapState {
             drops: HashMap::new(),
             fixtures: HashMap::new(),
             townsfolk,
+            blasts: Vec::new(),
             deals: HashMap::new(),
             last_deal: 0,
             versions,
@@ -289,6 +291,7 @@ impl MapState {
         self.tick = tick;
         self.move_players();
         self.auto_attack();
+        self.strike_blasts();
         self.move_monsters();
         self.move_townsfolk();
         self.reward_kills(parties);

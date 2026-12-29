@@ -453,7 +453,10 @@ Tests that need a backend run against a separate Compose project
 ### Skills
 
 Data-driven by `effect`: `damage` (needs a target in `range`), `area_damage`
-(every living monster within `range` of the caster), `heal` (the caster).
+(every living monster within `range` of the caster), `heal` (the caster),
+`blast` (needs a target in `range`; `SkillUsed` names the place where it stands,
+and after `delay_ms` every monster within `radius` of that place is hit).
+A skill without `hotkey` is on no button: `atomic_blast`, on Ctrl+G.
 Checks in order: `WrongState`, `UnknownSkill`, `SafeZone` (damaging skills on
 a safe map), `InvalidTarget`, `OnCooldown`, `NotEnoughMana`, `OutOfRange`.
 Success: mana is spent, `SkillUsed` goes to everyone who sees the caster,

@@ -92,3 +92,9 @@ others than those of the dev backend. `MMO_RELEASE_KEYS` and `MMO_SSH_CONFIG` na
 throwaway keys and an SSH configuration of its own. After `server setup localhost`,
 set `MMO_SITE=http://localhost` and `PUBLIC_GATEWAY_ADDR` in its `.env`: Caddy
 cannot get a public certificate there. `docker stats` shows 0 B in it; use `ps`.
+
+### A scripted skill does nothing right after a map change
+
+Every skill is blocked for its full cooldown after a portal or `cue story_go`.
+Use `wait_until skill_ready N`, or wait that long for the secret one (`skill 0`),
+and check with `expect not refused ready`.

@@ -47,3 +47,15 @@ effect = "heal"
 heal = 45
 mana_cost = 20
 cooldown_ms = 15000
+
+[[skill]]
+id = 5
+key = "blast"
+name = "Blast"
+effect = "blast"
+damage_multiplier = 4.0
+range = 20.0
+radius = 5.0
+delay_ms = 2000
+mana_cost = 0
+cooldown_ms = 5000

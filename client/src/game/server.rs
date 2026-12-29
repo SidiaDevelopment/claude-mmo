@@ -7,7 +7,7 @@ use protocol::{
 };
 
 use super::cues::{Cue, Sound};
-use super::effects::{Corpse, Flare, HitKind};
+use super::effects::{Corpse, Flare, HitKind, Spell};
 use super::entities::{Entity, Kind};
 use super::inventory::describe;
 use super::log::Tone;
@@ -114,7 +114,7 @@ impl World {
                     *doing = new;
                 }
             }
-            GameEvent::SkillUsed { caster, skill } => self.on_skill(caster, skill, now),
+            GameEvent::SkillUsed { caster, skill, at } => self.on_skill(caster, skill, at, now),
             GameEvent::XpGained { amount } => {
                 let text = format!("You gained {amount} experience.");
                 self.log.add(Tone::Gain, text, now);
@@ -208,7 +208,7 @@ impl World {
         }
     }
 
-    fn on_skill(&mut self, caster: EntityId, skill: SkillId, now: f64) {
+    fn on_skill(&mut self, caster: EntityId, skill: SkillId, at: Option<protocol::Vec3>, now: f64) {
         if caster == self.you {
             self.skills.used(skill, now);
         }
@@ -217,13 +217,23 @@ impl World {
         };
         self.cues.push(Cue::at(Sound::Skill, center));
         let def = known(&self.data.skills, skill);
+        if let (Some(at), Some(vfx)) = (at, def.and_then(|s| s.vfx.clone())) {
+            let target = self.on_ground(to_glam(at));
+            self.spells.push(Spell {
+                caster,
+                vfx,
+                target,
+            });
+        }
         match def.map(|s| (s.effect, s.range)) {
             Some((SkillEffect::Heal, _)) => self.effects.flare(Flare::Glow { center }, now),
             Some((SkillEffect::AreaDamage, radius)) => {
                 self.effects.swing(caster, now);
                 self.effects.flare(Flare::Burst { center, radius }, now);
             }
-            Some((SkillEffect::Damage, _)) | None => self.effects.swing(caster, now),
+            Some((SkillEffect::Damage | SkillEffect::Blast, _)) | None => {
+                self.effects.swing(caster, now)
+            }
         }
     }
 
@@ -241,12 +251,15 @@ impl World {
         } else if let Some(entity) = self.entities.get_mut(&target) {
             entity.hp = target_hp;
         }
-        self.effects.swing(attacker, now);
+        let def = skill.and_then(|id| self.data.skills.get(id));
+        // Of a blast the blow was long ago.
+        if def.is_none_or(|s| s.effect != SkillEffect::Blast) {
+            self.effects.swing(attacker, now);
+        }
         self.effects.hit(target, now);
         let Some(at) = self.seen_at(target, now) else {
             return;
         };
-        let def = skill.and_then(|id| self.data.skills.get(id));
         let thrown = def.is_some_and(|s| s.effect == SkillEffect::Damage && s.range > MELEE);
         if let (true, Some(from)) = (thrown, self.seen_at(attacker, now)) {
             self.effects.flare(Flare::Bolt { from, to: at }, now);

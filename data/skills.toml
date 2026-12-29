@@ -4,6 +4,8 @@
 # effect = "damage"       hits the target within `range`:  attack x damage_multiplier
 # effect = "area_damage"  hits every enemy within `range` of the caster
 # effect = "heal"         restores `heal` health to the caster
+# effect = "blast"        strikes the place of the target within `range` after `delay_ms`:
+#                         hits every enemy within `radius` of it then; looks like `vfx`
 # (damage also gets the usual small random spread)
 
 [[skill]]
@@ -48,3 +50,17 @@ effect = "heal"
 heal = 45
 mana_cost = 20
 cooldown_ms = 15000
+
+# On no button: Ctrl+G. The delay is the moment of the flash in the effect.
+[[skill]]
+id = 5
+key = "atomic_blast"
+name = "Atomic Blast"
+effect = "blast"
+damage_multiplier = 10.0
+range = 20.0
+radius = 10.0
+delay_ms = 6350
+vfx = "explosion_atomic"
+mana_cost = 0
+cooldown_ms = 10000

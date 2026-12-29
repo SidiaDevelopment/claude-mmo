@@ -133,6 +133,8 @@ Where these differ from the sections above, these apply.
 - `target` matters only for `damage` skills. `area_damage` hits every monster in range
   except those walking home, and succeeds with nobody there. `heal` works at full
   health and on safe maps.
+- A `blast` strikes the place, not the target: who has walked away is not hit. It still
+  strikes when its caster has died, but not when the caster has left the map.
 - `StartAttack` checks: `WrongState`, `SafeZone`, `InvalidTarget`.
 - A hit on a player is reduced by its defense, but is at least 1.
 - Mana returns every 5 s, also in combat and while dead.

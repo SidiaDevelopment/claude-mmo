@@ -44,7 +44,7 @@ use protocol::{
 };
 
 use cues::{Cue, Sound};
-use effects::Effects;
+use effects::{Effects, Spell};
 use entities::Entity;
 use interpolation::ServerClock;
 use inventory::{Inventory, OpenRequests};
@@ -156,6 +156,8 @@ pub struct World {
     shop_requests: OpenRequests<(ShopRequest, Option<ItemId>)>,
     requests: Vec<GameRequest>,
     cues: Vec<Cue>,
+    /// Not begun to play yet.
+    spells: Vec<Spell>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -247,6 +249,7 @@ impl World {
             shop_requests: OpenRequests::default(),
             requests: Vec::new(),
             cues: Vec::new(),
+            spells: Vec::new(),
             data,
         })
     }
@@ -443,6 +446,11 @@ impl World {
     /// Sounds since the last call.
     pub fn take_cues(&mut self) -> Vec<Cue> {
         std::mem::take(&mut self.cues)
+    }
+
+    /// Skills since the last call that have an effect to play.
+    pub fn take_spells(&mut self) -> Vec<Spell> {
+        std::mem::take(&mut self.spells)
     }
 
     /// Forgets what is over. Call once per frame.

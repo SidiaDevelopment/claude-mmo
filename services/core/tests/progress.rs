@@ -106,6 +106,34 @@ fn a_refused_skill_costs_nothing() {
     assert_eq!(refused(&s.skill(a, "power_strike", Some(dummy))), None);
 }
 
+/// Strikes the place, not the target, and only when its time has come.
+#[test]
+fn a_blast_strikes_later_and_everybody_sees_where() {
+    let mut s = Stage::with(|d| {
+        tough(d);
+        let spawner = &mut d.maps.by_key_mut("arena").unwrap().spawner[0];
+        (spawner.count, spawner.radius) = (4, 1.5);
+    });
+    let a = s.enter("a", near(DUMMY, 12.0));
+    s.enter("b", near(DUMMY, 14.0));
+    let dummy = s.monster(a);
+    assert_eq!(
+        refused(&s.skill(a, "blast", None)),
+        Some(ActionError::InvalidTarget)
+    );
+    s.skill(a, "blast", Some(dummy));
+    let seen = game_events(&s.run(1), "b");
+    let GameEvent::SkillUsed { at: Some(at), .. } = seen[0] else {
+        panic!("{seen:?}");
+    };
+    assert!((at.x - DUMMY.x).abs() < 2.0 && (at.z - DUMMY.z).abs() < 2.0);
+    assert_eq!(hits(&game_events(&s.run(38), "b"), a.id), [], "not yet");
+    let mut struck = hits(&game_events(&s.run(3), "b"), a.id);
+    struck.dedup_by_key(|h| h.0);
+    assert_eq!(struck.len(), 4, "everybody around the place, once");
+    assert_eq!(hits(&game_events(&s.run(60), "b"), a.id), [], "only once");
+}
+
 #[test]
 fn what_each_skill_does() {
     let mut s = Stage::with(|d| {
@@ -122,6 +150,7 @@ fn what_each_skill_does() {
     let used = GameEvent::SkillUsed {
         caster: a.id,
         skill: skill("fire_bolt"),
+        at: None,
     };
     assert_eq!(seen[0], used, "bystanders see it, before the hit");
     let bolt = hits(&seen, a.id);

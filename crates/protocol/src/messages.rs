@@ -414,10 +414,13 @@ pub enum GameEvent {
     },
     /// A skill was used successfully. Sent to everyone who sees the caster,
     /// including the caster (who starts the cooldown on it). Damage and
-    /// healing it caused follow as `Attack` / `Health` events.
+    /// healing it caused follow as `Attack` / `Health` events, those of a
+    /// `blast` after its delay.
     SkillUsed {
         caster: EntityId,
         skill: SkillId,
+        /// The place that a `blast` will strike.
+        at: Option<Vec3>,
     },
     /// This player gained experience (their share, if in a party).
     XpGained {

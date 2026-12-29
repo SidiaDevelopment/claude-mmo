@@ -338,7 +338,7 @@ impl WorldView {
             GameEvent::ItemResult { result: Ok(()), .. } => self.counters.operations_done += 1,
             GameEvent::ItemResult { result: Err(_), .. } => self.counters.operations_refused += 1,
             GameEvent::InventoryChanged { .. } => {}
-            GameEvent::SkillUsed { caster, skill } => {
+            GameEvent::SkillUsed { caster, skill, .. } => {
                 if self.is_me(*caster) {
                     let uses = self.counters.skills_used.entry(*skill);
                     *uses.or_default() += 1;

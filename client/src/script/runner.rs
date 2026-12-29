@@ -531,6 +531,10 @@ impl Runner {
             Step::Hold { keys, time } => {
                 game(client)?;
                 client.injected.held = keys.iter().copied().collect::<HashSet<_>>();
+                if !std::mem::replace(&mut memory.acted, true) {
+                    // As on a keyboard: going down is a press.
+                    client.injected.pressed.extend(keys);
+                }
                 done_if(elapsed >= time.as_secs_f64())
             }
             Step::Drag { right, down } => {
@@ -654,7 +658,11 @@ fn in_world(step: &Step, game: &mut InGame, memory: &mut Memory, now: f64) -> Ou
         }
         Step::Skill(key) => {
             // Done when the server has shown the use.
-            let index = world.skills.with_hotkey(*key).ok_or("no such skill")?;
+            let index = match key {
+                0 => world.skills.secret(),
+                key => world.skills.with_hotkey(*key),
+            };
+            let index = index.ok_or("no such skill")?;
             let skill = &world.skills.0[index];
             let cooling = skill.remaining(now) > 0.0;
             if memory.acted {
@@ -1366,7 +1374,11 @@ fn allowed_while_leaving(step: &Step) -> bool {
 /// they face; `at`: another place for its origin. With a target the origin
 /// faces it, as somebody does who casts at something; else it faces as the
 /// player does, or along +Z at another place.
-fn effect_points((feet, yaw): (Vec3, f32), at: Option<Vec3>, target: Option<Vec3>) -> Points {
+pub(crate) fn effect_points(
+    (feet, yaw): (Vec3, f32),
+    at: Option<Vec3>,
+    target: Option<Vec3>,
+) -> Points {
     let origin = at.unwrap_or(feet);
     let facing = target.and_then(|target| yaw_towards(origin, target));
     let facing = facing.unwrap_or(if at.is_some() { 0.0 } else { yaw });

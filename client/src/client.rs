@@ -27,6 +27,7 @@ use crate::account::SavedAccount;
 use crate::controls::{Controls, Injected, IN_MENU, WHILE_LEAVING};
 use crate::fps::FpsCounter;
 use crate::game::cues::{Cue, Sound};
+use crate::game::effects::Spell;
 use crate::game::entities::Kind;
 use crate::game::inventory::Potion;
 use crate::game::log::Tone;
@@ -36,6 +37,7 @@ use crate::hearing::{self, Hearing};
 use crate::net::{Mode, NetEvent, Network};
 use crate::performance::Performance;
 use crate::preferences::{Preferences, PreferencesFile};
+use crate::script::effect_points;
 use crate::social::{Channel, Social};
 use crate::sound::{Around, Sounds};
 use crate::text;
@@ -1168,6 +1170,9 @@ impl InGame {
             }
         }
 
+        for spell in self.world.take_spells() {
+            self.cast(vfx, &spell, now);
+        }
         let time = self.world.server_time(now);
         // Nothing gives way to somebody whom the camera does not follow.
         let subject = self.camera.fixed.as_ref().map_or(position, |c| c.position);
@@ -1224,6 +1229,26 @@ impl InGame {
         let part = ui::free_middle(window.x);
         let half_view = (options.fov.to_radians() * 0.5).tan() * window.x / window.y;
         (off, (part * half_view).atan())
+    }
+
+    /// Plays the effect of a skill, from whoever used it to the place it strikes.
+    fn cast(&self, vfx: &mut Vfx, spell: &Spell, now: f64) {
+        let world = &self.world;
+        let feet = if spell.caster == world.you {
+            world.own_drawn
+        } else {
+            let caster = world.entities.get(&spell.caster);
+            caster.map_or(spell.target, |e| world.drawn(e, now).0)
+        };
+        let points = effect_points((feet, 0.0), None, Some(spell.target));
+        let played = vfx
+            .find(&spell.vfx)
+            .map(|effect| vfx.play_on(effect, spell.caster, points, now));
+        match played {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => tracing::warn!("{}: {e}", spell.vfx),
+            Err(e) => tracing::warn!("{e}"),
+        }
     }
 
     fn keys(&mut self, controls: &Controls, now: f64, actions: &mut Vec<Action>) {
@@ -1283,6 +1308,9 @@ impl InGame {
             if controls.pressed(key) {
                 actions.extend(self.world.skills.with_hotkey(hotkey).map(Action::UseSkill));
             }
+        }
+        if controls.secret() {
+            actions.extend(self.world.skills.secret().map(Action::UseSkill));
         }
     }
 

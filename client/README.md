@@ -338,8 +338,8 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `walk_to X Z` | there; finds its way around obstacles and portals |
 | `walk_to_monster [KEY] [DISTANCE]` | that close to the nearest monster (1.8) |
 | `walk_to_player NAME [DISTANCE]` | that close to the player (2) |
-| `hold KEYS SECONDS` | keys such as `w` or `w,d` were held that long |
-| `press KEY` | pressed: `w a s d f e i o l m n h r 1`-`9` `tab esc enter space f3 f4` (`f4` opens and closes the sky window) |
+| `hold KEYS SECONDS` | keys such as `w`, `w,d` or `ctrl,g` were pressed and held that long |
+| `press KEY` | pressed: `w a s d f e g i o l m n h r 1`-`9` `tab esc enter space ctrl f3 f4` (`f4` opens and closes the sky window) |
 | `camera YAW [PITCH [DISTANCE]]` | set; yaw 0 looks along +Z, 90 along +X; the pitch goes from -20 (looking up) to 83 degrees, the distance from 3 to 25 m |
 | `camera_behind` | the camera is behind the character |
 | `camera_stage world\|body\|face` | the camera begins to glide there (0.3 s); `camera` with a distance goes back to the world |
@@ -378,7 +378,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `click loot` | walked there and picked it up with a click |
 | `click ground` | clicked where nobody is |
 | `attack`, `stop_attack` | asked the server; `attack` takes the nearest monster if there is no target |
-| `skill [1-4]` | the server has shown the skill being used (1 if left out) |
+| `skill [0-4]` | the server has shown the skill being used (1 if left out; 0 is the secret one of Ctrl+G) |
 | `kill [KEY]` | a monster is dead: finds one, walks, attacks, uses the skill; respawns after dying and goes on |
 | `pickup` | walked to the nearest own drop and got the item |
 | `pickup_all` | no own drops are left in view |

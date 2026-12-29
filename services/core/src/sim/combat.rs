@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use collision::distance;
 use gamedata::{GameData, SkillDef, SkillEffect};
-use protocol::{ActionError, EntityId, GameEvent, SkillId, TradeClosed};
+use protocol::{ActionError, EntityId, GameEvent, SkillId, TradeClosed, Vec3};
 
 use super::attributes::Attributes;
 use super::grid::GridEntry;
@@ -30,6 +30,15 @@ pub(super) struct Fighter {
     next_mana: u32,
     /// In combat before this tick: no logout can be started.
     pub combat_until: u32,
+}
+
+/// A skill that was used and has not struck yet.
+pub(super) struct Blast {
+    /// Tick at which it does.
+    due: u32,
+    place: Vec3,
+    caster: EntityId,
+    skill: SkillId,
 }
 
 impl Fighter {
@@ -118,7 +127,7 @@ impl MapState {
             return Err(ActionError::SafeZone);
         }
         let target = match skill.effect {
-            SkillEffect::Damage => {
+            SkillEffect::Damage | SkillEffect::Blast => {
                 let target = target.ok_or(ActionError::InvalidTarget)?;
                 self.check_target(player_id, target)?;
                 let monster = self.monsters.get(&target);
@@ -146,37 +155,66 @@ impl MapState {
             player.character.mana -= skill.mana_cost;
             player.stats_changed = true;
         }
+        let blast = skill.effect == SkillEffect::Blast;
+        let aimed = target.filter(|_| blast);
+        let at = aimed.and_then(|target| Some(self.monsters.get(&target)?.position));
         self.tell(
             Audience::near(player_id),
             GameEvent::SkillUsed {
                 caster: player_id,
                 skill: skill.id,
+                at,
             },
         );
+        if let Some(place) = at {
+            // Nobody leaves the world between a blast and its use.
+            self.enter_combat(player_id);
+            self.blasts.push(Blast {
+                due: self.tick + ticks(skill.delay_ms),
+                place,
+                caster: player_id,
+                skill: skill.id,
+            });
+            return Ok(());
+        }
         match target {
             Some(target) => {
                 self.hit_monster(player_id, target, Some(skill.id), skill.damage_multiplier)
             }
             None if skill.effect == SkillEffect::Heal => self.heal(player_id, skill.heal),
-            None => self.hit_around(player_id, skill),
+            None => {
+                if let Some(player) = self.players.get(&player_id) {
+                    let place = player.character.position;
+                    self.hit_around(player_id, place, skill.range, skill);
+                }
+            }
         }
         Ok(())
     }
 
-    /// Hits every monster within reach of the caster, except those that
-    /// cannot be hurt because they are on their way home.
-    fn hit_around(&mut self, player_id: EntityId, skill: &SkillDef) {
-        let Some(player) = self.players.get(&player_id) else {
-            return;
-        };
+    /// The blasts whose time has come. One whose caster has left the map does
+    /// nothing; a caster who has died since still strikes.
+    pub(super) fn strike_blasts(&mut self) {
+        let tick = self.tick;
+        let due: Vec<_> = self.blasts.extract_if(.., |b| b.due <= tick).collect();
+        let data = self.data.clone();
+        for blast in due {
+            if let Some(skill) = data.skills.get(blast.skill) {
+                self.hit_around(blast.caster, blast.place, skill.radius, skill);
+            }
+        }
+    }
+
+    /// Hits every monster this close to a place, except those that cannot be
+    /// hurt because they are on their way home.
+    fn hit_around(&mut self, player_id: EntityId, place: Vec3, radius: f32, skill: &SkillDef) {
         let mut targets = Vec::new();
-        self.grid
-            .for_each_within(player.character.position, skill.range, |e| {
-                let monster = self.monsters.get(&e.id);
-                if monster.is_some_and(|m| !m.is_returning()) {
-                    targets.push(e.id);
-                }
-            });
+        self.grid.for_each_within(place, radius, |e| {
+            let monster = self.monsters.get(&e.id);
+            if monster.is_some_and(|m| !m.is_returning()) {
+                targets.push(e.id);
+            }
+        });
         targets.sort_unstable();
         for target in targets {
             self.hit_monster(player_id, target, Some(skill.id), skill.damage_multiplier);

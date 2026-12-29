@@ -560,7 +560,8 @@ impl Fighter {
                     let enough = if used(skill.id) { 2 } else { 1 };
                     (near(skill.range) >= enough, None)
                 }
-                SkillEffect::Heal => (false, None),
+                // Bots do not know the secret one.
+                SkillEffect::Heal | SkillEffect::Blast => (false, None),
             };
             if sensible && self.use_skill(me, skill.id, target, data, now, intent) {
                 break;

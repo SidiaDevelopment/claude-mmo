@@ -70,6 +70,12 @@ impl Skill {
                 def.range,
                 def.damage_multiplier * 100.0
             ),
+            SkillEffect::Blast => format!(
+                "Strikes the place of the target, up to {} m away: every monster within {} m for {:.0} % of your attack.",
+                def.range,
+                def.radius,
+                def.damage_multiplier * 100.0
+            ),
             SkillEffect::Heal => format!("Heals you for {}.", def.heal),
         };
         let cooldown = f64::from(def.cooldown_ms) / 1000.0;
@@ -80,13 +86,13 @@ impl Skill {
     }
 }
 
-/// All skills of the data files, ordered by hotkey.
+/// All skills of the data files, ordered by hotkey, the secret one last.
 pub struct SkillBar(pub Vec<Skill>);
 
 impl SkillBar {
     pub fn new(data: &GameData) -> Self {
         let mut defs: Vec<_> = data.skills.iter().cloned().collect();
-        defs.sort_by(|a, b| a.hotkey.cmp(&b.hotkey).then(a.id.cmp(&b.id)));
+        defs.sort_by_key(|s| (s.hotkey.unwrap_or(u8::MAX), s.id));
         let skill = |def| Skill {
             def,
             ready_at: 0.0,
@@ -96,7 +102,12 @@ impl SkillBar {
     }
 
     pub fn with_hotkey(&self, hotkey: u8) -> Option<usize> {
-        self.0.iter().position(|s| s.def.hotkey == hotkey)
+        self.0.iter().position(|s| s.def.hotkey == Some(hotkey))
+    }
+
+    /// The one that is on no button.
+    pub fn secret(&self) -> Option<usize> {
+        self.0.iter().position(|s| s.def.hotkey.is_none())
     }
 
     pub fn asked(&mut self, index: usize, now: f64) {
@@ -136,7 +147,7 @@ mod tests {
     #[test]
     fn four_skills_on_their_keys() {
         let bar = SkillBar::new(&data());
-        let keys: Vec<u8> = bar.0.iter().map(|s| s.def.hotkey).collect();
+        let keys: Vec<u8> = bar.0.iter().filter_map(|s| s.def.hotkey).collect();
         assert_eq!(keys, [1, 2, 3, 4]);
         assert_eq!(bar.with_hotkey(3), Some(2));
         assert_eq!(bar.with_hotkey(9), None);

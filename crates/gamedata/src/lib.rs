@@ -349,18 +349,29 @@ pub struct SkillDef {
     pub effect: SkillEffect,
     pub mana_cost: u32,
     pub cooldown_ms: u32,
-    /// `damage`: reach to the target. `area_damage`: radius around the
+    /// `damage`, `blast`: reach to the target. `area_damage`: radius around the
     /// caster. Unused for `heal`.
     #[serde(default)]
     pub range: f32,
-    /// For `damage` and `area_damage`.
+    /// For all but `heal`.
     #[serde(default)]
     pub damage_multiplier: f32,
+    /// For `blast`: how far from the place it hits.
+    #[serde(default)]
+    pub radius: f32,
+    /// For `blast`: the time from its use until it hits.
+    #[serde(default)]
+    pub delay_ms: u32,
+    /// For `blast`: its look, an effect of `assets/vfx` with the point `target`.
+    #[serde(default)]
+    pub vfx: Option<String>,
     /// For `heal`: health restored to the caster.
     #[serde(default)]
     pub heal: u32,
-    /// Hotbar position 1..=4 in the client.
-    pub hotkey: u8,
+    /// Hotbar position 1..=4 in the client. One without is on no button: the
+    /// secret one, on Ctrl+G.
+    #[serde(default)]
+    pub hotkey: Option<u8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -372,6 +383,9 @@ pub enum SkillEffect {
     AreaDamage,
     /// Heals the caster. Needs no target.
     Heal,
+    /// Strikes the place where the targeted enemy is, some time after its use,
+    /// and hits every enemy within `radius` of it then.
+    Blast,
 }
 
 // -------------------------------------------------------- maps/<key>.map ---
@@ -920,20 +934,28 @@ impl GameData {
 
         let mut hotkeys = HashSet::new();
         for s in &self.skills {
+            let blast = s.effect == SkillEffect::Blast;
             let ok = match s.effect {
                 SkillEffect::Damage | SkillEffect::AreaDamage => {
                     pos(s.damage_multiplier) && pos(s.range) && s.heal == 0
                 }
                 SkillEffect::Heal => s.heal > 0 && s.damage_multiplier == 0.0,
+                SkillEffect::Blast => {
+                    pos(s.damage_multiplier) && pos(s.range) && pos(s.radius) && s.heal == 0
+                }
             };
-            if !ok || s.cooldown_ms == 0 {
+            let only_blast = s.radius != 0.0 || s.delay_ms != 0 || s.vfx.is_some();
+            if !ok || (only_blast && !blast) || s.cooldown_ms == 0 {
                 return bad(format!(
                     "skill {}: fields do not fit its effect, or cooldown is 0",
                     s.key
                 ));
             }
-            if !(1..=4).contains(&s.hotkey) || !hotkeys.insert(s.hotkey) {
-                return bad(format!("skill {}: hotkey must be 1..=4 and unique", s.key));
+            if s.hotkey.is_some_and(|key| !(1..=4).contains(&key)) || !hotkeys.insert(s.hotkey) {
+                return bad(format!(
+                    "skill {}: hotkey must be 1..=4 and unique, and only one skill has none",
+                    s.key
+                ));
             }
         }
 
@@ -962,7 +984,7 @@ mod tests {
         let data = GameData::load(dir).expect("data/ must load");
         assert!(data.maps.contains(data.game.world.start_map));
         assert!(!data.monsters.is_empty());
-        assert_eq!(data.skills.len(), 4);
+        assert_eq!(data.skills.len(), 5);
         assert!(data.maps.iter().any(|m| m.safe));
         assert!(data.monsters.iter().any(|m| m.elite));
         let p = &data.game.progression;

@@ -49,7 +49,7 @@ every core, so the panel never has to know where somebody is.
 | Step | Content | Needs | Size |
 |---|---|---|---|
 | 1 | Live switches in the core, with a command to set them | - | M |
-| 2 | Release basics: protocol 8, content version, address and certificate | - | M |
+| 2 | Release basics: the next protocol, content version, address and certificate | - | M |
 | 3 | Bans, mutes and live kicks, with a command | 2 | M |
 | 4 | Admin panel with staff, roles and log | 1, 3 | L |
 | 5 | Launcher and release tool (**built**) | 2 for strangers | L |
@@ -206,7 +206,7 @@ cores have reconnected.
 
 ## 4. Release basics (step 2)
 
-**Protocol 8, once for everything**, so that players update once:
+**The next protocol, once for everything**, so that players update once:
 `KickReason` and `HelloReject` get "suspended" (until when, why) and
 "maintenance"; a new `GameEvent` names the closed quests so that the quest
 log and the map can show them; a new event carries announcements. `Hello` gets
