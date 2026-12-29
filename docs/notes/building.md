@@ -121,3 +121,11 @@ program reads the new files and refuses a field that it does not know.
 `select vdisk`, `attach vdisk readonly`, `compact vdisk`, `detach vdisk` for
 `%LOCALAPPDATA%\Docker\wsl\disk\docker_data.vhdx`. 32 GB became 4.
 What is not in `.dockerignore` is stored again with every build.
+
+## Test several crates in one command, not in several
+
+`cargo test -p a` and `cargo test -p b` can each build the shared crates again: with
+other packages, dependencies get other features. Four such commands after one
+`cargo test --no-run -p a -p b -p c -p d` rebuilt the engine for many minutes and
+waited for each other. One `cargo test -p a -p b -p c -p d` used what was there and
+took two minutes. A release build at the same time makes both much slower.

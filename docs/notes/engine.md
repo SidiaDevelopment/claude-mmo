@@ -169,3 +169,42 @@ one `.ppm` for each map and prints how long it took.
 
 The shader of the ground finds the edge between two covers in it. Whoever mixes
 colours with it has to clamp it first, or grass turns black and cobbles pink.
+
+## Finding out what a shader costs
+
+Building the client for each variant takes one to two minutes. Let `mesh_pass.rs` and
+`grass.rs` read `lights.wgsl` from a path in an environment variable for the time of the
+search (`.replace(include_str!("lights.wgsl"), &text)` behind the `concat!`), and run
+`measure` with one variant after the other. Variants that leave a part out show where the
+time goes: the 9 lookups of the good filter at lamps were 0.6 ms of 2.6, the number of
+lamps nearly all the rest. Computing a place in a lamp map without its matrix saved
+nothing. Do not measure while anything else runs: the same scene took 13 ms and 9.8 ms.
+`measure` also shows how many lamp shadow maps wait (`waiting`) and for how many frames
+the oldest (`oldest`) and the own character's (`own`) are out of date.
+
+## Many small triangles cost shading, not only vertices
+
+The raised cobblestones (a point every 5 cm up to 16 m) took 3.4 of 9.6 ms at
+night. The figures of the shader parts did not show it: only switching
+`surface_detail` to `normal_maps` did. With 4x MSAA every triangle edge shades
+its pixels again, at night with all lamps. **When the scene is slow, try the
+settings one by one before looking at the shader**, and compare triangles in
+view with pixels. Two things that did *not* help: a depth pass ahead of the
+scene (0.4 to 0.5 ms slower) and sorting front to back (0.04 ms). All figures:
+[frame-time-review.md](../plans/frame-time-review.md).
+
+The tiles now have a point every 10 cm, up to 9 m from the *camera*, and a thread
+makes them (`crates/scenery/src/cobbles.rs`). Two things to know when changing the
+range: the camera is 10 m from the character at the usual zoom, so most of what
+`FADE` changes is only seen with a nearer one; and pictures of two versions need the
+same `eye`, or the view makes more difference than the stones.
+
+## Hitches: record the worst frames with their parts
+
+The mean hides them. What worked: timers that also keep the parts of the current
+frame, and at the end the three longest frames with their five largest parts. It
+showed that looking for changed effect files takes 4 to 6 ms every 0.4 s when the
+game runs from the project folder, and a tile of raised stones up to 15 ms. A
+script's `walk_to` has hitches of its own (15 to 20 ms, finding the way): do not
+blame the game for them. `samply` and `cargo flamegraph` need administrator rights
+on Windows (they use its event tracing); timers in the code do not.
