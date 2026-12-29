@@ -4,7 +4,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::thread::JoinHandle;
 
 use anyhow::Context as _;
 use assets::{Maker, Reader};
@@ -12,12 +11,13 @@ use engine::glam::Vec3Swizzles;
 use engine::{
     boat_rim, Color, Context, Detail, Floating, Hull, InlandWater, Mark, Mat4, Material, Mesh,
     MeshData, ModelError, Mooring, Quat, Shore, TextureData, Vec2, Vec3, Water, WaterObstacle,
-    WaterQuality, Waves,
+    WaterQuality,
 };
 use gamedata::map::component::Behaviour;
 use gamedata::map::place::Placed;
 use serde::Deserialize;
 
+use super::adrift::{may_be_seen, Adrift};
 use super::coast::Coast;
 use super::lamps::{self, Lantern};
 use super::things::transform;
@@ -71,8 +71,7 @@ struct Boat {
     rim: Vec<Vec3>,
     /// For the foam around it.
     outline: Option<WaterObstacle>,
-    floating: Floating,
-    yaw: f32,
+    mooring: Option<Mooring>,
 }
 
 /// The pier, if there is one.
@@ -97,9 +96,9 @@ pub struct ShoreScene {
     lanterns: Vec<Lantern>,
     /// The shape of the pier, which keeps the rain off.
     roof: Option<(Arc<MeshData>, Mat4)>,
-    boats: RefCell<Vec<Boat>>,
-    /// The boats are finding their place in the waves, in the order of `boats`.
-    settling: RefCell<Option<JoinHandle<Vec<Floating>>>>,
+    boats: Vec<Boat>,
+    /// How they move, in the order of `boats`.
+    adrift: RefCell<Adrift>,
     rope: Mesh,
     water: Water,
     /// Instead of the water, for those who have switched it off.
@@ -209,6 +208,7 @@ impl ShoreScene {
 
         let mut hulls = Vec::new();
         let mut boats = Vec::new();
+        let (mut floating, mut still) = (Vec::new(), Vec::new());
         for (thing, model) in that_do(|b| b == Behaviour::Boat) {
             if !is_afloat(thing, level) {
                 continue;
@@ -216,16 +216,21 @@ impl ShoreScene {
             let (place, yaw) = (Vec3::from(thing.at), thing.yaw.to_radians());
             let marks = files.marks(model)?;
             let model = files.shape(model)?;
-            let floating = moored(&marks, place, yaw, &posts);
+            let floats = moored(&marks, place, yaw, &posts);
             let rim = boat_rim(&model);
             hulls.push(place.xz());
             boats.push(Boat {
                 outline: WaterObstacle::from_rim(&rim, HULL_FOAM),
                 rim,
                 mesh: gpu.create_mesh(&model)?,
-                floating,
-                yaw,
+                mooring: floats.mooring(),
             });
+            floating.push(floats);
+            let place = Vec3::new(place.x, level, place.z);
+            still.push(Mat4::from_rotation_translation(
+                Quat::from_rotation_y(yaw),
+                place,
+            ));
         }
 
         let picture = files.bytes("models/beach.height.png")?;
@@ -244,8 +249,8 @@ impl ShoreScene {
             glass,
             lanterns: lanterns.collect(),
             roof,
-            boats: RefCell::new(boats),
-            settling: RefCell::default(),
+            boats,
+            adrift: RefCell::new(Adrift::new(floating, still)),
             rope: gpu.create_mesh(&rope_piece())?,
             water,
             flat: gpu.create_mesh(&flat_sea(level))?,
@@ -309,34 +314,6 @@ impl ShoreScene {
         &self.lanterns
     }
 
-    /// Lets a thread work out how the boats lie if they cannot just go on, which would hold up
-    /// the frame. Returns whether they can; until then they lie still.
-    fn settle(&self, waves: &Waves, time: f64) -> bool {
-        let mut boats = self.boats.borrow_mut();
-        let mut settling = self.settling.borrow_mut();
-        if let Some(thread) = settling.take_if(|thread| thread.is_finished()) {
-            for (boat, floating) in boats.iter_mut().zip(thread.join().unwrap_or_default()) {
-                boat.floating = floating;
-            }
-            // If that took too long, once more and at once: it might always.
-            return true;
-        }
-        if settling.is_none() {
-            if boats.iter().all(|boat| boat.floating.goes_on(time)) {
-                return true;
-            }
-            let mut all: Vec<_> = boats.iter().map(|boat| boat.floating.clone()).collect();
-            let waves = waves.clone();
-            *settling = Some(std::thread::spawn(move || {
-                for floating in &mut all {
-                    floating.follow(&waves, time);
-                }
-                all
-            }));
-        }
-        false
-    }
-
     /// Moves the boats as the waves have until now, on a calm day. That takes a tenth of a
     /// second, which the first picture of them would take longer otherwise.
     pub fn catch_up(&self, time: f64) {
@@ -346,9 +323,7 @@ impl ShoreScene {
             ..self.water.clone()
         };
         let waves = water.waves(TOWARDS);
-        for boat in self.boats.borrow_mut().iter_mut() {
-            boat.floating.follow(&waves, time);
-        }
+        self.adrift.borrow_mut().at_once(&waves, time);
         self.time.set(Some(time));
     }
 
@@ -390,17 +365,20 @@ impl ShoreScene {
             ctx.draw(glass, *at, look);
         }
         let waves = ctx.water_waves();
-        // Scripts get the same picture every time.
-        let settled = frozen || waves.as_ref().is_some_and(|w| self.settle(w, time));
-        for boat in self.boats.borrow_mut().iter_mut() {
-            let at = match &waves {
-                Some(waves) if settled => boat.floating.follow(waves, time),
-                _ => {
-                    let place = boat.floating.place();
-                    let place = Vec3::new(place.x, self.water.level, place.y);
-                    Mat4::from_rotation_translation(Quat::from_rotation_y(boat.yaw), place)
-                }
-            };
+        let aspect = ctx.viewport().x / ctx.viewport().y.max(1.0);
+        let seen = |at: &Vec2| {
+            let at = Vec3::new(at.x, self.water.level, at.y);
+            may_be_seen(ctx.camera(), aspect, at)
+        };
+        let seen = self.seaside.boats.iter().any(seen);
+        let mut adrift = self.adrift.borrow_mut();
+        let places = match &waves {
+            // Scripts get the same picture every time.
+            Some(waves) if frozen => adrift.at_once(waves, time),
+            Some(waves) => adrift.follow(waves, time, seen),
+            None => adrift.still(),
+        };
+        for (boat, at) in self.boats.iter().zip(places) {
             ctx.draw(&boat.mesh, at, Color::WHITE);
             if wet {
                 ctx.keep_dry(&boat.rim, at);
@@ -408,7 +386,7 @@ impl ShoreScene {
                     ctx.water_obstacle(outline, at);
                 }
             }
-            if let Some(mooring) = boat.floating.mooring() {
+            if let Some(mooring) = &boat.mooring {
                 let ring = at.transform_point3(mooring.on_hull);
                 let pieces = hanging(mooring.post, ring, mooring.rope);
                 ctx.draw_instanced(&self.rope, pieces.map(|at| (at, Color::WHITE)));

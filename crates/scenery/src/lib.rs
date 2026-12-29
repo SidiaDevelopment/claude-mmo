@@ -5,6 +5,7 @@
 //! puts its handles there. Nothing in here knows of either: [`scene::Scenery`] is made of a
 //! [`MapDef`](gamedata::MapDef) and drawn with [`grass::GrassOptions`].
 
+mod adrift;
 pub mod atmosphere;
 mod beyond;
 pub mod chart;
