@@ -8,11 +8,11 @@
 //! game gives other numbers.
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3, Vec4Swizzles};
 
-use crate::Color;
+use crate::{Camera, Color};
 
-/// More than this are not drawn in one frame; the first ones count.
+/// More than this are not drawn in one frame; the first ones that the camera sees count.
 pub(crate) const MOST_PLUMES: usize = 8;
 
 /// The outline of a cloud, before its edge is frayed. All lengths are in the
@@ -138,6 +138,75 @@ pub(crate) struct PlumeData {
     pub collar: [f32; 4],
 }
 
+/// Pixels of the frame around the box of a cloud that are drawn too: for the
+/// neighbours that are mixed in when its picture of half the size is laid over
+/// the scene, and for the pixel that this picture is larger at an odd size.
+const AROUND: f32 = 4.0;
+
+/// Where on the screen a cloud can be; as `PlumeSight` in `plume_share.wgsl`.
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+#[repr(C)]
+pub(crate) struct PlumeSight {
+    /// Left, lower, right and upper edge of that part of the picture, which
+    /// goes from -1 to 1.
+    pub corners: [f32; 4],
+    /// Metres along the camera's axis at which its box begins and ends.
+    pub reach: [f32; 2],
+    pub unused: [f32; 2],
+}
+
+impl PlumeSight {
+    /// Of a box that `transform` puts in the world; the shader looks nowhere
+    /// else for smoke. `size`: of the frame, in pixels. `None` if the camera
+    /// sees nothing of it.
+    fn new(
+        transform: &Mat4,
+        (low, high): (Vec3, Vec3),
+        camera: &Camera,
+        size: (u32, u32),
+    ) -> Option<Self> {
+        let size = Vec2::new(size.0 as f32, size.1 as f32);
+        let to_clip = camera.view_projection(size.x / size.y) * *transform;
+        let corners: [_; 8] = std::array::from_fn(|n| {
+            let side = |bit: usize| if n >> bit & 1 == 1 { high } else { low };
+            to_clip * Vec3::new(side(0).x, side(1).y, side(2).z).extend(1.0)
+        });
+        // W is how far a place is along the camera's axis. What is closer than
+        // the near plane is cut off, also with the camera inside the box: what is
+        // left has its corners where the plane cuts the edges.
+        let near = camera.near;
+        let (mut from, mut to) = (Vec2::MAX, Vec2::MIN);
+        let (mut begins, mut ends) = (f32::MAX, f32::MIN);
+        let mut add = |on: Vec2, far: f32| {
+            (from, to) = (from.min(on / far), to.max(on / far));
+            (begins, ends) = (begins.min(far), ends.max(far));
+        };
+        for (n, a) in corners.iter().enumerate() {
+            if a.w >= near {
+                add(a.xy(), a.w);
+            }
+            for beside in [1, 2, 4].map(|bit| n | bit).into_iter().filter(|b| *b != n) {
+                let b = corners[beside];
+                if (a.w < near) != (b.w < near) {
+                    add(a.xy().lerp(b.xy(), (near - a.w) / (b.w - a.w)), near);
+                }
+            }
+        }
+        let more = Vec2::splat(AROUND * 2.0) / size;
+        (from, to) = (from - more, to + more);
+        let outside = from.max_element() >= 1.0 || to.min_element() <= -1.0;
+        if outside || begins >= camera.far {
+            return None;
+        }
+        let (from, to) = (from.max(-Vec2::ONE), to.min(Vec2::ONE));
+        Some(Self {
+            corners: [from.x, from.y, to.x, to.y],
+            reach: [begins, ends.min(camera.far)],
+            unused: [0.0; 2],
+        })
+    }
+}
+
 /// What the game wants drawn in this frame.
 #[derive(Default)]
 pub(crate) struct PlumeList {
@@ -159,18 +228,35 @@ impl PlumeList {
     pub fn add(&mut self, transform: Mat4, plume: &Plume) {
         let seen = plume.alpha > 0.0 && plume.density > 0.0 && plume.fizzle < 1.0;
         let usable = transform.is_finite() && transform.determinant().abs() > 1e-9;
-        if seen && usable && bounds(plume).is_some() && self.items.len() < MOST_PLUMES {
+        if seen && usable && bounds(plume).is_some() {
             self.items.push((transform, plume.clone()));
         }
     }
 
-    /// Everything for the graphics device, in the order it was asked for.
-    pub fn build(&self, out: &mut Vec<PlumeData>) {
+    /// What the camera sees of them for the graphics device, in the order it was
+    /// asked for, and where each of these is on the screen. `size`: of the frame,
+    /// in pixels.
+    pub fn build(
+        &self,
+        camera: &Camera,
+        size: (u32, u32),
+        out: &mut Vec<PlumeData>,
+        sights: &mut Vec<PlumeSight>,
+    ) {
         out.clear();
+        sights.clear();
         for (transform, plume) in &self.items {
+            // Only now, so that one behind the camera takes no place from others.
+            if out.len() == MOST_PLUMES {
+                break;
+            }
             let Some((low, high)) = bounds(plume) else {
                 continue;
             };
+            let Some(sight) = PlumeSight::new(transform, (low, high), camera, size) else {
+                continue;
+            };
+            sights.push(sight);
             let (kind, cap, foot, collar) = match plume.form {
                 PlumeForm::Ball { radius } => (0.0, [radius, 0.0, 0.0, 0.0], 0.0, [0.0; 3]),
                 PlumeForm::Mushroom {
@@ -311,6 +397,97 @@ mod tests {
         }
     }
 
+    const SIZE: (u32, u32) = (1600, 900);
+
+    /// 100 m in front of the origin, looking at it from a little above.
+    fn camera() -> Camera {
+        Camera::look_at(Vec3::new(0.0, 10.0, 100.0), Vec3::Y * 10.0)
+    }
+
+    fn built(list: &PlumeList, camera: &Camera) -> (Vec<PlumeData>, Vec<PlumeSight>) {
+        let (mut data, mut sights) = (Vec::new(), Vec::new());
+        list.build(camera, SIZE, &mut data, &mut sights);
+        assert_eq!(data.len(), sights.len());
+        (data, sights)
+    }
+
+    #[test]
+    fn what_the_camera_does_not_see_takes_no_place() {
+        let mut list = PlumeList::default();
+        let ball = Plume::default();
+        let at = |x: f32, y: f32, z: f32| Mat4::from_translation(Vec3::new(x, y, z));
+        for _ in 0..MOST_PLUMES {
+            list.add(at(0.0, 10.0, 120.0), &ball); // behind the camera
+            list.add(at(500.0, 10.0, 0.0), &ball); // beside the view
+            list.add(at(0.0, 10.0, -1000.0), &ball); // beyond its end
+        }
+        assert!(built(&list, &camera()).0.is_empty());
+        list.add(at(3.0, 10.0, 0.0), &ball);
+        let (data, sights) = built(&list, &camera());
+        assert_eq!(data.len(), 1);
+        assert_eq!(data[0].to_world[3][0], 3.0);
+        assert!((sights[0].reach[0] - 99.0).abs() < 1e-3);
+        assert!((sights[0].reach[1] - 101.0).abs() < 1e-3);
+        // Of those that are seen, the first ones count.
+        for i in 0..MOST_PLUMES {
+            list.add(at(-(i as f32), 10.0, 0.0), &ball);
+        }
+        let (data, _) = built(&list, &camera());
+        assert_eq!(data.len(), MOST_PLUMES);
+        assert_eq!(data[0].to_world[3][0], 3.0);
+        assert_eq!(data[MOST_PLUMES - 1].to_world[3][0], -6.0);
+    }
+
+    #[test]
+    fn the_part_of_the_screen_holds_all_of_the_box_and_little_more() {
+        let turned = Mat4::from_scale_rotation_translation(
+            Vec3::new(1.0, 1.5, 0.5),
+            glam::Quat::from_rotation_y(0.7) * glam::Quat::from_rotation_z(0.3),
+            Vec3::new(10.0, 2.0, -20.0),
+        );
+        let (low, high) = bounds(&mushroom()).unwrap();
+        let place = |part: Vec3| turned.transform_point3(low + (high - low) * part);
+        let steps = || (0..=10).map(|i| i as f32 / 10.0);
+        // From outside, from its edge and from inside of it.
+        for position in [
+            Vec3::new(0.0, 10.0, 100.0),
+            place(Vec3::new(0.5, 0.5, 1.0)),
+            place(Vec3::new(0.3, 0.4, 0.6)),
+        ] {
+            let camera = Camera::look_at(position, place(Vec3::new(0.6, 0.5, 0.1)));
+            let sight = PlumeSight::new(&turned, (low, high), &camera, SIZE).unwrap();
+            let [left, lower, right, upper] = sight.corners;
+            let aspect = SIZE.0 as f32 / SIZE.1 as f32;
+            let to_clip = camera.view_projection(aspect);
+            for x in steps() {
+                for y in steps() {
+                    for z in steps() {
+                        let clip = to_clip * place(Vec3::new(x, y, z)).extend(1.0);
+                        let on = clip.xy() / clip.w;
+                        if clip.w < camera.near || on.abs().max_element() > 1.0 {
+                            continue;
+                        }
+                        assert!((left..=right).contains(&on.x), "{on} in {sight:?}");
+                        assert!((lower..=upper).contains(&on.y), "{on} in {sight:?}");
+                        assert!(clip.w >= sight.reach[0] - 1e-3);
+                        assert!(clip.w <= sight.reach[1] + 1e-3);
+                    }
+                }
+            }
+        }
+        // A ball 100 m away is not looked for in the whole picture.
+        let ball = bounds(&Plume::default()).unwrap();
+        let there = Mat4::from_translation(Vec3::Y * 10.0);
+        let sight = PlumeSight::new(&there, ball, &camera(), SIZE).unwrap();
+        let [left, lower, right, upper] = sight.corners;
+        assert!(right - left < 0.05 && upper - lower < 0.06, "{sight:?}");
+        // One around the camera is everywhere.
+        let around = Mat4::from_translation(camera().position);
+        let sight = PlumeSight::new(&around, ball, &camera(), SIZE).unwrap();
+        assert_eq!(sight.corners, [-1.0, -1.0, 1.0, 1.0]);
+        assert!((sight.reach[0] - camera().near).abs() < 1e-3);
+    }
+
     #[test]
     fn the_box_holds_the_whole_form() {
         let (low, high) = bounds(&mushroom()).unwrap();
@@ -349,9 +526,7 @@ mod tests {
         for _ in 0..MOST_PLUMES + 3 {
             list.add(Mat4::IDENTITY, &mushroom());
         }
-        let mut data = Vec::new();
-        list.build(&mut data);
-        assert_eq!(data.len(), MOST_PLUMES);
+        assert_eq!(built(&list, &camera()).0.len(), MOST_PLUMES);
     }
 
     #[test]
@@ -371,9 +546,7 @@ mod tests {
                 ..mushroom()
             },
         );
-        let mut data = Vec::new();
-        list.build(&mut data);
-        let plume = data[0];
+        let plume = built(&list, &camera()).0[0];
         assert_eq!(plume.to_local[3], [-1.0, -2.0, -3.0, 1.0]);
         assert_eq!(plume.low[3], 1.0);
         assert_eq!(plume.high[3], 0.25);
@@ -385,5 +558,6 @@ mod tests {
         assert_eq!(plume.fire[3], 0.25);
         assert_eq!(plume.collar, [12.0, 10.0, 0.5, 20.0 / 6.0]);
         assert_eq!(size_of::<PlumeData>(), 240);
+        assert_eq!(size_of::<PlumeSight>(), 32);
     }
 }

@@ -266,9 +266,22 @@ towards the sun for the shadow the cloud throws on itself, and adds the light
 of `fire` where `heat` says it burns: deep inside, and seen through the gaps
 between the lumps. It stops at whatever solid thing is in front.
 
+That is done at half the width and height of the frame, for each cloud into a
+picture of its own and only in the part of the screen where its box is
+(`PlumeSight`). In the pass of the particles, when it is the cloud's turn, its
+picture is laid over the scene (`plume_join.wgsl`): each pixel mixes the four
+nearest ones of the picture, and of these mostly those behind which the scene is
+as far away as behind itself, so that edges of solid things in and before the
+smoke stay sharp. The smoke itself is a little softer than the scene. Particles,
+also large ones of smoke, and surfaces are drawn at the full size.
+
 `roll` turns the lumps of the cap around the ring it is made of and `rise`
 moves those of the stem upwards; add to them in every frame. Sun, sky,
-`dim_scene` and fog change it; local lights do not. Up to 8 in a frame.
+`dim_scene` and fog change it; local lights do not. Up to 8 in a frame: the first
+ones that the camera sees. Those out of view take no place and cost nothing.
+
+The two noise pictures are made on a thread by `Context::make_ahead`, or else in
+the frame of the first cloud.
 
 Lanterns, fires and the lights of spells light such smoke only after
 `ctx.set_plume_lights(true)` (off at first; the client's option "Lights in
@@ -297,6 +310,9 @@ which shows only with `Alpha`.
 
 ## Cost
 
+- What is out of view costs next to nothing: a box around each surface, ribbon
+  and plume is tested first. No corners are made of it, and with `distort` it
+  causes no copy of the scene.
 - The main thread builds all corners anew for each frame: a `Quad` 4, a `Ring`
   130, a `Tube` 66, a `Dome` 297, a `Sphere` 561, a ribbon of 8 points 114.
   Measured: 32 surfaces with 4,800 corners take 0.1 ms. 48 bytes for each corner
@@ -306,14 +322,17 @@ which shows only with `Alpha`.
 - The graphics card pays for the pixels: **a dome that fills the screen costs as
   much as a few thousand sparks.** Both walls of a `Sphere`, `Dome` or `Tube` are
   drawn.
-- `distort` in any surface of a frame copies the scene once (8 bytes for each
+- `distort` in any surface in view copies the scene once (8 bytes for each
   pixel, 29 MB at 2560 x 1440; kept once it was needed). Without it there is no
   copy.
-- Without surfaces and particles there is no pass.
+- A plume costs what its box covers of the screen, at a quarter of the pixels.
+  Kept once they were needed: 8 bytes for each of these for every plume that was
+  seen at once (7 MB at 2560 x 1440), and 4 for the distances.
+- Without surfaces, plumes and particles there is no pass.
 
-`RenderStats::surfaces` has the number of surfaces (`instances`), draw calls,
+`RenderStats::surfaces` has the number of surfaces in view (`instances`), draw calls,
 triangles and corners of the previous frame. Their time is in
-`PostTimes::particles`.
+`PostTimes::particles`, with that of the plumes and their pictures.
 
 The scene of `--vfx` (28 surfaces, 5,000 triangles, 220 particles, 16 to 19 draw
 calls), on the PC it was written on, short samples, so only roughly. The times

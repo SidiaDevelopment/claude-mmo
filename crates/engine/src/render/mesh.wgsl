@@ -558,6 +558,9 @@ fn fs_layered(in: VertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(shade_detailed(in, base, detail_of(vec4<f32>(texel.xyz, 0.0))), 1.0);
 }
 
+// With a single sample for each pixel there are no shares: it is there or it is not.
+override LEAST_COVERAGE: f32 = 0.0;
+
 // The alpha becomes the share of the pixel's samples that are drawn. Making its
 // slope one pixel wide gives a smooth but not a blurry edge.
 fn coverage_of(alpha: f32) -> f32 {
@@ -569,7 +572,7 @@ fn coverage_of(alpha: f32) -> f32 {
 fn fs_masked(in: VertexOutput) -> @location(0) vec4<f32> {
     let base = textureSample(base_color, base_color_sampler, in.uv);
     let coverage = coverage_of(base.a);
-    if coverage <= 0.0 {
+    if coverage <= LEAST_COVERAGE {
         discard;
     }
     return vec4<f32>(shade(in, base.rgb), coverage);
@@ -580,7 +583,7 @@ fn fs_detailed_masked(in: VertexOutput) -> @location(0) vec4<f32> {
     let base = textureSample(base_color, base_color_sampler, in.uv);
     let detail = detail_at(in.uv);
     let coverage = coverage_of(base.a);
-    if coverage <= 0.0 {
+    if coverage <= LEAST_COVERAGE {
         discard;
     }
     if globals.detail.x == 0.0 {

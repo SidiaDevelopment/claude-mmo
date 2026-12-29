@@ -13,12 +13,15 @@ pub const USUAL_INTERVAL: Duration = Duration::from_millis(16);
 /// The first frames still have the times from before.
 const SKIPPED: usize = 30;
 
-const NAMES: [&str; 18] = [
-    "total", "shadow", "lampsh", "depth", "ao", "clouds", "water", "scene", "partic", "bloom",
-    "finish", "ui", "c.game", "c.draw", "maps", "waiting", "oldest", "own",
+const NAMES: [&str; 22] = [
+    "total", "shadow", "lampsh", "depth", "ao", "clouds", "cl.sha", "skyc", "water", "scene",
+    "partic", "plumes", "rain", "bloom", "finish", "ui", "c.game", "c.draw", "maps", "waiting",
+    "oldest", "own",
 ];
 
-/// Milliseconds of one frame, in the order of [`NAMES`]. Then come the
+/// Milliseconds of one frame, in the order of [`NAMES`]. `cl.sha` is a part of `clouds`,
+/// and `skyc`, the reflections of the sky, is only in every so many frames: its median is
+/// often zero, and it is one cause of uneven frames. Then come the
 /// processor's two, and of the shadows at lamps how many maps were drawn, how many are
 /// wrong and still wait, and for how many frames the oldest of them has, and the oldest
 /// with the own character.
@@ -34,17 +37,22 @@ impl Sample {
         let (post, cpu) = (ctx.post_times(), ctx.cpu_times());
         let lights = ctx.local_light_stats();
         let lamps = lights.shadow_time;
-        let (clouds, water) = (ctx.cloud_time(), ctx.water_time());
+        let of = ctx.part_times();
+        let elsewhere = post.total() + of.clouds + of.sky_cube + of.water;
         let parts = [
             gpu.total(),
             gpu.shadows.saturating_sub(lamps),
             lamps,
             gpu.depth,
             gpu.ambient_occlusion,
-            clouds,
-            water,
-            gpu.scene.saturating_sub(post.total() + clouds + water),
-            post.particles,
+            of.clouds,
+            of.cloud_shadows,
+            of.sky_cube,
+            of.water,
+            gpu.scene.saturating_sub(elsewhere),
+            post.particles.saturating_sub(of.rain + of.plumes),
+            of.plumes,
+            of.rain,
             post.bloom,
             post.finish,
             gpu.ui,

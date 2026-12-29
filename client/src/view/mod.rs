@@ -10,5 +10,6 @@ pub mod picking;
 pub mod raycast;
 mod sparks;
 mod spell_light;
+mod stock;
 pub mod townsfolk;
 pub mod vfx;

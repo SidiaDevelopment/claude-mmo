@@ -65,6 +65,10 @@ impl Sound {
         }
         // As the file wants to be imported.
         let how = crate::import::sound(path);
+        if !how.trim && !how.normalize {
+            // Before anything is copied: that is nearly all of them.
+            return Ok(Self(sound));
+        }
         let mut frames: Vec<[f32; 2]> = sound.frames.iter().map(|f| [f.left, f.right]).collect();
         if how.trim {
             let (from, to) = sounding(&frames);
@@ -73,9 +77,6 @@ impl Sound {
         if how.normalize {
             let factor = factor_to(LOUDNESS, &frames);
             frames.iter_mut().flatten().for_each(|v| *v *= factor);
-        }
-        if !how.trim && !how.normalize {
-            return Ok(Self(sound));
         }
         let frames: Vec<Frame> = frames.iter().map(|f| Frame::new(f[0], f[1])).collect();
         Ok(Self(StaticSoundData {

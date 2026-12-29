@@ -1,6 +1,8 @@
 //! Plays what [`crate::game::cues`] asks for, and the sound of the place.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
 
 use engine::{Context, SoundError, Vec3};
 use scenery::weather::schedule::Strike;
@@ -11,10 +13,13 @@ use crate::game::cues::{Cue, Sound};
 use crate::sea_sound::{AtSea, SeaSounds};
 use crate::view::vfx::EffectSound;
 use crate::weather_sound::{Heard, WeatherSounds};
-use assets::{Assets, Changed, Reader};
+use assets::{Assets, Changed, Loading, Reader};
 
 /// Seconds in which the sounds of the place, the sea and the weather end when a place is left.
 const AROUND_FADE: f32 = 1.0;
+/// Seconds after which a sound that had to be loaded is not played any more for what
+/// happened then: it would seem to belong to something else.
+const TOO_LATE: f64 = 0.15;
 
 const ALL: [Sound; 9] = [
     Sound::Hit,
@@ -61,21 +66,42 @@ pub struct Around<'a> {
 }
 
 /// What is heard out in the world only.
-struct Outside {
+pub struct Outside {
     place: PlaceSounds,
     sea: SeaSounds,
     weather: WeatherSounds,
+}
+
+impl Outside {
+    /// Takes a while: some of them are long. Any thread can do it.
+    pub fn load(files: &Reader) -> Result<Self, SoundError> {
+        Ok(Self {
+            place: PlaceSounds::load(files)?,
+            sea: SeaSounds::load(files)?,
+            weather: WeatherSounds::load(files)?,
+        })
+    }
+}
+
+/// The sound of an effect that a thread loads, because it is heard for the first time.
+struct Coming {
+    sound: Loading<engine::Sound>,
+    /// Those that were to be heard once meanwhile, and when.
+    once: Vec<(EffectSound, f64)>,
 }
 
 pub struct Sounds {
     files: HashMap<Sound, engine::Sound>,
     /// Loaded when the world is first entered.
     outside: Option<Outside>,
-    /// Reads the files, and keeps them in use.
-    reader: Reader,
+    /// Reads the files, on any thread, and keeps them in use.
+    reader: Arc<Reader>,
     /// The sounds of effects by their names, read when first heard; `None`
     /// for one that could not be read.
     of_effects: HashMap<String, Option<engine::Sound>>,
+    coming: HashMap<String, Coming>,
+    /// A thread reads them. Otherwise the frame waits, for scripts.
+    background: bool,
     /// Of music, 0..=1. At the moment none is played.
     pub music: f32,
     /// Of everything else, 0..=1.
@@ -85,8 +111,8 @@ pub struct Sounds {
 
 impl Sounds {
     /// With what is heard everywhere; the rest comes with [`Self::enter_world`].
-    pub fn load(assets: &Assets) -> Result<Self, SoundError> {
-        let reader = assets.reader();
+    pub fn load(assets: &Assets, background: bool) -> Result<Self, SoundError> {
+        let reader = Arc::new(assets.reader());
         let mut files = HashMap::new();
         for sound in ALL {
             let path = format!("sounds/{}.wav", file(sound).0);
@@ -97,29 +123,30 @@ impl Sounds {
             outside: None,
             reader,
             of_effects: HashMap::new(),
+            coming: HashMap::new(),
+            background,
             music: 1.0,
             effects: 1.0,
             muted: false,
         })
     }
 
-    /// Loads what is heard of the place, the sea and the weather, unless it is
-    /// there already.
-    pub fn enter_world(&mut self) -> Result<(), SoundError> {
-        if self.outside.is_none() {
-            self.outside = Some(Outside {
-                place: PlaceSounds::load(&self.reader)?,
-                sea: SeaSounds::load(&self.reader)?,
-                weather: WeatherSounds::load(&self.reader)?,
-            });
-        }
-        Ok(())
+    /// What [`Outside::load`] reads with, if that is still to be done.
+    pub fn missing(&self) -> Option<Arc<Reader>> {
+        self.outside.is_none().then(|| self.reader.clone())
+    }
+
+    /// `outside`: what was missing.
+    pub fn enter_world(&mut self, outside: Option<Outside>) {
+        self.outside = self.outside.take().or(outside);
     }
 
     /// Files have changed: the sounds that were made of them are read again.
     /// One that cannot be read stays as it was.
     pub fn reload(&mut self, changed: &Changed) {
         let mut stale = changed.of_reader(&self.reader);
+        // Maybe of the old files; what is still heard is asked for again.
+        self.coming.clear();
         let again = |path: &str| {
             let sound = self.reader.sound(path);
             if let Err(error) = &sound {
@@ -148,14 +175,7 @@ impl Sounds {
         let Some(outside) = self.outside.as_mut().filter(|_| !stale.is_empty()) else {
             return;
         };
-        let new = (|| {
-            Ok::<_, SoundError>(Outside {
-                place: PlaceSounds::load(&self.reader)?,
-                sea: SeaSounds::load(&self.reader)?,
-                weather: WeatherSounds::load(&self.reader)?,
-            })
-        })();
-        match new {
+        match Outside::load(&self.reader) {
             Ok(new) => *outside = new,
             Err(error) => tracing::warn!(
                 "{} changed and cannot be loaded, the old sounds stay: {error}",
@@ -204,19 +224,44 @@ impl Sounds {
             .loops(seconds, sea, ears.unwrap_or_default(), volume);
         loops.extend(outside.weather.loops(seconds, weather, volume));
         let effects = heard.as_ref().map_or(&[][..], |h| h.effects);
+        let now = ctx.elapsed();
+        let mut arrived = Vec::new();
+        self.coming.retain(|name, coming| {
+            let Some(sound) = coming.sound.serve(ctx, Some(Duration::ZERO)) else {
+                return true;
+            };
+            self.of_effects.insert(name.clone(), loaded(name, sound));
+            arrived.extend(still_in_time(std::mem::take(&mut coming.once), now));
+            false
+        });
         for effect in effects {
-            let known = self.of_effects.entry(effect.name.clone());
-            known.or_insert_with(|| {
-                let sound = self.reader.sound(&format!("sounds/{}.wav", effect.name));
-                if let Err(error) = &sound {
-                    tracing::error!("cannot load the sound {}: {error}", effect.name);
+            if self.of_effects.contains_key(&effect.name) {
+                continue;
+            }
+            let (reader, path) = (&self.reader, format!("sounds/{}.wav", effect.name));
+            if !self.background {
+                let sound = loaded(&effect.name, reader.sound(&path));
+                self.of_effects.insert(effect.name.clone(), sound);
+                continue;
+            }
+            let coming = self.coming.entry(effect.name.clone());
+            let coming = coming.or_insert_with(|| {
+                let reader = reader.clone();
+                Coming {
+                    sound: assets::load(move |_| Ok(reader.sound(&path)?)),
+                    once: Vec::new(),
                 }
-                sound.ok()
             });
+            // What goes on is asked for again in every frame.
+            if !effect.goes_on {
+                coming.once.push((effect.clone(), now));
+            }
         }
+        // Outside the world nobody has ears.
+        arrived.retain(|_| ears.is_some());
         let loud = |effect: &EffectSound| effect.heard_at(ears.unwrap_or_default()) * volume;
         let mut hums: Vec<(&str, &engine::Sound, f32, Vec3)> = Vec::new();
-        for effect in effects {
+        for effect in arrived.iter().chain(effects) {
             let (Some(Some(sound)), gain) = (self.of_effects.get(&effect.name), loud(effect))
             else {
                 continue;
@@ -260,9 +305,41 @@ impl Sounds {
     }
 }
 
+/// The sound of an effect, or `None` and a line in the log.
+fn loaded<E: std::fmt::Display>(
+    name: &str,
+    sound: Result<engine::Sound, E>,
+) -> Option<engine::Sound> {
+    if let Err(error) = &sound {
+        tracing::error!("cannot load the sound {name}: {error}");
+    }
+    sound.ok()
+}
+
+/// Those of the sounds that waited which are to be heard `now`.
+fn still_in_time(waited: Vec<(EffectSound, f64)>, now: f64) -> impl Iterator<Item = EffectSound> {
+    let in_time = waited.into_iter();
+    let in_time = in_time.filter(move |(_, since)| now - since <= TOO_LATE);
+    in_time.map(|(effect, _)| effect)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sound_that_comes_too_late_is_not_played() {
+        let effect = |name: &str| EffectSound {
+            name: name.into(),
+            place: Vec3::ZERO,
+            volume: 1.0,
+            reach: 10.0,
+            goes_on: false,
+        };
+        let waited = vec![(effect("old"), 1.0), (effect("new"), 1.2)];
+        let played: Vec<_> = still_in_time(waited, 1.3).map(|e| e.name).collect();
+        assert_eq!(played, ["new"]);
+    }
 
     #[test]
     fn every_sound_has_a_file() {

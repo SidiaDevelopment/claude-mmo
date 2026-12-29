@@ -336,11 +336,13 @@ fn fs_walk(in: FullOutput) -> Seen {
     return walk(direction_at((pixel + 0.5) / clouds.sizes.xy), offset);
 }
 
+// Metres of a pixel of the shadows; the same is in `clouds.rs`.
+const SHADOW_PIXEL: f32 = 3.90625;
+
 // The light that is left below the clouds.
 @fragment
 fn fs_shadow(in: FullOutput) -> @location(0) vec4<f32> {
-    let uv = in.clip_position.xy / vec2<f32>(512.0);
-    let ground = clouds.shadow.xy + (uv - 0.5) * clouds.shadow.z;
+    let ground = clouds.shadow.xy + in.clip_position.xy * SHADOW_PIXEL - 0.5 * clouds.shadow.z;
     let thickness = clouds.layer.y - clouds.layer.x;
     // At most as slanted as the slope says, or the last sun would look through
     // kilometres of cloud.

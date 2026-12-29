@@ -396,6 +396,12 @@ impl Preferences {
                 day_minutes: reader.day_minutes(scene.day_minutes),
                 night_brightness: reader.night_brightness(scene.night_brightness),
                 light_shadows: reader.light_shadows(SceneOptions::lamp_shadows(lighting)),
+                samples: reader.samples(scene.samples),
+                render_scale: reader.whole(
+                    "render_scale",
+                    SceneOptions::RENDER_SCALE,
+                    scene.render_scale,
+                ),
                 weather: reader.named(
                     "weather",
                     weather_named,
@@ -488,6 +494,8 @@ impl Preferences {
                 scene.night_brightness.into(),
             ),
             ("graphics", "light_shadows", scene.light_shadows.into()),
+            ("graphics", "samples", scene.samples.into()),
+            ("graphics", "render_scale", scene.render_scale.into()),
             ("graphics", LAMPS_BY_LIGHTING, true.into()),
             ("graphics", "weather", weather_key(scene.weather).into()),
             (
@@ -723,6 +731,13 @@ impl Reader<'_> {
     fn whole(&mut self, key: &str, range: RangeInclusive<u32>, default: u32) -> u32 {
         let range = *range.start() as f32..=*range.end() as f32;
         self.number("graphics", key, range, default as f32).round() as u32
+    }
+
+    /// The largest number on offer that is not larger.
+    fn samples(&mut self, default: u32) -> u32 {
+        let number = self.whole("samples", 1..=4, default);
+        let fitting = SceneOptions::SAMPLES.into_iter().filter(|n| *n <= number);
+        fitting.max().unwrap_or(default)
     }
 
     /// The largest number on offer that is not larger.
@@ -964,6 +979,8 @@ mod tests {
                     weather: Choice::Always(State::HeavyRain),
                     lightning: Flashes::Soft,
                     rain: RainQuality::High,
+                    samples: 2,
+                    render_scale: 70,
                 },
                 interface: GraphicsInterface::Vulkan,
             },
@@ -988,6 +1005,21 @@ mod tests {
         assert!(text.contains("\"look_at_height\": 2.3"), "{text}");
         let files = std::fs::read_dir(&folder.0).unwrap().count();
         assert_eq!(files, 1, "no temporary file is left");
+    }
+
+    #[test]
+    fn the_resolution_is_one_that_exists() {
+        let folder = Folder::new("resolution");
+        for (stored, expected) in [
+            (r#""samples": 3, "render_scale": 65"#, (2, 65)),
+            (r#""samples": 1, "render_scale": 50"#, (1, 50)),
+            (r#""fog": true"#, (4, 100)),
+        ] {
+            let text = format!(r#"{{ "graphics": {{ {stored} }} }}"#);
+            std::fs::write(folder.file(), text).unwrap();
+            let scene = folder.open().preferences().graphics.scene;
+            assert_eq!((scene.samples, scene.render_scale), expected, "{stored}");
+        }
     }
 
     #[test]

@@ -8,7 +8,7 @@ use super::effect_pass::EffectPass;
 use super::gpu_timer::{GpuTimer, Pass};
 use super::grass::{wind_settings, GrassPass};
 use super::lights::{lights_in_view, GpuShadow, LightBuffers, ALL_SHADOWS};
-use super::local_shadow::{Kind, LocalShadows};
+use super::local_shadow::{Before, Kind, LocalShadows, SideDraw};
 use super::occlusion::Occlusion;
 use super::particle_pass::ParticlePass;
 use super::plume_pass::PlumePass;
@@ -107,8 +107,11 @@ pub(super) struct MeshPass {
     shadows: Pipelines,
     depth: Pipelines,
     sky: wgpu::RenderPipeline,
+    /// For what depends on the number of samples.
+    shader: wgpu::ShaderModule,
+    samples: u32,
     calculated_sky: SkyPass,
-    water: WaterPass,
+    pub water: WaterPass,
     rain: RainPass,
     globals: wgpu::Buffer,
     globals_layout: wgpu::BindGroupLayout,
@@ -328,13 +331,21 @@ impl MeshPass {
         let calculated_sky = SkyPass::new(device, &globals_layout);
         let sky_layout = calculated_sky.layout();
         Self {
-            grass: GrassPass::new(device, &globals_layout, &arriving_layout, sky_layout),
+            grass: GrassPass::new(
+                device,
+                &globals_layout,
+                &arriving_layout,
+                sky_layout,
+                SAMPLES,
+                Default::default(),
+            ),
             particles: ParticlePass::new(
                 device,
                 queue,
                 &globals_layout,
                 &arriving_layout,
                 &calculated_sky,
+                SAMPLES,
             ),
             surfaces: EffectPass::new(
                 device,
@@ -342,8 +353,15 @@ impl MeshPass {
                 &globals_layout,
                 &arriving_layout,
                 &calculated_sky,
+                SAMPLES,
             ),
-            plumes: PlumePass::new(device, &globals_layout, &arriving_layout, &calculated_sky),
+            plumes: PlumePass::new(
+                device,
+                &globals_layout,
+                &arriving_layout,
+                &calculated_sky,
+                SAMPLES,
+            ),
             lit: Pipelines::new(
                 device,
                 &shader,
@@ -351,6 +369,7 @@ impl MeshPass {
                 textures,
                 Some([&arriving_layout, sky_layout]),
                 Purpose::Lit,
+                SAMPLES,
             ),
             shadows: Pipelines::new(
                 device,
@@ -359,6 +378,7 @@ impl MeshPass {
                 textures,
                 None,
                 Purpose::Shadow,
+                1,
             ),
             depth: Pipelines::new(
                 device,
@@ -367,8 +387,11 @@ impl MeshPass {
                 textures,
                 None,
                 Purpose::Depth,
+                1,
             ),
-            sky: sky_pipeline(device, &shader, &globals_layout),
+            sky: sky_pipeline(device, &shader, &globals_layout, SAMPLES),
+            shader,
+            samples: SAMPLES,
             calculated_sky,
             water: WaterPass::default(),
             rain: RainPass::default(),
@@ -392,6 +415,43 @@ impl MeshPass {
             palette,
             staging: Vec::new(),
         }
+    }
+
+    /// For each pixel of the scene.
+    pub fn samples(&self) -> u32 {
+        self.samples
+    }
+
+    /// Makes everything anew that is drawn into the scene: a pipeline is for one number
+    /// of samples, and so are the shaders that read the scene.
+    pub fn set_samples(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        textures: &Textures,
+        samples: u32,
+    ) {
+        self.samples = samples;
+        let (globals, arriving) = (&self.globals_layout, &self.arriving_layout);
+        self.calculated_sky.set_samples(device, globals, samples);
+        let sky = &self.calculated_sky;
+        self.lit = Pipelines::new(
+            device,
+            &self.shader,
+            globals,
+            textures,
+            Some([arriving, sky.layout()]),
+            Purpose::Lit,
+            samples,
+        );
+        self.sky = sky_pipeline(device, &self.shader, globals, samples);
+        let memory = self.grass.memory.clone();
+        self.grass = GrassPass::new(device, globals, arriving, sky.layout(), samples, memory);
+        self.particles = ParticlePass::new(device, queue, globals, arriving, sky, samples);
+        self.surfaces = EffectPass::new(device, queue, globals, arriving, sky, samples);
+        self.plumes = PlumePass::new(device, globals, arriving, sky, samples);
+        self.water.forget_samples();
+        self.rain.forget_samples();
     }
 
     /// Without the meshes.
@@ -420,13 +480,16 @@ impl MeshPass {
         let sky = self.calculated_sky.layout().clone();
         let (globals, arriving) = (&self.globals_layout, &self.arriving_layout);
         let layouts = [globals, arriving, &sky];
-        self.water.make_ahead((device, queue), layouts, water);
+        self.water
+            .make_ahead((device, queue), layouts, water, self.samples);
         let layouts = Layouts {
             globals,
             arriving,
             sky: &sky,
+            samples: self.samples,
         };
         self.rain.make_ahead(device, queue, &layouts);
+        self.plumes.make_ahead(device, queue);
         self.calculated_sky.make_ahead(device, queue, globals);
     }
 
@@ -441,17 +504,18 @@ impl MeshPass {
             + self.calculated_sky.textures().0
             + self.water.textures().0
             + self.surroundings.textures().0
-            + usize::from(self.local_shadows.used)
+            + self.local_shadows.textures().0
             + self.surfaces.textures().0
-            + usize::from(self.plain_shadows.used)
+            + self.plumes.textures().0
+            + self.plain_shadows.textures().0
     }
 
     pub fn texture_bytes(&self) -> u64 {
         self.shadow_map.bytes
-            + self.local_shadows.map.bytes
-            + self.plain_shadows.map.bytes
+            + self.local_shadows.textures().1
+            + self.plain_shadows.textures().1
             + self.particles.texture_bytes()
-            + self.plumes.texture_bytes()
+            + self.plumes.textures().1
             + self.occlusion.textures().1
             + self.calculated_sky.textures().1
             + self.surroundings.textures().1
@@ -565,10 +629,13 @@ impl MeshPass {
         let mut spheres = sharp.spheres(&HashSet::new());
         let sharp_spheres = spheres.len();
         spheres.extend(plain.spheres(&sharp.finished()));
-        let near = scene.draws.near(&spheres);
-        let (near_sharp, near_plain) = near.split_at(sharp_spheres);
-        let sharp_sides = sharp.outdated(near_sharp, &scene.draws, &mut self.staging);
-        let plain_sides = plain.outdated(near_plain, &scene.draws, &mut self.staging);
+        let draws = &scene.draws;
+        let mut near = draws.near(&spheres, |contents, i| sharp.moves(contents, i));
+        let (near_sharp, near_plain) = near.split_at_mut(sharp_spheres);
+        let levels = scene.levels_of_detail && scene.forced_level.is_none();
+        let (camera, out) = (&camera_frustum, &mut self.staging);
+        let sharp_sides = sharp.outdated(near_sharp, draws, camera, levels, out);
+        let plain_sides = plain.outdated(near_plain, draws, camera, levels, out);
         // Each with the texture that it is drawn into.
         let local_sides: Vec<_> = (sharp_sides.iter().map(|side| (Kind::Sharp, side)))
             .chain(plain_sides.iter().map(|side| (Kind::Plain, side)))
@@ -599,9 +666,10 @@ impl MeshPass {
             shadow_maps: local_sides.len(),
             shadow_draw_calls: local_sides
                 .iter()
-                .map(|(_, side)| PassStats::of_calls(&side.calls, true).draw_calls)
+                .flat_map(|(_, side)| [&side.first, &side.then])
+                .map(|calls| PassStats::of_calls(calls, true).draw_calls)
                 .sum(),
-            shadow_time: timer.local_shadows(),
+            shadow_time: timer.parts().local_shadows,
             waiting,
             oldest,
             oldest_own,
@@ -795,6 +863,7 @@ impl MeshPass {
                 globals: &self.globals_layout,
                 arriving: &self.arriving_layout,
                 sky: self.calculated_sky.layout(),
+                samples: self.samples,
             },
         );
 
@@ -835,32 +904,7 @@ impl MeshPass {
             }
         }
 
-        if let Some(last) = local_sides.len().checked_sub(1) {
-            let mut times = if last == 0 {
-                [timer.writes(Pass::LocalShadows), None]
-            } else {
-                timer.span(Pass::LocalShadows).into()
-            };
-            for (i, ((kind, side), (_, globals))) in
-                local_sides.iter().zip(&self.local_globals).enumerate()
-            {
-                let map = match kind {
-                    Kind::Sharp => &self.local_shadows.map,
-                    Kind::Plain => &self.plain_shadows.map,
-                };
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("local shadows"),
-                    depth_stencil_attachment: Some(depth_attachment(
-                        &map.layers[side.layer],
-                        wgpu::StoreOp::Store,
-                    )),
-                    timestamp_writes: times[usize::from(i > 0 && i == last)].take(),
-                    ..Default::default()
-                });
-                pass.set_bind_group(0, globals, &[]);
-                self.draw_calm(&mut pass, &side.calls);
-            }
-        }
+        self.record_local_shadows(encoder, &local_sides, timer);
 
         if let Some(view) = self.occlusion.depth() {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -886,9 +930,14 @@ impl MeshPass {
             &camera_frustum,
             targets,
         );
-        let surfaces = self
-            .surfaces
-            .prepare(device, queue, &scene.surfaces, camera, targets);
+        let surfaces = self.surfaces.prepare(
+            device,
+            queue,
+            &scene.surfaces,
+            camera,
+            &camera_frustum,
+            targets,
+        );
         let plumes = self
             .plumes
             .prepare(device, queue, encoder, &scene.plumes, camera, targets);
@@ -915,6 +964,7 @@ impl MeshPass {
                 },
             )),
             timestamp_writes: timer.writes(Pass::Scene),
+            occlusion_query_set: self.water.queries(),
             ..Default::default()
         });
         pass.set_bind_group(0, &self.globals_bind_group, &[]);
@@ -932,7 +982,9 @@ impl MeshPass {
             pass.set_pipeline(&self.sky);
             pass.draw(0..3, 0..1);
         }
+        self.water.look_for_it(&mut pass);
         drop(pass);
+        self.water.end_look(encoder);
         let sky = &self.calculated_sky;
         let groups = [&self.globals_bind_group, &self.arriving_bind_group];
         if water {
@@ -1018,6 +1070,7 @@ impl MeshPass {
             scene.effects.sky_light,
             &scene.levels,
             scene.grass.clock,
+            timer,
         );
         self.calculated_sky.prepare_clouds(
             device,
@@ -1028,6 +1081,100 @@ impl MeshPass {
             (&self.globals_layout, &self.globals_bind_group),
             timer,
         );
+    }
+
+    /// Draws the shadow maps of local lights. First everything is copied, then
+    /// everything is drawn, as far as possible: changing between the two costs time.
+    fn record_local_shadows(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        sides: &[(Kind, &SideDraw)],
+        timer: &GpuTimer,
+    ) {
+        if sides.is_empty() {
+            return;
+        }
+        let shadows = |kind: Kind| match kind {
+            Kind::Sharp => &self.local_shadows,
+            Kind::Plain => &self.plain_shadows,
+        };
+        let is_copied = |side: &SideDraw| match side.before {
+            Before::Kept(_) => true,
+            Before::There => side.keep.is_some(),
+            Before::Nothing => false,
+        };
+        let sides = || sides.iter().zip(&self.local_globals);
+        let begun = sides().filter(|((_, side), _)| side.before == Before::Nothing);
+        let continued = sides().filter(|((_, side), _)| !side.then.is_empty());
+        let passes = begun.clone().count() + continued.clone().count();
+        // Copies are measured too, but only a pass can take the time.
+        let (mut begin, mut end) = timer.span(Pass::LocalShadows);
+        let mark = |encoder: &mut wgpu::CommandEncoder,
+                    time: Option<wgpu::RenderPassTimestampWrites>| {
+            encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("time of local shadows"),
+                timestamp_writes: time.map(|time| wgpu::ComputePassTimestampWrites {
+                    query_set: time.query_set,
+                    beginning_of_pass_write_index: time.beginning_of_pass_write_index,
+                    end_of_pass_write_index: time.end_of_pass_write_index,
+                }),
+            });
+        };
+        if sides().any(|((_, side), _)| is_copied(side)) {
+            mark(encoder, begin.take());
+        }
+        for ((kind, side), _) in sides() {
+            match (side.before, side.keep) {
+                (Before::Kept(place), _) => shadows(*kind).put_back(encoder, place, side.layer),
+                (Before::There, Some(place)) => shadows(*kind).keep(encoder, side.layer, place),
+                _ => {}
+            }
+        }
+        let mut drawn = 0;
+        let mut draw = |encoder: &mut wgpu::CommandEncoder,
+                        (kind, side): &(Kind, &SideDraw),
+                        globals: &wgpu::BindGroup,
+                        calls: &[Call],
+                        load: wgpu::LoadOp<f32>| {
+            drawn += 1;
+            let last = if drawn == passes { end.take() } else { None };
+            let times = match (begin.take(), last) {
+                (Some(begin), Some(end)) => Some(wgpu::RenderPassTimestampWrites {
+                    end_of_pass_write_index: end.end_of_pass_write_index,
+                    ..begin
+                }),
+                (begin, end) => begin.or(end),
+            };
+            let layer = &shadows(*kind).map.layers[side.layer];
+            let mut attachment = depth_attachment(layer, wgpu::StoreOp::Store);
+            attachment.depth_ops = Some(wgpu::Operations {
+                load,
+                store: wgpu::StoreOp::Store,
+            });
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("local shadows"),
+                depth_stencil_attachment: Some(attachment),
+                timestamp_writes: times,
+                ..Default::default()
+            });
+            pass.set_bind_group(0, globals, &[]);
+            self.draw_calm(&mut pass, calls);
+        };
+        for (at, (_, globals)) in begun.clone() {
+            draw(encoder, at, globals, &at.1.first, wgpu::LoadOp::Clear(1.0));
+        }
+        for ((kind, side), _) in begun {
+            if let Some(place) = side.keep {
+                shadows(*kind).keep(encoder, side.layer, place);
+            }
+        }
+        for (at, (_, globals)) in continued {
+            draw(encoder, at, globals, &at.1.then, wgpu::LoadOp::Load);
+        }
+        // Somebody has left a map, and nothing else has happened.
+        if passes == 0 {
+            mark(encoder, end.take());
+        }
     }
 
     /// Into the shadow map of a local light. Plants stand still in it: a map that
@@ -1120,6 +1267,7 @@ impl Pipelines {
         textures: &Textures,
         arriving: Option<[&wgpu::BindGroupLayout; 2]>,
         purpose: Purpose,
+        samples: u32,
     ) -> Self {
         let layout = |surface| {
             let material = textures.layout(surface);
@@ -1156,6 +1304,13 @@ impl Pipelines {
                 &constants[..]
             } else {
                 &[]
+            };
+            // One sample cannot be there in part.
+            let one_sample = [("LEAST_COVERAGE", 0.5)];
+            let constants = if lit && masked && samples == 1 {
+                [constants, &one_sample].concat()
+            } else {
+                constants.to_vec()
             };
             let fragment_entry = match (lit, surface) {
                 (true, Surface::Solid) => Some("fs_solid"),
@@ -1194,16 +1349,16 @@ impl Pipelines {
                     bias: Default::default(),
                 }),
                 multisample: wgpu::MultisampleState {
-                    count: if lit { SAMPLES } else { 1 },
+                    count: samples,
                     // The edges of holes are smoothed like those of triangles.
-                    alpha_to_coverage_enabled: lit && masked,
+                    alpha_to_coverage_enabled: lit && masked && samples > 1,
                     ..Default::default()
                 },
                 fragment: fragment_entry.map(|entry| wgpu::FragmentState {
                     module: shader,
                     entry_point: Some(entry),
                     compilation_options: wgpu::PipelineCompilationOptions {
-                        constants,
+                        constants: &constants,
                         ..Default::default()
                     },
                     targets: color_targets,
@@ -1234,6 +1389,7 @@ fn sky_pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
     globals: &wgpu::BindGroupLayout,
+    samples: u32,
 ) -> wgpu::RenderPipeline {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("sky"),
@@ -1259,7 +1415,7 @@ fn sky_pipeline(
             bias: Default::default(),
         }),
         multisample: wgpu::MultisampleState {
-            count: SAMPLES,
+            count: samples,
             ..Default::default()
         },
         fragment: Some(wgpu::FragmentState {
@@ -1777,33 +1933,8 @@ mod tests {
         assert_eq!(ground.levels(), 1);
     }
 
-    /// On a pretend device: the shaders and the layouts fit, and what is drawn
-    /// is counted.
-    #[test]
-    fn surfaces_of_light_are_drawn_with_the_particles() {
-        use crate::render::EffectPicture;
-        use crate::{EffectLook, EffectShape, ParticleStyle, RibbonPoint};
-        // As many textures in one shader as the engine asks of a real card.
-        let limits = wgpu::Limits {
-            max_sampled_textures_per_shader_stage: 24,
-            ..Default::default()
-        };
-        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
-            required_limits: limits,
-            ..Default::default()
-        });
-        let uploader = Uploader::new(&device, &queue);
-        let memory = &uploader.textures.memory;
-        let picture = EffectPicture::upload(
-            &device,
-            &queue,
-            memory,
-            (2, 2),
-            &[255; 16],
-            Default::default(),
-        )
-        .unwrap();
-        let mut scene = Scene {
+    fn empty_scene() -> Scene {
+        Scene {
             camera: Camera::look_at(Vec3::new(0.0, 3.0, 10.0), Vec3::ZERO),
             light: Light::default(),
             sky: Color::WHITE,
@@ -1835,7 +1966,36 @@ mod tests {
             lids: Vec::new(),
             contacts: Default::default(),
             fresh_clouds: false,
+        }
+    }
+
+    /// On a pretend device: the shaders and the layouts fit, and what is drawn
+    /// is counted.
+    #[test]
+    fn surfaces_of_light_are_drawn_with_the_particles() {
+        use crate::render::EffectPicture;
+        use crate::{EffectLook, EffectShape, ParticleStyle, RibbonPoint};
+        // As many textures in one shader as the engine asks of a real card.
+        let limits = wgpu::Limits {
+            max_sampled_textures_per_shader_stage: 24,
+            ..Default::default()
         };
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
+            required_limits: limits,
+            ..Default::default()
+        });
+        let uploader = Uploader::new(&device, &queue);
+        let memory = &uploader.textures.memory;
+        let picture = EffectPicture::upload(
+            &device,
+            &queue,
+            memory,
+            (2, 2),
+            &[255; 16],
+            Default::default(),
+        )
+        .unwrap();
+        let mut scene = empty_scene();
         let targets = Targets::new(&device, (64, 64));
         let timer = GpuTimer::new(&device, &queue);
         let mut pass = MeshPass::new(&device, &queue, &uploader.textures);
@@ -1905,9 +2065,76 @@ mod tests {
         assert_eq!(record(&scene, &larger).0.instances, 5);
         scene.surfaces.clear();
         assert_eq!(record(&scene, &larger), (PassStats::default(), 1));
+        // Out of view nothing is made, and nothing copied.
+        let behind = Mat4::from_translation(Vec3::Z * 50.0);
+        scene.surfaces.add(EffectShape::Dome, behind, &lens);
+        assert_eq!(record(&scene, &larger), (PassStats::default(), 1));
+        scene.surfaces.clear();
+        // Clouds of smoke, one of them behind the camera, at two sizes. Of the
+        // second one, one side is odd.
+        let smoke = crate::Plume::default();
+        for place in [Mat4::IDENTITY, behind, Mat4::from_translation(Vec3::X)] {
+            scene.plumes.add(place, &smoke);
+        }
+        record(&scene, &larger);
+        record(&scene, &Targets::new(&device, (65, 48)));
+        // The two of the noise, the depth, and one for each that is seen.
+        assert_eq!(pass.plumes.textures().0, 5);
         // The picture is not held by the pass once nothing shows it.
         drop((with_picture, picture));
         assert_eq!(memory.count(), 0);
+    }
+
+    /// On a pretend device, which checks shaders, layouts and pipelines: everything that
+    /// is drawn into the scene fits each number of samples, also after a change.
+    #[test]
+    fn everything_fits_other_numbers_of_samples() {
+        use crate::{EffectLook, EffectShape, ParticleStyle, RainQuality};
+        let (device, queue) = crate::render::gpu::noop();
+        let uploader = Uploader::new(&device, &queue);
+        let cube = MeshData::cuboid(Vec3::ONE);
+        let cube = Mesh::upload(&uploader, &cube, None).unwrap();
+        let mut scene = empty_scene();
+        scene.effects = Effects::ALL;
+        scene.calculated_sky = Some(Default::default());
+        scene.cloudscape = Some(Default::default());
+        scene.water = Some(Water::default());
+        scene.weather.rain = 1.0;
+        scene.weather.quality = RainQuality::Medium;
+        scene.draws.add(&cube, [(Mat4::IDENTITY, Color::WHITE)]);
+        let bends = EffectLook {
+            distort: 0.5,
+            ..EffectLook::default()
+        };
+        scene
+            .surfaces
+            .add(EffectShape::Dome, Mat4::IDENTITY, &bends);
+        scene
+            .particles
+            .burst(&ParticleStyle::sparks(), Mat4::IDENTITY, 30);
+        let timer = GpuTimer::new(&device, &queue);
+        let mut pass = MeshPass::new(&device, &queue, &uploader.textures);
+        let mut targets = Targets::new(&device, (64, 64));
+        for (samples, percent) in [(4, 100), (1, 100), (1, 50), (4, 100)] {
+            if pass.samples() != samples {
+                pass.set_samples(&device, &queue, &uploader.textures, samples);
+            }
+            targets.ensure(&device, (64, 64), percent, samples);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let stats = pass.record(
+                &device,
+                &queue,
+                &mut encoder,
+                &targets,
+                &uploader.textures,
+                &scene,
+                &timer,
+                false,
+            );
+            queue.submit([encoder.finish()]);
+            assert_eq!(stats.scene.instances, 1);
+            assert_eq!(stats.surfaces.instances, 1);
+        }
     }
 
     #[test]

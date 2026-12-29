@@ -62,7 +62,7 @@ another file.
 {
   "camera": { "close_up": "face", "field_of_view": 60.0, "look_at_height": 1.5, "shake": true },
   "display": { "frame_limit": 500, "fullscreen": true, "graphics_interface": "automatic", "performance_window": false, "quest_tracker": true, "show_fps": true, "vsync": true },
-  "graphics": { "ambient_occlusion": "high", "clouds": "medium", "day_minutes": 20, "knows_world_time": true, "fog": true, "glow": true, "grass": "high", "light_shadows": 2, "lighting": "medium", "lightning_flashes": "full", "night_brightness": 60, "particles": true, "smoke_lights": false, "rain_detail": "medium", "shadows": "medium", "textures": "full", "sky": true, "sky_light": true, "surface_detail": "displacement", "time_of_day": "world", "tone_mapping": true, "view_distance": "normal", "water": "medium", "weather": "automatic" },
+  "graphics": { "ambient_occlusion": "high", "clouds": "medium", "day_minutes": 20, "knows_world_time": true, "fog": true, "glow": true, "grass": "high", "light_shadows": 2, "lighting": "medium", "lightning_flashes": "full", "night_brightness": 60, "particles": true, "smoke_lights": false, "rain_detail": "medium", "render_scale": 100, "samples": 4, "shadows": "medium", "textures": "full", "sky": true, "sky_light": true, "surface_detail": "displacement", "time_of_day": "world", "tone_mapping": true, "view_distance": "normal", "water": "medium", "weather": "automatic" },
   "sound": { "effects": 0.7, "music": 0.7, "muted": false }
 }
 ```
@@ -369,6 +369,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `no_lightning` | ends one that stands still |
 | `weather_window on\|off` | the weather window |
 | `effect lightning full\|soft\|off`, `effect rain off\|low\|medium\|high` | as in the options |
+| `effect samples 1\|2\|4`, `effect render_scale 50-100` | as in the options: samples for each pixel, which smooth the edges, and the size of the scene in percent of each side of the window. Pictures keep the size of the window. After another number of samples, wait a second before measuring: much is made anew |
 | `effect textures full\|half\|quarter` | only kept, as in the options: the pictures on models get that size at the next start |
 | `time world\|noon\|dusk\|night\|midnight\|cycle`, `time hour HOUR [MOON]` | the time of day. Scripts start at noon. World is the hour of the server; the showcase has none and shows noon. Midnight is the darkest: no moon, and about a third of the light of the night. The hour is from 0 to 24, the age of the moon from 0 to 1 (0.5 is full, and the default). The day cycle stands still in scripts, like flickering lights and stars |
 | `graphics_interface automatic\|vulkan\|dx12` | at once; stored with `--settings` and used from the next start on, as in the options |

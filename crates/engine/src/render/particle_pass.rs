@@ -19,7 +19,7 @@ use super::plume_pass::PlumePass;
 use super::sky::SkyPass;
 use super::sprites;
 use super::stats::texture_bytes;
-use super::targets::{Targets, DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
+use super::targets::{reading_scene, Targets, DEPTH_FORMAT, SCENE_FORMAT};
 use crate::particles::{ParticleInstance, ParticleSystem};
 use crate::Camera;
 
@@ -39,8 +39,8 @@ pub(super) struct ParticlePass {
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     sprites: wgpu::Texture,
-    /// With the size of the depth picture that it reads.
-    bind_group: Option<((u32, u32), wgpu::BindGroup)>,
+    /// With the number of the targets whose depth it reads.
+    bind_group: Option<(u64, wgpu::BindGroup)>,
     /// `None` before the first particle.
     instances: Option<wgpu::Buffer>,
     /// Kept between frames to reuse its memory.
@@ -50,12 +50,14 @@ pub(super) struct ParticlePass {
 }
 
 impl ParticlePass {
+    /// `samples`: of the scene.
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         globals: &wgpu::BindGroupLayout,
         arriving: &wgpu::BindGroupLayout,
         sky: &SkyPass,
+        samples: u32,
     ) -> Self {
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
@@ -79,7 +81,7 @@ impl ParticlePass {
                         min_binding_size: None,
                     },
                 ),
-                entry(1, texture(wgpu::TextureSampleType::Depth, true)),
+                entry(1, texture(wgpu::TextureSampleType::Depth, samples > 1)),
                 entry(
                     2,
                     texture(wgpu::TextureSampleType::Float { filterable: true }, false),
@@ -92,7 +94,7 @@ impl ParticlePass {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("particles"),
-            source: wgpu::ShaderSource::Wgsl(
+            source: wgpu::ShaderSource::Wgsl(reading_scene(
                 concat!(
                     include_str!("tone.wgsl"),
                     include_str!("common.wgsl"),
@@ -100,9 +102,9 @@ impl ParticlePass {
                     include_str!("shadow.wgsl"),
                     include_str!("lights.wgsl"),
                     include_str!("particles.wgsl")
-                )
-                .into(),
-            ),
+                ),
+                samples,
+            )),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("particles"),
@@ -143,7 +145,7 @@ impl ParticlePass {
                     bias: Default::default(),
                 }),
                 multisample: wgpu::MultisampleState {
-                    count: SAMPLES,
+                    count: samples,
                     ..Default::default()
                 },
                 fragment: Some(wgpu::FragmentState {
@@ -222,16 +224,19 @@ impl ParticlePass {
         if let Some(buffer) = &self.instances {
             queue.write_buffer(buffer, 0, bytes);
         }
-        let size = targets.size();
         let settings = Settings {
             near: camera.near,
             far: camera.far,
-            pixel: 2.0 * (camera.fov_y * 0.5).tan() / size.1 as f32,
+            pixel: 2.0 * (camera.fov_y * 0.5).tan() / targets.size().1 as f32,
             unused: 0.0,
         };
         queue.write_buffer(&self.settings, 0, bytemuck::bytes_of(&settings));
-        // Every other size comes with other targets.
-        if self.bind_group.as_ref().is_none_or(|(s, _)| *s != size) {
+        let id = targets.id();
+        if self
+            .bind_group
+            .as_ref()
+            .is_none_or(|(known, _)| *known != id)
+        {
             let sprites = self.sprites.create_view(&Default::default());
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("particles"),
@@ -255,7 +260,7 @@ impl ParticlePass {
                     },
                 ],
             });
-            self.bind_group = Some((size, bind_group));
+            self.bind_group = Some((id, bind_group));
         }
         self.staging.len()
     }
@@ -284,20 +289,14 @@ impl ParticlePass {
         if particles.is_none() && surfaces.is_empty() && clouds.is_empty() {
             return;
         }
+        plumes.record(encoder, [globals, arriving], sky, lamps, timer);
         // Measured as one with the copy that some surfaces need.
-        let mut times = (None, timer.writes(Pass::Particles));
+        let mut times = if effects.bends() {
+            timer.span(Pass::Particles)
+        } else {
+            (None, timer.writes(Pass::Particles))
+        };
         if effects.bends() {
-            if let Some(both) = times.1.take() {
-                let begin = wgpu::RenderPassTimestampWrites {
-                    end_of_pass_write_index: None,
-                    ..both.clone()
-                };
-                let end = wgpu::RenderPassTimestampWrites {
-                    beginning_of_pass_write_index: None,
-                    ..both
-                };
-                times = (Some(begin), Some(end));
-            }
             effects.record_copy(encoder, times.0.take());
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -341,7 +340,7 @@ impl ParticlePass {
                     while from < range.end {
                         match things[from].1 {
                             Thing::Cloud(cloud) => {
-                                plumes.draw(&mut pass, cloud, lamps);
+                                plumes.draw(&mut pass, cloud);
                                 from += 1;
                             }
                             Thing::Surface(first) => {

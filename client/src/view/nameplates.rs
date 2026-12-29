@@ -1,5 +1,5 @@
 //! Names and health bars above heads, and damage numbers. Plates that would
-//! cover each other are moved apart; numbers keep clear of the plates.
+//! cover each other are moved apart; numbers may cover each other.
 
 use std::collections::HashMap;
 
@@ -18,10 +18,10 @@ use crate::game::entities::{Entity, Kind};
 use crate::game::World;
 use crate::ui::theme;
 
-/// Parts of the distance up to which monsters and loot have plates: from the
-/// first on plates get smaller, from the second on they fade, and those of
-/// unhurt monsters have no bar.
-const SMALLER_FROM: f32 = 0.4;
+/// Part of the distance up to which monsters and loot have plates: from there on they
+/// fade, and those of unhurt monsters have no bar. They do not get smaller: egui keeps
+/// the letters of every size, so a size that follows the distance makes new ones in
+/// every frame.
 const FADING_FROM: f32 = 0.7;
 /// Townsfolk are many and nobody has business with them: their names end this much
 /// nearer than others, and only from up to so many metres one reads what they are.
@@ -30,8 +30,6 @@ const ROLE_WITHIN: f32 = 12.0;
 /// Paler than the name of a merchant.
 const TOWNSFOLK_NAME: Color32 = Color32::from_rgb(214, 226, 200);
 const ROLE: Color32 = Color32::from_rgb(178, 188, 168);
-/// Size of the smallest plate.
-const SMALLEST: f32 = 0.65;
 const BAR: egui::Vec2 = egui::vec2(104.0, 10.0);
 /// Space between two plates.
 const GAP: f32 = 5.0;
@@ -68,8 +66,8 @@ const RISE: f32 = 70.0;
 pub struct Nameplates {
     plates: HashMap<EntityId, Shown>,
     sights: HashMap<EntityId, Sight>,
-    /// Where each damage number was moved to be readable.
-    numbers: HashMap<u64, egui::Vec2>,
+    /// Which damage numbers are behind something. Looked at once: they do not last long.
+    numbers: HashMap<u64, bool>,
 }
 
 /// Whether somebody was hidden when that was last looked at.
@@ -125,8 +123,6 @@ struct Plate<'a> {
 #[derive(Clone, Copy)]
 struct Style {
     selected: bool,
-    /// 1 is the full size.
-    size: f32,
     /// If there is a health to show.
     bar: bool,
 }
@@ -137,7 +133,6 @@ impl Style {
         let part = distance / view.plates();
         let full = Self {
             selected,
-            size: 1.0,
             bar: true,
         };
         if selected || view == ViewDistance::Near {
@@ -146,7 +141,6 @@ impl Style {
         }
         let along = |from: f32| ((part - from) / (1.0 - from)).clamp(0.0, 1.0);
         let style = Self {
-            size: 1.0 - (1.0 - SMALLEST) * along(SMALLER_FROM),
             bar: !fades || part < FADING_FROM,
             ..full
         };
@@ -188,7 +182,6 @@ impl Nameplates {
         let wanted: Vec<_> = plates.iter().map(|p| (p.rect, lift(p))).collect();
         let blend = 1.0 - (-25.0 * ctx.frame_dt()).exp();
 
-        let mut drawn = Vec::new();
         let mut shown = HashMap::new();
         for (plate, lift) in plates.iter().zip(lifts(&wanted)) {
             let before = self.plates.get(&plate.id);
@@ -209,12 +202,11 @@ impl Nameplates {
                 let mut painter = painter.clone();
                 painter.set_opacity(state.opacity);
                 draw_plate(&painter, plate.at + up, plate);
-                drawn.push(plate.rect.translate(up));
             }
         }
         self.plates = shown;
         name_objects(ctx, &painter, world, own_position);
-        self.draw_numbers(ctx, &painter, (world, open), &drawn, now);
+        self.draw_numbers(ctx, &painter, (world, open), now);
     }
 
     /// The plates in view, each where it would be without the others. There
@@ -270,8 +262,18 @@ impl Nameplates {
             };
             let sight = Sight::next(before.get(id).copied(), *id, now, look);
             sights.insert(*id, sight);
-            let hidden = sight.hidden;
-            let at_its_place = self.plates.get(id).is_some_and(|s| s.lift < 1.0);
+            let opacity = match (sight.hidden, selected) {
+                (false, _) => clear,
+                (true, true) => HIDDEN_TARGET,
+                (true, false) => 0.0,
+            };
+            // One that has faded out behind an obstacle takes no space, and its text need
+            // not be laid out.
+            let shown = self.plates.get(id);
+            if opacity == 0.0 && shown.is_none_or(|s| s.opacity < 0.05) {
+                return None;
+            }
+            let at_its_place = shown.is_some_and(|s| s.lift < 1.0);
             Some(Plate {
                 id: *id,
                 entity,
@@ -280,19 +282,11 @@ impl Nameplates {
                 style,
                 at,
                 rect: plate_rect(painter, at, (entity, mark), role, style),
-                opacity: match (hidden, selected) {
-                    (false, _) => clear,
-                    (true, true) => HIDDEN_TARGET,
-                    (true, false) => 0.0,
-                },
+                opacity,
                 distance: feet.distance(eye) - if at_its_place { KEEP_PLACE } else { 0.0 },
             })
         };
-        // A plate that has faded out behind an obstacle takes no space.
-        let faded =
-            |p: &Plate| p.opacity == 0.0 && self.plates.get(&p.id).is_none_or(|s| s.opacity < 0.05);
-        let plates = world.entities.iter().filter_map(plate);
-        let plates = plates.filter(|p| !faded(p)).collect();
+        let plates = world.entities.iter().filter_map(plate).collect();
         self.sights = sights;
         plates
     }
@@ -302,22 +296,19 @@ impl Nameplates {
         ctx: &Context,
         painter: &Painter,
         (world, open): (&World, &[Vec2]),
-        plates: &[Rect],
         now: f64,
     ) {
         let eye = ctx.camera().position;
-        let mut taken = plates.to_vec();
-        // Not on the player's own body either.
-        let head = project(ctx, world.own_drawn + Vec3::Y * 1.9);
-        if let (Some(feet), Some(head)) = (project(ctx, world.own_drawn), head) {
-            let middle = Rect::from_two_pos(feet, head);
-            taken.push(middle.expand2(egui::vec2(middle.height() * 0.25, 0.0)));
-        }
-        let mut offsets = HashMap::new();
+        let mut numbers = HashMap::with_capacity(world.effects.numbers.len());
         for number in &world.effects.numbers {
-            if is_hidden(eye, number.at, 1.0, |ray, reach| {
-                raycast::first_opaque(ray, world, reach, |o| is_open(o, open))
-            }) {
+            let known = self.numbers.get(&number.id).copied();
+            let hidden = known.unwrap_or_else(|| {
+                is_hidden(eye, number.at, 1.0, |ray, reach| {
+                    raycast::first_opaque(ray, world, reach, |o| is_open(o, open))
+                })
+            });
+            numbers.insert(number.id, hidden);
+            if hidden {
                 continue;
             }
             let Some(start) = project(ctx, number.at + Vec3::Y * 1.2) else {
@@ -325,26 +316,13 @@ impl Nameplates {
             };
             let age = ((now - number.start) / NUMBER_SECONDS) as f32;
             let (color, size) = number_style(number);
-            let text = number.text.clone();
             // Numbers are set like titles.
             let font = theme::display(painter.ctx(), size);
-            let extent = painter
-                .layout_no_wrap(text.clone(), font.clone(), color)
-                .size();
             let at = start - egui::vec2(0.0, RISE * age);
-            // Everything it still passes on its way up.
-            let end = start - egui::vec2(0.0, RISE);
-            let way = Rect::from_min_max(
-                egui::pos2(at.x - extent.x * 0.5 - GAP, end.y - extent.y),
-                egui::pos2(at.x + extent.x * 0.5 + GAP, at.y),
-            );
-            let moved = free_place(way, &taken, self.numbers.get(&number.id).copied());
-            offsets.insert(number.id, moved);
-            taken.push(way.translate(moved));
             let fade = ((1.0 - age) * 2.0).clamp(0.0, 1.0);
-            label(painter, at + moved, &text, color.gamma_multiply(fade), font);
+            label(painter, at, &number.text, color.gamma_multiply(fade), font);
         }
-        self.numbers = offsets;
+        self.numbers = numbers;
     }
 }
 
@@ -411,27 +389,6 @@ fn lifts(wanted: &[(Rect, f32)]) -> Vec<Option<f32>> {
     wanted.iter().map(&mut place).collect()
 }
 
-/// How far to move something to be clear of `taken`: where it was before if
-/// that is still free, else the nearest free place, sideways or above.
-fn free_place(rect: Rect, taken: &[Rect], before: Option<egui::Vec2>) -> egui::Vec2 {
-    let free = |by: &egui::Vec2| {
-        let here = rect.translate(*by);
-        !taken.iter().any(|t| overlap(t, &here))
-    };
-    if let Some(before) = before.filter(free) {
-        return before;
-    }
-    let rows = (0..=8).map(|n| n as f32 * -20.0);
-    let places = rows.flat_map(|y| {
-        (0..=24).flat_map(move |n| [n as f32 * 8.0, n as f32 * -8.0].map(|x| egui::vec2(x, y)))
-    });
-    places
-        .filter(free)
-        .min_by(|a, b| a.length().total_cmp(&b.length()))
-        .or(before)
-        .unwrap_or_default()
-}
-
 fn overlap(a: &Rect, b: &Rect) -> bool {
     a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y
 }
@@ -484,7 +441,7 @@ fn plate_text(entity: &Entity, style: Style) -> (String, Color32, f32) {
         Kind::Monster { elite: true, .. } => format!("{} (elite)", entity.name),
         _ => entity.name.clone(),
     };
-    (name, name_color(&entity.kind), size * style.size)
+    (name, name_color(&entity.kind), size)
 }
 
 fn has_bar(entity: &Entity, style: Style) -> bool {
@@ -492,8 +449,8 @@ fn has_bar(entity: &Entity, style: Style) -> bool {
 }
 
 /// What a townsperson is, below the name.
-fn role_font(style: Style) -> FontId {
-    FontId::proportional(14.0 * style.size)
+fn role_font() -> FontId {
+    FontId::proportional(14.0)
 }
 
 /// What a plate covers if its bottom centre is at `at`.
@@ -510,14 +467,14 @@ fn plate_rect(
         .size();
     let above = match mark {
         Mark::Nothing => 0.0,
-        _ => MARK * style.size + MARK_GAP,
+        _ => MARK + MARK_GAP,
     };
-    let size = BAR * style.size;
+    let size = BAR;
     let (width, bar) = if has_bar(entity, style) {
         (text.x.max(size.x + 4.0), size.y + 5.0)
     } else {
         let role = role.map_or(egui::Vec2::ZERO, |role| {
-            let line = painter.layout_no_wrap(role.to_owned(), role_font(style), ROLE);
+            let line = painter.layout_no_wrap(role.to_owned(), role_font(), ROLE);
             line.size()
         });
         (text.x.max(role.x), role.y)
@@ -533,7 +490,7 @@ fn draw_plate(painter: &Painter, at: Pos2, plate: &Plate) {
     let (name, color, size) = plate_text(entity, style);
     let font = FontId::proportional(size);
     if plate.mark != Mark::Nothing {
-        let size = MARK * style.size;
+        let size = MARK;
         let top = at.y - plate.rect.height() + 2.0;
         draw_mark(
             painter,
@@ -544,14 +501,14 @@ fn draw_plate(painter: &Painter, at: Pos2, plate: &Plate) {
     }
     if !has_bar(entity, style) {
         let height = plate.role.map_or(0.0, |role| {
-            label(painter, at, role, ROLE, role_font(style));
-            let line = painter.layout_no_wrap(role.to_owned(), role_font(style), ROLE);
+            label(painter, at, role, ROLE, role_font());
+            let line = painter.layout_no_wrap(role.to_owned(), role_font(), ROLE);
             line.size().y
         });
         label(painter, at - egui::vec2(0.0, height), &name, color, font);
         return;
     }
-    let size = BAR * style.size;
+    let size = BAR;
     let above = at - egui::vec2(0.0, size.y + 5.0);
     label(painter, above, &name, color, font);
     let bar = Rect::from_center_size(at - egui::vec2(0.0, size.y * 0.5), size);
@@ -682,18 +639,18 @@ mod tests {
     }
 
     #[test]
-    fn far_monsters_have_small_plates_and_then_none() {
+    fn far_monsters_have_faint_plates_and_then_none() {
         let normal = ViewDistance::Normal;
         let (near, clear) = Style::at(10.0, normal, false, true);
-        assert_eq!((near.size, near.bar, clear), (1.0, true, 1.0));
+        assert_eq!((near.bar, clear), (true, 1.0));
         let (far, faint) = Style::at(45.0, normal, false, true);
-        assert!(far.size < 0.8 && !far.bar && faint < 0.5);
+        assert!(!far.bar && faint < 0.5);
         assert_eq!(Style::at(60.0, normal, false, true).1, 0.0);
         // The target and players keep theirs.
         let (target, clear) = Style::at(75.0, normal, true, true);
-        assert_eq!((target.size, clear), (1.0, 1.0));
+        assert_eq!((target.bar, clear), (true, 1.0));
         let (player, clear) = Style::at(75.0, normal, false, false);
-        assert!((player.size - SMALLEST).abs() < 1e-6 && player.bar && clear == 1.0);
+        assert!(player.bar && clear == 1.0);
     }
 
     #[test]
@@ -741,21 +698,6 @@ mod tests {
         let stalls = [Vec2::new(4.02, 5.02)];
         assert!(is_open(&boxed(4.0), &stalls));
         assert!(!is_open(&boxed(7.0), &stalls));
-    }
-
-    #[test]
-    fn numbers_keep_clear_and_keep_their_place() {
-        let number = Rect::from_center_size(egui::pos2(0.0, 0.0), egui::vec2(20.0, 60.0));
-        let plates = [rect(0.0, 0.0)];
-        let moved = free_place(number, &plates, None);
-        assert!((43.0..60.0).contains(&moved.length()), "{moved:?}");
-        let before = egui::vec2(-80.0, 0.0);
-        assert_eq!(free_place(number, &plates, Some(before)), before);
-        assert_eq!(free_place(number, &[], None), egui::Vec2::ZERO);
-        // A whole row of names: above it, not on it.
-        let row: Vec<Rect> = (-5..=5).map(|n| rect(n as f32 * 80.0, 0.0)).collect();
-        let moved = free_place(number, &row, None);
-        assert!(!row.iter().any(|r| overlap(r, &number.translate(moved))));
     }
 
     #[test]

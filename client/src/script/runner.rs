@@ -417,6 +417,14 @@ impl Runner {
                     stats.scene.triangles,
                     stats.shadows.triangles,
                 );
+                println!(
+                    "measure {name:<22} calls  scene {} grass {} depth {} sun {} lamps {}",
+                    stats.scene.draw_calls,
+                    stats.grass.draw_calls,
+                    stats.depth.draw_calls,
+                    stats.shadows.draw_calls,
+                    ctx.local_light_stats().shadow_draw_calls,
+                );
                 Ok(Progress::Done)
             }
             Step::WaitUntil(condition) => done_if(check(client, condition)?),

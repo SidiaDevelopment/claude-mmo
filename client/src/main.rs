@@ -166,6 +166,8 @@ struct Game {
     client: Client,
     runner: Option<Runner>,
     laps: assets::laps::Laps,
+    /// Lists those that take long, with `MMO_FRAMES`.
+    slow_frames: assets::laps::Frames,
     /// Frames that were drawn.
     frames: u32,
 }
@@ -181,6 +183,13 @@ impl App for Game {
             self.laps.since_start("first frame");
         }
         self.frames = self.frames.saturating_add(1);
+        let cpu = ctx.cpu_times();
+        let rest = [
+            ("ui shapes", cpu.ui),
+            ("render", cpu.render),
+            ("present", cpu.present),
+        ];
+        self.slow_frames.next(&rest);
         for reached in self.client.reached.drain(..) {
             self.laps.since_start(reached);
         }
@@ -365,7 +374,9 @@ fn run(options: Options) -> anyhow::Result<()> {
             ctx.set_levels_of_detail(false);
         }
         // Before anything is loaded, and only here: what is loaded keeps its size.
-        ctx.set_texture_skip(preferences.preferences().graphics.scene.textures.skip());
+        let scene = preferences.preferences().graphics.scene;
+        ctx.set_texture_skip(scene.textures.skip());
+        scene.apply_resolution(ctx);
         let assets = assets::Assets::new(&assets);
         if options.watch {
             assets.watch();
@@ -402,6 +413,7 @@ fn run(options: Options) -> anyhow::Result<()> {
             client,
             runner: script.map(Runner::new),
             laps,
+            slow_frames: assets::laps::Frames::default(),
             frames: 0,
         })
     })?;

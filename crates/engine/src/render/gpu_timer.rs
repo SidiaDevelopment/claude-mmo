@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::stats::{GpuTimes, GpuTiming, PostTimes};
+use super::stats::{GpuTimes, GpuTiming, PartTimes, PostTimes};
 
 /// Frames whose results may be on their way. If the device is further behind,
 /// some frames are not measured.
@@ -25,17 +25,23 @@ pub(super) enum Pass {
     Surroundings,
     /// Of the sky, before the scene.
     Clouds,
+    CloudShadows,
+    /// The reflections of the sky, when it has changed.
+    SkyCube,
     Scene,
     /// With the copy of the scene that it needs.
     Water,
     Particles,
+    /// Clouds of smoke, before they are laid over the scene with the particles.
+    Plumes,
+    Rain,
     Bloom,
     Finish,
     Ui,
 }
 
 /// More than a frame ever has.
-const PASSES: usize = 16;
+const PASSES: usize = 24;
 const TIMESTAMPS: u32 = PASSES as u32 * 2;
 const BYTES: u64 = TIMESTAMPS as u64 * wgpu::QUERY_SIZE as u64;
 
@@ -69,12 +75,7 @@ pub(super) struct GpuTimer {
     /// are handed out in the order in which they are asked for.
     recorded: RefCell<Vec<Pass>>,
     latest: Option<(GpuTimes, PostTimes)>,
-    /// The part of `GpuTimes::shadows` that is for local lights.
-    local_shadows: Duration,
-    /// The part of `GpuTimes::scene` that is for clouds.
-    clouds: Duration,
-    /// The part of `GpuTimes::scene` that is for water.
-    water: Duration,
+    parts: PartTimes,
 }
 
 impl GpuTimer {
@@ -114,9 +115,7 @@ impl GpuTimer {
             current: None,
             recorded: RefCell::default(),
             latest: None,
-            local_shadows: Duration::ZERO,
-            clouds: Duration::ZERO,
-            water: Duration::ZERO,
+            parts: PartTimes::default(),
         }
     }
 
@@ -138,16 +137,22 @@ impl GpuTimer {
         for slot in &queries.slots {
             if slot.state.load(Ordering::Acquire) == READY {
                 let times = slot.read(queries.period);
-                let local = slot.read_one(Pass::LocalShadows, queries.period);
-                let clouds = slot.read_one(Pass::Clouds, queries.period);
-                let water = slot.read_one(Pass::Water, queries.period);
+                let one = |pass| slot.read_one(pass, queries.period);
+                let cloud_shadows = one(Pass::CloudShadows);
+                let parts = PartTimes {
+                    local_shadows: one(Pass::LocalShadows),
+                    clouds: one(Pass::Clouds) + cloud_shadows,
+                    cloud_shadows,
+                    sky_cube: one(Pass::SkyCube),
+                    water: one(Pass::Water),
+                    rain: one(Pass::Rain),
+                    plumes: one(Pass::Plumes),
+                };
                 slot.buffer.unmap();
                 slot.state.store(FREE, Ordering::Release);
                 if self.on && times.is_some() {
                     self.latest = times;
-                    self.local_shadows = local;
-                    self.clouds = clouds;
-                    self.water = water;
+                    self.parts = parts;
                 }
             }
         }
@@ -251,18 +256,8 @@ impl GpuTimer {
     }
 
     /// Zero while nothing is measured.
-    pub fn local_shadows(&self) -> Duration {
-        self.latest.map_or(Duration::ZERO, |_| self.local_shadows)
-    }
-
-    /// Zero while nothing is measured.
-    pub fn clouds(&self) -> Duration {
-        self.latest.map_or(Duration::ZERO, |_| self.clouds)
-    }
-
-    /// Zero while nothing is measured.
-    pub fn water(&self) -> Duration {
-        self.latest.map_or(Duration::ZERO, |_| self.water)
+    pub fn parts(&self) -> PartTimes {
+        self.latest.map(|_| self.parts).unwrap_or_default()
     }
 }
 
@@ -315,8 +310,9 @@ fn times(stamp: impl Fn(usize) -> u64, period: f32, passes: &[Pass]) -> (GpuTime
             Pass::Shadows | Pass::LocalShadows => &mut times.shadows,
             Pass::Depth => &mut times.depth,
             Pass::AmbientOcclusion | Pass::Surroundings => &mut times.ambient_occlusion,
-            Pass::Clouds | Pass::Scene | Pass::Water => &mut times.scene,
-            Pass::Particles => &mut post.particles,
+            Pass::Clouds | Pass::CloudShadows | Pass::SkyCube => &mut times.scene,
+            Pass::Scene | Pass::Water => &mut times.scene,
+            Pass::Particles | Pass::Plumes | Pass::Rain => &mut post.particles,
             Pass::Bloom => &mut post.bloom,
             Pass::Finish => &mut post.finish,
             Pass::Ui => &mut times.ui,

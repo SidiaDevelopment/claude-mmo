@@ -39,7 +39,7 @@ use collision::CollisionWorld;
 use engine::Vec3;
 use gamedata::{GameData, MapDef, Obstacle};
 use protocol::{
-    EnteredWorld, EntityId, GameRequest, ItemId, ItemRequest, Mark, ObjectId, SelfStats,
+    EnteredWorld, EntityId, GameRequest, ItemId, ItemRequest, MapId, Mark, ObjectId, SelfStats,
     ShopRequest, StoryId,
 };
 
@@ -185,19 +185,48 @@ pub struct Banner {
 
 pub const BANNER_SECONDS: f64 = 4.0;
 
-impl World {
-    pub fn new(data: Arc<GameData>, name: String, entered: EnteredWorld) -> anyhow::Result<Self> {
-        let map = data.maps.get(entered.map).cloned().with_context(|| {
+/// What of a [`World`] follows from its map alone. It takes a while to work out, so a
+/// thread does it.
+pub struct Site {
+    map: MapDef,
+    collision: CollisionWorld,
+    obstacles: Vec<Obstacle>,
+}
+
+impl Site {
+    pub fn of(data: &GameData, map: MapId) -> anyhow::Result<Self> {
+        let map = data.maps.get(map).cloned().with_context(|| {
             format!(
-                "The server put you on map {}, which this client does not have. \
-                 The client's data files are out of date.",
-                entered.map
+                "The server put you on map {map}, which this client does not have. \
+                 The client's data files are out of date."
             )
         })?;
-        let player = &data.game.player;
         let collision = CollisionWorld::new(&map);
         Ok(Self {
             obstacles: raised(&map.obstacle, &collision),
+            collision,
+            map,
+        })
+    }
+}
+
+impl World {
+    #[cfg(test)]
+    pub fn new(data: Arc<GameData>, name: String, entered: EnteredWorld) -> anyhow::Result<Self> {
+        let site = Site::of(&data, entered.map)?;
+        Ok(Self::on(site, data, name, entered))
+    }
+
+    /// `site`: that of the map in `entered`.
+    pub fn on(site: Site, data: Arc<GameData>, name: String, entered: EnteredWorld) -> Self {
+        let Site {
+            map,
+            collision,
+            obstacles,
+        } = site;
+        let player = &data.game.player;
+        Self {
+            obstacles,
             collision,
             map,
             name,
@@ -251,7 +280,7 @@ impl World {
             cues: Vec::new(),
             spells: Vec::new(),
             data,
-        })
+        }
     }
 
     /// The same character on the next map: only what the player reads goes on.

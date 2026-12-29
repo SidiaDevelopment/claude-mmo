@@ -4,7 +4,9 @@
 use protocol::ItemId;
 use protocol::MonsterId;
 use protocol::NpcId;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
 
 use character::body::{self, standing, PlayerModel, STRIDE};
 use character::camera::{visible_part, Build};
@@ -14,19 +16,20 @@ use engine::{
     AnimatedModel, Color, Context, Mat4, Mesh, MeshData, ModelError, Quat, Ray, Vec2, Vec3,
 };
 use gamedata::{GameData, MapDef};
-use protocol::{EntityId, MapId};
+use protocol::{EntityId, MapId, PersonId};
 use scenery::land::{self, Land};
 use scenery::scene::Scenery;
 
 use super::raycast;
 use super::sparks::{Sparks, CHEST};
 use super::spell_light::SpellLights;
+use super::stock::Stock;
 use super::townsfolk::{self, Townsfolk, Villagers};
 use super::vfx::{Blade, Carrier, Swing, Vfx};
 use crate::game::effects::{Flare, CORPSE_SECONDS};
 use crate::game::entities::Kind;
 use crate::game::{ground_distance, World};
-use assets::{Assets, Changed, Handle, Reader};
+use assets::{Assets, Changed, Files, Handle, Loading, Maker, Reader};
 
 /// Radius of the ring around players and merchants.
 const PLAYER_RING: f32 = 0.75;
@@ -65,6 +68,11 @@ impl Figure {
     }
 }
 
+const LOOT: &str = "models/loot.glb";
+const PORTAL: &str = "models/portal.glb";
+/// Stands in [`Models::failed`] for the people of the town.
+const TOWNSFOLK: &str = "townsfolk";
+
 struct Weapon {
     mesh: Mesh,
     faded: Vec<Mesh>,
@@ -79,6 +87,20 @@ struct Player {
     body: PlayerModel,
 }
 
+impl Weapon {
+    fn load(gpu: &dyn Maker, files: &Arc<Files>, model: &str) -> Result<Self, ModelError> {
+        let files = Reader::new(files);
+        let shape = files.shape(model)?;
+        let faded = fading::steps(&shape).map(|mesh| gpu.create_mesh(&mesh));
+        Ok(Self {
+            blade: Blade::of(&shape),
+            mesh: gpu.create_mesh(&shape)?,
+            faded: faded.collect::<Result<_, _>>()?,
+            files,
+        })
+    }
+}
+
 struct Portal {
     arch: Mesh,
     /// The same with a darker light in it, for when the engine makes glowing
@@ -87,12 +109,154 @@ struct Portal {
     files: Reader,
 }
 
+impl Portal {
+    fn load(gpu: &dyn Maker, files: &Arc<Files>) -> Result<Self, ModelError> {
+        let files = Reader::new(files);
+        let portal = files.shape(PORTAL)?;
+        Ok(Self {
+            arch: gpu.create_mesh(&portal)?,
+            in_glow: gpu.create_mesh(&dimmed(portal, PORTAL_IN_GLOW))?,
+            files,
+        })
+    }
+}
+
+/// Of whom and of what models are needed.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Wanted {
+    player: bool,
+    loot: bool,
+    portal: bool,
+    monsters: BTreeSet<MonsterId>,
+    npcs: BTreeSet<NpcId>,
+    weapons: BTreeSet<ItemId>,
+    /// Those of a map with people.
+    townsfolk: Option<(MapId, Vec<PersonId>)>,
+}
+
+impl Wanted {
+    /// What they are in the list of what failed.
+    fn paths(&self, data: &GameData) -> Vec<String> {
+        let monsters = self.monsters.iter().filter_map(|id| data.monsters.get(*id));
+        let npcs = self.npcs.iter().filter_map(|id| data.npcs.get(*id));
+        let weapons = self.weapons.iter().filter_map(|id| model_of(data, *id));
+        let mut paths: Vec<String> = monsters.map(|monster| monster.model.clone()).collect();
+        paths.extend(npcs.map(|npc| npc.model.clone()));
+        paths.extend(weapons.map(str::to_owned));
+        paths.extend(self.townsfolk.is_some().then(|| TOWNSFOLK.to_owned()));
+        paths
+    }
+}
+
+/// Of a thing that somebody can hold.
+fn model_of(data: &GameData, item: ItemId) -> Option<&str> {
+    data.items.get(item)?.model.as_deref()
+}
+
+/// Models that are still to be made, by any thread.
+pub struct Order {
+    wanted: Wanted,
+    data: Arc<GameData>,
+    files: Arc<Files>,
+    stock: Stock,
+}
+
+/// What came of an [`Order`]. Only [`Models`] can do something with it.
+pub struct Made {
+    wanted: Wanted,
+    data: Arc<GameData>,
+    stock: Stock,
+    player: Option<body::Made>,
+    portal: Option<Portal>,
+    weapons: Vec<(ItemId, Weapon)>,
+    tables: Option<townsfolk::Tables>,
+    /// What could not be made, and why.
+    problems: Vec<(String, ModelError)>,
+}
+
+impl Order {
+    /// One that cannot be made does not keep the others from it.
+    pub fn make(self, gpu: &dyn Maker) -> Made {
+        let mut laps = assets::laps::Laps::of("models");
+        let Self {
+            wanted,
+            data,
+            files,
+            mut stock,
+        } = self;
+        let mut problems: Vec<(String, ModelError)> = Vec::new();
+        let mut player = None;
+        if wanted.player {
+            match body::PlayerModel::make(gpu, &files) {
+                Ok(made) => player = Some(made),
+                Err(error) => problems.push((body::MODEL.to_owned(), error)),
+            }
+            // Others may look like a player.
+            stock.leave_out(body::MODEL);
+        }
+        let mut portal = None;
+        if wanted.portal {
+            match Portal::load(gpu, &files) {
+                Ok(made) => portal = Some(made),
+                Err(error) => problems.push((PORTAL.to_owned(), error)),
+            }
+        }
+        if wanted.loot {
+            let made = stock.still(gpu, LOOT);
+            problems.extend(made.err().map(|error| (LOOT.to_owned(), error)));
+        }
+        laps.done("player");
+        let monsters = wanted.monsters.iter();
+        let monsters = monsters.filter_map(|id| Some(&data.monsters.get(*id)?.model));
+        let npcs = wanted.npcs.iter();
+        let npcs = npcs.filter_map(|id| Some(&data.npcs.get(*id)?.model));
+        for path in monsters.chain(npcs) {
+            let made = stock.animated(gpu, path);
+            problems.extend(made.err().map(|error| (path.clone(), error)));
+        }
+        let mut weapons = Vec::new();
+        for id in &wanted.weapons {
+            let Some(path) = model_of(&data, *id) else {
+                continue;
+            };
+            match Weapon::load(gpu, &files, path) {
+                Ok(weapon) => weapons.push((*id, weapon)),
+                Err(error) => problems.push((path.to_owned(), error)),
+            }
+        }
+        laps.done("monsters");
+        let mut tables = None;
+        if let Some((_, persons)) = &wanted.townsfolk {
+            let made = townsfolk::Tables::read(&files, &data).and_then(|tables| {
+                tables.make(gpu, &mut stock, persons)?;
+                Ok(tables)
+            });
+            match made {
+                Ok(made) => tables = Some(made),
+                Err(error) => problems.push((TOWNSFOLK.to_owned(), error)),
+            }
+        }
+        laps.done("townsfolk");
+        Made {
+            wanted,
+            data,
+            stock,
+            player,
+            portal,
+            weapons,
+            tables,
+            problems,
+        }
+    }
+}
+
 /// How tall somebody is whose model is not there.
 const STATURE: f32 = 1.8;
 
 /// The models of who and what is on the map. Each is loaded when it is first
 /// needed: with the map for those who live there, and when they come into
 /// view for the others. What the next map does not need is dropped there.
+/// Threads do the work, see [`Order`].
 pub struct Models {
     assets: Assets,
     /// Loaded when the world is first entered.
@@ -111,6 +275,13 @@ pub struct Models {
     portal: Option<Portal>,
     /// Files that could not be loaded: said once, and not tried again.
     failed: HashSet<String>,
+    /// Whoever comes into view without a model gets it from a thread, some frames later.
+    /// Otherwise at once, for scripts, whose pictures must not depend on how fast that is.
+    background: bool,
+    /// What a thread makes for those who have come into view.
+    coming: Option<(Wanted, Loading<Made>)>,
+    /// Who has come into view and is not drawn until their model is there.
+    awaited: Wanted,
     /// Outer radius 1.
     ring: Mesh,
     /// The same as a light of its own, for when it is dark.
@@ -123,7 +294,12 @@ pub struct Models {
 
 impl Models {
     /// Loads nothing: only what the client makes itself is there at once.
-    pub fn new(ctx: &Context, assets: &Assets, data: &GameData) -> Result<Self, ModelError> {
+    pub fn new(
+        ctx: &Context,
+        assets: &Assets,
+        data: &GameData,
+        background: bool,
+    ) -> Result<Self, ModelError> {
         let bandit = data.monsters.id_of(BANDITS_WEAPON.0);
         let armed = bandit.zip(data.items.id_of(BANDITS_WEAPON.1));
         Ok(Self {
@@ -139,6 +315,9 @@ impl Models {
             loot: None,
             portal: None,
             failed: HashSet::new(),
+            background,
+            coming: None,
+            awaited: Wanted::default(),
             ring: ctx.create_mesh(&MeshData::ring(0.86, 1.0, 48))?,
             glowing_ring: ctx.create_mesh(&MeshData::ring(0.86, 1.0, 48).glowing())?,
             wave: ctx.create_mesh(&MeshData::ring(0.95, 1.0, 64).glowing())?,
@@ -146,109 +325,202 @@ impl Models {
         })
     }
 
-    /// Call when a map is entered, before it is shown: loads who lives there
-    /// and what the player wears, and drops what only the last map needed.
-    pub fn prepare(&mut self, ctx: &Context, world: &World) -> Result<(), ModelError> {
-        let mut laps = assets::laps::Laps::of("models");
+    /// What is missing for a map, for a thread to make it: who lives there, and `own`, the
+    /// weapon of the player. [`Self::prepare`] takes what comes of it.
+    pub fn order(&mut self, data: &Arc<GameData>, map: MapId, own: Option<ItemId>) -> Order {
+        // Without these nobody can play, so they are tried every time.
+        self.failed.remove(TOWNSFOLK);
+        let map = data.maps.get(map);
+        let wanted = map.map(|map| self.wanted_on(data, map, own));
+        let missing = self.missing(data, wanted.unwrap_or_default());
+        self.order_of(data, missing)
+    }
+
+    /// Call when a map is entered, before it is shown: takes what was made for it, and
+    /// drops what only the last map needed. `made`: of [`Self::order`].
+    pub fn prepare(&mut self, ctx: &Context, world: &World, made: Made) -> Result<(), ModelError> {
+        // Whoever was awaited was on the map before.
+        self.coming = None;
+        self.awaited = Wanted::default();
         let (data, map) = (&world.data, &world.map);
-        self.basics(ctx)?;
-        laps.done("player");
-        let monsters: HashSet<MonsterId> = map.spawner.iter().map(|s| s.monster).collect();
-        for monster in &monsters {
-            self.monster(ctx, data, *monster)?;
-        }
-        let npcs: HashSet<NpcId> = map.npc.iter().map(|placed| placed.npc).collect();
-        for npc in &npcs {
-            self.npc(ctx, data, *npc)?;
-        }
-        let held = monsters.iter().filter_map(|m| self.armed.get(m).copied());
+        first(self.take(made))?;
         let own = world.inventory.weapon().map(|item| item.template);
-        let weapons: HashSet<ItemId> = held.chain(own).collect();
-        for weapon in &weapons {
-            self.weapon(data, ctx, *weapon)?;
+        let wanted = self.wanted_on(data, map, own);
+        // Nothing, unless a model was let go of since the order.
+        let missing = self.missing(data, wanted.clone());
+        if missing != Wanted::default() {
+            let made = self.order_of(data, missing).make(ctx);
+            first(self.take(made))?;
         }
-        laps.done("monsters");
-        let people = data.people.get(map.id);
-        if self.townsfolk.as_ref().map(|(map, _)| *map) != people.map(|people| people.id) {
-            // The new ones first: they may be the same models.
-            let before = self.townsfolk.take();
-            if let Some(people) = people {
-                let persons = people.persons.iter().map(|person| person.id);
-                let townsfolk = Townsfolk::load(ctx, &self.assets, data, persons)?;
-                self.townsfolk = Some((people.id, townsfolk));
-            }
-            drop(before);
+        if wanted.townsfolk.is_none() {
+            self.townsfolk = None;
         }
-        laps.done("townsfolk");
         // After the new ones are there: what both maps have is not read twice.
-        self.monsters.retain(|id, _| monsters.contains(id));
-        self.npcs.retain(|id, _| npcs.contains(id));
-        self.weapons.retain(|id, _| weapons.contains(id));
+        self.monsters.retain(|id, _| wanted.monsters.contains(id));
+        self.npcs.retain(|id, _| wanted.npcs.contains(id));
+        self.weapons.retain(|id, _| wanted.weapons.contains(id));
         self.failed.clear();
         Ok(())
     }
 
     /// Call in every frame before anything is drawn: whoever is on the map
-    /// without having been expected there gets a model now. One that cannot be
+    /// without having been expected there gets a model, now or soon. One that cannot be
     /// loaded is in the log, and its owner looks like a player.
     pub fn need(&mut self, ctx: &Context, world: &World) {
         let data = &world.data;
+        let coming = self.coming.as_ref();
+        let made = coming.and_then(|(_, loading)| loading.serve(ctx, Some(Duration::ZERO)));
+        if let (Some(made), Some((wanted, _))) = (made, self.coming.as_ref()) {
+            let paths = wanted.paths(data);
+            self.coming = None;
+            match made {
+                Ok(made) => report(self.take(made)),
+                Err(error) => {
+                    // Not tried again, or it would be in every frame.
+                    self.failed.extend(paths);
+                    tracing::error!("cannot load models: {error:#}");
+                }
+            }
+        }
+        let missing = self.missing(data, self.wanted_in(world));
+        if !self.background {
+            if missing != Wanted::default() {
+                let made = self.order_of(data, missing).make(ctx);
+                report(self.take(made));
+            }
+            return;
+        }
+        if self.coming.is_none() && missing != Wanted::default() {
+            let order = self.order_of(data, missing.clone());
+            let loading = assets::load(move |gpu| Ok(order.make(gpu)));
+            self.coming = Some((missing.clone(), loading));
+        }
+        self.awaited = missing;
+    }
+
+    /// Who lives on a map, and what every map needs.
+    fn wanted_on(&self, data: &GameData, map: &MapDef, own: Option<ItemId>) -> Wanted {
+        let monsters: BTreeSet<MonsterId> = map.spawner.iter().map(|s| s.monster).collect();
+        let held = monsters.iter().filter_map(|m| self.armed.get(m).copied());
+        Wanted {
+            player: true,
+            loot: true,
+            portal: true,
+            weapons: held.chain(own).collect(),
+            npcs: map.npc.iter().map(|placed| placed.npc).collect(),
+            townsfolk: living_on(data, map.id),
+            monsters,
+        }
+    }
+
+    /// Who is in view.
+    fn wanted_in(&self, world: &World) -> Wanted {
+        let mut wanted = Wanted::default();
         let corpses = world.effects.corpses.iter().map(|corpse| corpse.monster);
-        let mut monsters: Vec<MonsterId> = corpses.collect();
-        let mut weapons: Vec<ItemId> = Vec::new();
-        weapons.extend(world.inventory.weapon().map(|item| item.template));
-        let (mut npcs, mut people) = (Vec::new(), false);
+        wanted.monsters.extend(corpses);
+        let own = world.inventory.weapon().map(|item| item.template);
+        wanted.weapons.extend(own);
+        let mut people = false;
         for entity in world.entities.values() {
             match &entity.kind {
-                Kind::Monster { id, .. } => monsters.push(*id),
-                Kind::Npc { id, .. } => npcs.push(*id),
-                Kind::Player { weapon, .. } => weapons.extend(*weapon),
+                Kind::Monster { id, .. } => drop(wanted.monsters.insert(*id)),
+                Kind::Npc { id, .. } => drop(wanted.npcs.insert(*id)),
+                Kind::Player { weapon, .. } => wanted.weapons.extend(*weapon),
                 Kind::Townsperson { .. } => people = true,
                 Kind::Loot { .. } | Kind::Portal { .. } => {}
             }
         }
-        weapons.extend(monsters.iter().filter_map(|m| self.armed.get(m).copied()));
-        let mut problems = Vec::new();
-        for monster in monsters {
-            problems.extend(self.monster(ctx, data, monster).err());
+        let held = wanted.monsters.iter();
+        let held = held.filter_map(|m| self.armed.get(m).copied());
+        wanted.weapons.extend(held);
+        if people && self.townsfolk.is_none() {
+            let nobody = || (world.map.id, Vec::new());
+            wanted.townsfolk = living_on(&world.data, world.map.id).or_else(|| Some(nobody()));
         }
-        for npc in npcs {
-            problems.extend(self.npc(ctx, data, npc).err());
+        wanted
+    }
+
+    /// What of it is not there, and was not tried in vain.
+    fn missing(&self, data: &GameData, mut wanted: Wanted) -> Wanted {
+        let failed = |path: &str| self.failed.contains(path);
+        wanted.player &= self.player.is_none();
+        wanted.loot &= self.loot.is_none();
+        wanted.portal &= self.portal.is_none();
+        wanted.monsters.retain(|id| {
+            let model = data.monsters.get(*id).map(|monster| &monster.model);
+            !self.monsters.contains_key(id) && model.is_some_and(|model| !failed(model))
+        });
+        wanted.npcs.retain(|id| {
+            let model = data.npcs.get(*id).map(|npc| &npc.model);
+            !self.npcs.contains_key(id) && model.is_some_and(|model| !failed(model))
+        });
+        wanted.weapons.retain(|id| {
+            let model = model_of(data, *id);
+            !self.weapons.contains_key(id) && model.is_some_and(|model| !failed(model))
+        });
+        let there = self.townsfolk.as_ref().map(|(map, _)| *map);
+        let townsfolk = wanted.townsfolk.take();
+        wanted.townsfolk = townsfolk.filter(|(map, _)| there != Some(*map) && !failed(TOWNSFOLK));
+        wanted
+    }
+
+    fn order_of(&self, data: &Arc<GameData>, wanted: Wanted) -> Order {
+        Order {
+            wanted,
+            data: data.clone(),
+            files: self.assets.files(),
+            stock: Stock::beside(&self.assets),
         }
-        for weapon in weapons {
-            problems.extend(self.weapon(data, ctx, weapon).err());
+    }
+
+    /// Puts what was made where it is drawn from. Returns what could not be made; it is
+    /// not tried again.
+    fn take(&mut self, made: Made) -> Vec<(String, ModelError)> {
+        let Made {
+            wanted,
+            data,
+            stock,
+            player,
+            portal,
+            weapons,
+            tables,
+            mut problems,
+        } = made;
+        // First: others may look like a player.
+        match player.map(|made| PlayerModel::of(made, &self.assets)) {
+            Some(Ok(body)) => self.set_player(body),
+            Some(Err(error)) => problems.push((body::MODEL.to_owned(), error)),
+            None => {}
         }
-        if people && self.townsfolk.is_none() && self.failed.insert("townsfolk".into()) {
-            let persons = data.people.get(world.map.id).into_iter();
-            let persons = persons.flat_map(|people| people.persons.iter().map(|p| p.id));
-            match Townsfolk::load(ctx, &self.assets, data, persons) {
-                Ok(townsfolk) => self.townsfolk = Some((world.map.id, townsfolk)),
-                Err(error) => problems.push(error),
+        let _held = stock.shelve(&self.assets);
+        self.portal = portal.or(self.portal.take());
+        if wanted.loot {
+            self.loot = self.assets.model_there(LOOT);
+        }
+        for id in wanted.monsters {
+            if let Some(figure) = self.monster(&data, id) {
+                self.monsters.insert(id, figure);
             }
         }
-        for problem in problems {
-            tracing::error!("cannot load a model: {problem}");
+        for id in wanted.npcs {
+            let npc = data.npcs.get(id);
+            let figure = npc.and_then(|npc| self.figure(&npc.model, STRIDE));
+            self.npcs.extend(figure.map(|figure| (id, figure)));
         }
+        self.weapons.extend(weapons);
+        if let (Some((map, persons)), Some(tables)) = (wanted.townsfolk, tables) {
+            match Townsfolk::of(tables, &self.assets, &persons) {
+                Ok(townsfolk) => self.townsfolk = Some((map, townsfolk)),
+                Err(error) => problems.push((TOWNSFOLK.to_owned(), error)),
+            }
+        }
+        let failed = problems.iter().map(|(path, _)| path.clone());
+        self.failed.extend(failed);
+        problems
     }
 
-    /// What every map needs.
-    fn basics(&mut self, ctx: &Context) -> Result<(), ModelError> {
-        if self.player.is_none() {
-            let player = self.load_player(ctx)?;
-            self.build = player.body.build;
-            self.player = Some(player);
-        }
-        if self.loot.is_none() {
-            self.loot = Some(self.assets.model(ctx, "models/loot.glb")?);
-        }
-        if self.portal.is_none() {
-            self.portal = Some(self.load_portal(ctx)?);
-        }
-        Ok(())
-    }
-
-    fn load_player(&self, ctx: &Context) -> Result<Player, ModelError> {
-        let body = PlayerModel::load(ctx, &self.assets)?;
+    fn set_player(&mut self, body: PlayerModel) {
+        self.build = body.build;
         let figure = Figure {
             model: body.whole.clone(),
             scale: 1.0,
@@ -256,29 +528,7 @@ impl Models {
             stride: STRIDE,
             four_legged: false,
         };
-        Ok(Player { figure, body })
-    }
-
-    fn load_portal(&self, ctx: &Context) -> Result<Portal, ModelError> {
-        let files = self.assets.reader();
-        let portal = files.shape("models/portal.glb")?;
-        Ok(Portal {
-            arch: ctx.create_mesh(&portal)?,
-            in_glow: ctx.create_mesh(&dimmed(portal, PORTAL_IN_GLOW))?,
-            files,
-        })
-    }
-
-    fn load_weapon(&self, ctx: &Context, model: &str) -> Result<Weapon, ModelError> {
-        let files = self.assets.reader();
-        let shape = files.shape(model)?;
-        let faded = fading::steps(&shape).map(|mesh| ctx.create_mesh(&mesh));
-        Ok(Weapon {
-            blade: Blade::of(&shape),
-            mesh: ctx.create_mesh(&shape)?,
-            faded: faded.collect::<Result<_, _>>()?,
-            files,
-        })
+        self.player = Some(Player { figure, body });
     }
 
     /// Files have changed: what was made of them here is made again. What
@@ -287,21 +537,22 @@ impl Models {
     pub fn reload(&mut self, ctx: &Context, data: &GameData, changed: &Changed) -> bool {
         // What could not be loaded may be whole now.
         self.failed.clear();
+        // Made of the old files, maybe.
+        self.coming = None;
         let mut people = changed.figures() > 0;
         let mut problems = Vec::new();
         let touched = |files: &Reader| changed.touches(files);
         if self.player.as_ref().is_some_and(|p| touched(&p.body.files)) {
-            match self.load_player(ctx) {
-                Ok(player) => {
-                    self.build = player.body.build;
-                    self.player = Some(player);
+            match PlayerModel::load(ctx, &self.assets) {
+                Ok(body) => {
+                    self.set_player(body);
                     people = true;
                 }
                 Err(error) => problems.push(error),
             }
         }
         if self.portal.as_ref().is_some_and(|p| touched(&p.files)) {
-            match self.load_portal(ctx) {
+            match Portal::load(ctx, &self.assets.files()) {
                 Ok(portal) => self.portal = Some(portal),
                 Err(error) => problems.push(error),
             }
@@ -309,10 +560,10 @@ impl Models {
         let weapons = self.weapons.iter().filter(|(_, w)| touched(&w.files));
         let weapons: Vec<ItemId> = weapons.map(|(id, _)| *id).collect();
         for id in weapons {
-            let Some(model) = data.items.get(id).and_then(|item| item.model.as_ref()) else {
+            let Some(model) = model_of(data, id) else {
                 continue;
             };
-            match self.load_weapon(ctx, model) {
+            match Weapon::load(ctx, &self.assets.files(), model) {
                 Ok(weapon) => drop(self.weapons.insert(id, weapon)),
                 Err(error) => problems.push(error),
             }
@@ -320,9 +571,8 @@ impl Models {
         let stale = self.townsfolk.as_ref();
         let stale = stale.filter(|(_, townsfolk)| townsfolk.out_of_date(changed));
         if let Some(map) = stale.map(|(map, _)| *map) {
-            let persons = data.people.get(map).into_iter();
-            let persons = persons.flat_map(|people| people.persons.iter().map(|p| p.id));
-            match Townsfolk::load(ctx, &self.assets, data, persons) {
+            let persons = living_on(data, map).map_or(Vec::new(), |(_, persons)| persons);
+            match Townsfolk::load(ctx, &self.assets, data, &persons) {
                 Ok(townsfolk) => {
                     self.townsfolk = Some((map, townsfolk));
                     people = true;
@@ -336,9 +586,10 @@ impl Models {
         people
     }
 
-    fn figure(&self, ctx: &Context, path: &str, stride: f32) -> Result<Figure, ModelError> {
-        Ok(Figure {
-            model: self.assets.animated(ctx, path)?,
+    /// `None`: its model was not made.
+    fn figure(&self, path: &str, stride: f32) -> Option<Figure> {
+        Some(Figure {
+            model: self.assets.animated_there(path)?,
             scale: 1.0,
             tint: Color::WHITE,
             stride,
@@ -346,62 +597,27 @@ impl Models {
         })
     }
 
-    /// Whether a file is still to be loaded, and remembers that it was tried.
-    fn missing(&mut self, loaded: bool, path: &str) -> bool {
-        !loaded && self.failed.insert(path.to_owned())
-    }
-
-    fn monster(&mut self, ctx: &Context, data: &GameData, id: MonsterId) -> Result<(), ModelError> {
-        let Some(monster) = data.monsters.get(id) else {
-            return Ok(());
-        };
-        if !self.missing(self.monsters.contains_key(&id), &monster.model) {
-            return Ok(());
-        }
+    fn monster(&self, data: &GameData, id: MonsterId) -> Option<Figure> {
+        let monster = data.monsters.get(id)?;
         // The animals' steps are made for about this pace.
         let two_legged = Some(id) == self.two_legged;
         let stride = if two_legged { STRIDE } else { 4.2 };
-        let mut one = self.figure(ctx, &monster.model, stride * monster.scale)?;
+        let mut one = self.figure(&monster.model, stride * monster.scale)?;
         one.scale = monster.scale;
         one.four_legged = !two_legged;
         if let Some([r, g, b]) = monster.tint {
             one.tint = Color::linear(r, g, b);
         }
-        self.failed.remove(&monster.model);
-        self.monsters.insert(id, one);
-        Ok(())
-    }
-
-    fn npc(&mut self, ctx: &Context, data: &GameData, id: NpcId) -> Result<(), ModelError> {
-        let Some(npc) = data.npcs.get(id) else {
-            return Ok(());
-        };
-        if !self.missing(self.npcs.contains_key(&id), &npc.model) {
-            return Ok(());
-        }
-        let figure = self.figure(ctx, &npc.model, STRIDE)?;
-        self.failed.remove(&npc.model);
-        self.npcs.insert(id, figure);
-        Ok(())
-    }
-
-    fn weapon(&mut self, data: &GameData, ctx: &Context, id: ItemId) -> Result<(), ModelError> {
-        let Some(model) = data.items.get(id).and_then(|item| item.model.as_ref()) else {
-            return Ok(());
-        };
-        if !self.missing(self.weapons.contains_key(&id), model) {
-            return Ok(());
-        }
-        let weapon = self.load_weapon(ctx, model)?;
-        self.failed.remove(model);
-        self.weapons.insert(id, weapon);
-        Ok(())
+        Some(one)
     }
 
     fn figure_of(&self, kind: &Kind) -> Option<&Figure> {
         let player = self.player.as_ref().map(|player| &player.figure);
         match kind {
             Kind::Player { .. } => player,
+            // Nobody is to look like a player for a moment and then like a wolf.
+            Kind::Monster { id, .. } if self.awaited.monsters.contains(id) => None,
+            Kind::Npc { id, .. } if self.awaited.npcs.contains(id) => None,
             // Whom this client does not know looks like a player.
             Kind::Monster { id, .. } => self.monsters.get(id).or(player),
             Kind::Npc { id, .. } => self.npcs.get(id).or(player),
@@ -463,6 +679,24 @@ impl Models {
             _ => return None,
         };
         self.weapons.get(item)
+    }
+}
+
+/// The people of a map, if it has any.
+fn living_on(data: &GameData, map: MapId) -> Option<(MapId, Vec<PersonId>)> {
+    let people = data.people.get(map)?;
+    Some((map, people.persons.iter().map(|person| person.id).collect()))
+}
+
+/// Entering a map fails with the first thing that is wrong.
+fn first(problems: Vec<(String, ModelError)>) -> Result<(), ModelError> {
+    let first = problems.into_iter().next();
+    first.map_or(Ok(()), |(_, error)| Err(error))
+}
+
+fn report(problems: Vec<(String, ModelError)>) {
+    for (_, problem) in problems {
+        tracing::error!("cannot load a model: {problem}");
     }
 }
 
@@ -1052,4 +1286,49 @@ fn ball(ctx: &mut Context, models: &Models, at: Vec3, radius: f32, color: Color)
     let color = toned(ctx, color, 2.0);
     let transform = Mat4::from_translation(at) * Mat4::from_scale(Vec3::splat(radius));
     ctx.draw(&models.ball, transform, color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::testing;
+    use crate::view::stock::Refusing;
+
+    #[test]
+    fn one_model_that_cannot_be_made_does_not_stop_the_others() {
+        let data = Arc::new(testing::data());
+        let (wolf, merchant) = (data.monsters["wolf"].id, data.npcs["merchant"].id);
+        let sword = testing::item_id("rusty_sword");
+        let wanted = Wanted {
+            player: true,
+            loot: true,
+            monsters: BTreeSet::from([wolf]),
+            npcs: BTreeSet::from([merchant]),
+            weapons: BTreeSet::from([sword]),
+            ..Wanted::default()
+        };
+        let assets = Assets::new(testing::assets());
+        let order = Order {
+            wanted: wanted.clone(),
+            data: data.clone(),
+            files: assets.files(),
+            stock: Stock::beside(&assets),
+        };
+        let made = order.make(&Refusing::default());
+        assert!(made.player.is_none() && made.weapons.is_empty());
+        let mut failed: Vec<String> = made.problems.into_iter().map(|(path, _)| path).collect();
+        let mut expected = wanted.paths(&data);
+        assert_eq!(expected.len(), 3);
+        expected.extend([body::MODEL, LOOT].map(str::to_owned));
+        failed.sort();
+        expected.sort();
+        assert_eq!(failed, expected);
+    }
+
+    #[test]
+    fn an_order_and_what_is_made_of_it_can_go_to_another_thread() {
+        fn goes<T: Send + 'static>() {}
+        goes::<Order>();
+        goes::<Made>();
+    }
 }

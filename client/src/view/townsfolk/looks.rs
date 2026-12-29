@@ -219,6 +219,12 @@ impl Looks {
         loads.map(|name| file(name)).collect()
     }
 
+    /// Those of [`Self::tools`] and [`Self::loads`] that there are.
+    pub fn things(&self, exists: impl Fn(&str) -> bool) -> HashSet<String> {
+        let all = self.tools().into_iter().chain(self.loads());
+        all.filter(|path| exists(path)).collect()
+    }
+
     /// `exists`: whether there is such a file. Whoever is unknown looks like a player.
     pub fn model(&self, person: PersonId, exists: impl Fn(&str) -> bool) -> Chosen {
         let own = self.people.get(&person);

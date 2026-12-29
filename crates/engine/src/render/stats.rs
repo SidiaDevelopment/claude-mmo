@@ -186,6 +186,27 @@ impl PostTimes {
     }
 }
 
+/// Parts of what [`GpuTimes`] and [`PostTimes`] add up; see
+/// [`Context::part_times`](crate::Context::part_times).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PartTimes {
+    /// Of [`GpuTimes::shadows`].
+    pub local_shadows: Duration,
+    /// Of [`GpuTimes::scene`], with their shadows.
+    pub clouds: Duration,
+    /// Of `clouds`.
+    pub cloud_shadows: Duration,
+    /// Of [`GpuTimes::scene`]: the reflections of the sky, in the frames in which it has
+    /// changed.
+    pub sky_cube: Duration,
+    /// Of [`GpuTimes::scene`].
+    pub water: Duration,
+    /// Of [`PostTimes::particles`].
+    pub rain: Duration,
+    /// Of [`PostTimes::particles`]: clouds of smoke, without laying them over the scene.
+    pub plumes: Duration,
+}
+
 /// How long the main thread worked on the previous frame. The rest of the
 /// frame it was waiting for the time of the next one.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

@@ -73,7 +73,11 @@ fn below_clouds(world: vec3<f32>) -> f32 {
     let uv = (at - sky.cloud_shadow.xy) * sky.cloud_shadow.z + 0.5;
     // The picture ends somewhere.
     let aside = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
-    let left = textureSampleLevel(cloud_shadow, sky_sampler, uv, 0.0).r;
+    if aside >= 0.49 {
+        return 1.0;
+    }
+    // Only a part of the texture is used.
+    let left = textureSampleLevel(cloud_shadow, sky_sampler, uv * sky.cloud_shadow.w, 0.0).r;
     return mix(left, 1.0, smoothstep(0.4, 0.49, aside));
 }
 

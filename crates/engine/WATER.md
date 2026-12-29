@@ -229,9 +229,31 @@ if let Some(waves) = ctx.water_waves() {
 | Spray at rocks | no | yes | yes |
 
 Water is drawn after everything solid and before particles. It reads a copy of the
-picture and its distances (12 bytes for each pixel, 44 MB at 2560 x 1440), because no
+picture and its distances (12 bytes for each pixel of the scene, 44 MB at 2560 x 1440), because no
 pass can read what it draws into. The copy takes one sample at each pixel.
 With no water in view there is neither copy nor pass.
+
+**Nor if it is all behind something** (`render/water_seen.rs`). At the end of the scene,
+boxes around the water in view are compared with the depth of what was drawn (an occlusion
+query). The answer comes a few frames later and nobody waits for it, so it errs towards
+drawing:
+
+- Water is left out after 8 answers in a row that nothing of it is seen, and drawn again
+  after a single other one. While water is seen only one frame in 8 asks: the boxes cost
+  0.1 ms where it fills the picture. While it is hidden, every frame does.
+- The boxes are 1.5 m larger to each side and 8 % of their distance on top, so that water
+  that comes out from behind a wall is there before it can be seen. Close to a wall (less
+  than about 6 m from the camera) and while running, its edge can still be up to a few
+  frames late.
+- If the camera jumps or moves more than half a metre in a frame, turns by more than 0.3
+  degrees in one, or the water, its map or the size of the picture is another one, it is
+  drawn until there are new answers. So there is no gain while the player turns.
+- Frames that are captured or filmed always have it: a picture does not depend on those
+  before it.
+
+The light that waves throw on things and the wet sand do not depend on this. The copy is as
+large as the scene also for a small pond: from Medium on, water reflects what is anywhere
+on the screen, and reads the copy there.
 
 What stands in front of the water is in that copy too. The copy's alpha is the distance, so
 each place that is read can be checked: nothing closer than the surface is ever

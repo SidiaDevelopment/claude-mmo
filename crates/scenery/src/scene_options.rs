@@ -127,6 +127,10 @@ pub struct SceneOptions {
     pub lightning: Flashes,
     /// Off: no drops, but it still gets wet.
     pub rain: RainQuality,
+    /// For each pixel: they smooth the edges.
+    pub samples: u32,
+    /// Size of the scene, in percent of each side of the window.
+    pub render_scale: u32,
 }
 
 impl Default for SceneOptions {
@@ -149,6 +153,8 @@ impl Default for SceneOptions {
             weather: Choice::Automatic,
             lightning: Flashes::Full,
             rain: RainQuality::Medium,
+            samples: 4,
+            render_scale: 100,
         }
     }
 }
@@ -158,6 +164,8 @@ impl SceneOptions {
     pub const DAY: std::ops::RangeInclusive<u32> = 2..=120;
     pub const NIGHT_BRIGHTNESS: std::ops::RangeInclusive<u32> = 0..=100;
     pub const LIGHT_SHADOWS: [u32; 6] = [0, 2, 4, 8, 16, 32];
+    pub const SAMPLES: [u32; 3] = [1, 2, 4];
+    pub const RENDER_SCALE: std::ops::RangeInclusive<u32> = 50..=100;
 
     /// How many lanterns throw shadows with this lighting. What has none shines through
     /// walls, a little.
@@ -182,10 +190,18 @@ impl SceneOptions {
         self.sky && ctx.effects().tone_mapping
     }
 
+    /// The size and the edges of the picture. Also to be called before anything is
+    /// loaded: much is made for one number of samples.
+    pub fn apply_resolution(&self, ctx: &mut Context) {
+        ctx.set_samples(self.samples);
+        ctx.set_render_scale(self.render_scale);
+    }
+
     /// What does not depend on the map. The engine only does something about it
     /// if it differs from the last frame. Not the textures: a change in between
     /// would leave some pictures large and some small.
     pub fn apply(&self, ctx: &mut Context) {
+        self.apply_resolution(ctx);
         let quality = self.shadows.quality();
         ctx.set_shadow_quality(ShadowQuality {
             distance: quality.distance * self.view.shadows(),

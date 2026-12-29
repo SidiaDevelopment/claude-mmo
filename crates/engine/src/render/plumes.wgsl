@@ -1,44 +1,13 @@
 // Smoke with a body: for every pixel the line of sight is walked through the
 // cloud, and at each step it is asked how much smoke is there, how much sun
-// reaches it and whether it burns. Blended over the finished scene in the pass
-// of the particles, before them. Compiled after `tone.wgsl`, `common.wgsl` and
-// `sky.wgsl`.
+// reaches it and whether it burns. Drawn into a picture of its own with half the
+// width and height of the frame, which `plume_join.wgsl` lays over the scene.
+// Compiled after `tone.wgsl`, `common.wgsl`, `sky.wgsl`, `shadow.wgsl`,
+// `lights.wgsl` and `plume_share.wgsl`.
 
-// One cloud; see `PlumeData`.
-struct Plume {
-    to_local: mat4x4<f32>,
-    to_world: mat4x4<f32>,
-    // The lowest corner of its box; 0 for a ball, 1 for a mushroom.
-    low: vec4<f32>,
-    // The highest corner; 1 / size of the lumps.
-    high: vec4<f32>,
-    // Height, radius and thickness of the cap (a ball: its radius first); stem.
-    cap: vec4<f32>,
-    // Foot, rough, roll as an angle, rise.
-    moves: vec4<f32>,
-    // The density is in the alpha.
-    color: vec4<f32>,
-    // The heat is in the alpha.
-    fire: vec4<f32>,
-    // Height and radius of the ring around the stem, how much has fizzled out,
-    // half the thickness of the foot.
-    collar: vec4<f32>,
-}
-
-struct PlumeSettings {
-    // Of the camera, in metres; how many clouds there are.
-    near: f32,
-    far: f32,
-    count: f32,
-    unused: f32,
-    // Of the frame, in pixels.
-    size: vec2<f32>,
-    unused_too: vec2<f32>,
-    plumes: array<Plume, 8>,
-}
-
-@group(1) @binding(0) var<uniform> plume_settings: PlumeSettings;
-@group(1) @binding(1) var plume_depth: texture_depth_multisampled_2d;
+// How far the scene is, in metres along the camera's axis, for each pixel of the
+// half picture; see `fs_depth` in `plume_join.wgsl`.
+@group(1) @binding(1) var plume_depth: texture_2d<f32>;
 // Large lumps and small ones; both repeat. See `cloud_noise.wgsl`.
 @group(1) @binding(2) var plume_shapes: texture_3d<f32>;
 @group(1) @binding(3) var plume_details: texture_3d<f32>;
@@ -67,22 +36,6 @@ fn lamps_in_smoke(world: vec3<f32>, inside: f32) -> vec3<f32> {
     // A light that stands in the cloud is far too bright for what is next to
     // it: the more there is, the less of it counts.
     return sum / (1.0 + 1.5 * max(sum.r, max(sum.g, sum.b)));
-}
-
-struct PlumeOutput {
-    @builtin(position) clip_position: vec4<f32>,
-    @location(0) @interpolate(flat) plume: u32,
-}
-
-// One triangle over the whole picture for each cloud.
-@vertex
-fn vs_plume(
-    @builtin(vertex_index) index: u32,
-    @builtin(instance_index) plume: u32,
-) -> PlumeOutput {
-    let x = f32(i32(index & 1u) * 4 - 1);
-    let y = f32(i32(index >> 1u) * 4 - 1);
-    return PlumeOutput(vec4<f32>(x, y, 0.0, 1.0), plume);
 }
 
 // The smaller of two distances, without a crease where they meet.
@@ -274,7 +227,8 @@ fn scattered(pixel: vec2<f32>) -> f32 {
 @fragment
 fn fs_plume(in: PlumeOutput) -> @location(0) vec4<f32> {
     let plume = plume_settings.plumes[in.plume];
-    let part = in.clip_position.xy / plume_settings.size;
+    // In the frame: a pixel here is two by two there.
+    let part = in.clip_position.xy * 2.0 / plume_settings.size;
     // To a place one metre ahead: its length is how far that place is.
     let sight = globals.view_forward.xyz
         + globals.view_right.xyz * (part.x * 2.0 - 1.0)
@@ -282,9 +236,7 @@ fn fs_plume(in: PlumeOutput) -> @location(0) vec4<f32> {
     let eye = (plume.to_local * vec4<f32>(globals.camera_position.xyz, 1.0)).xyz;
     let along = (plume.to_local * vec4<f32>(sight, 0.0)).xyz;
 
-    let d = textureLoad(plume_depth, vec2<i32>(in.clip_position.xy), 0);
-    let behind = plume_settings.near * plume_settings.far
-        / (plume_settings.far - d * (plume_settings.far - plume_settings.near));
+    let behind = textureLoad(plume_depth, vec2<i32>(in.clip_position.xy), 0).r;
     var reach = through_box(eye, along, plume.low.xyz, plume.high.xyz);
     reach = vec2<f32>(max(reach.x, plume_settings.near), min(reach.y, behind));
     if reach.y <= reach.x {

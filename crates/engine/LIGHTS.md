@@ -76,7 +76,9 @@ at each side) is drawn again only when something in it changed, at most
 `shadow_updates` in a frame. Those with somebody who walks where the camera is aimed at,
 so the player's own character, come first and do not count (up to 24, within 70 % of
 the radius of the light). Of the others the closer ones wait less. A lantern in an empty street costs nothing after the
-first frame; one with a walking character costs the maps the character is in.
+first frame; one with a walking character costs the maps the character is in, and of these
+only the character, not the houses, and only while they can be seen; see
+[SHADOWS.md](SHADOWS.md#maps-of-lamps).
 
 - Things closer than `shadow_start` throw none: it keeps the housing of a lantern
   from darkening the street. Too large, and legs beside a fire lose their shadow.
@@ -90,7 +92,8 @@ world for 8 lights in a frame, in turn. They have 0.4 MB for each light: 42 MB f
 112 lanterns and fires of the town.
 
 The sharp maps are kept too, six of `shadow_resolution` squared for each:
-32 lights at 512 texels are 200 MB, at 256 texels 50 MB. For a place with many
+32 lights at 512 texels are 200 MB, at 256 texels 50 MB. Up to half as much again, but
+at most 48 MB, is for what stands still in them. For a place with many
 lanterns take more lights with smaller maps, so that none in view is without: the game
 takes 32 from its "Lighting" Medium on. In the town at night (2560x1440, RTX 3090) that
 costs up to half a millisecond more than 8. The plain ones cost another 0.3 to 0.6 there.
@@ -113,7 +116,8 @@ in rooms small.
 A light that adds less than 0.004 to a white surface is left out, and fades up to twice
 that (`UNSEEN` in `lights.wgsl`): most lights that reach a place are that weak, and each
 costs a look at its shadow. Faint light (`FAINT`) and what is further than 20 m from the
-camera do without the good filter.
+camera do without the good filter, and so does a light that adds less than a quarter of
+what the lights before it in the cell add up to (`MINOR_LIGHT`).
 
 The view is divided into 20 x 12 x 24 cells; each pixel looks only at the lights
 of its cell. So the cost follows the lights **that overlap at a place**, not

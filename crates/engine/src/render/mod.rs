@@ -15,12 +15,15 @@
 //!    shader. Grass ([`grass`]) is drawn here too. A calculated sky ([`sky`])
 //!    prepares its light before that.
 //!    After it, water ([`water`]) in a pass of its own, which reads a copy of
-//!    the finished scene.
-//! 4. particles ([`particle_pass`]) and surfaces of light ([`effect_pass`]):
-//!    blended over that, if there are any
+//!    the finished scene. It is left out while all water is behind something
+//!    ([`water_seen`])
+//! 4. particles ([`particle_pass`]), surfaces of light ([`effect_pass`]) and
+//!    clouds of smoke ([`plume_pass`]): blended over that, if there are any. The
+//!    clouds are drawn before that at half the size
 //! 5. bloom, exposure and tone mapping ([`post`]): the frame. The tone mapping
 //!    comes before the samples of a pixel are averaged; that keeps edges
-//!    against a bright background smooth.
+//!    against a bright background smooth. A scene that is smaller than the frame
+//!    is made larger here
 //! 6. UI (egui): drawn on top of the frame
 //! 7. optional read-back of the frame for screenshots ([`capture`])
 //! 8. present ([`surface`]): copies the frame to the window
@@ -62,6 +65,7 @@ mod texture;
 mod water;
 mod water_light;
 mod water_pattern;
+mod water_seen;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -78,7 +82,7 @@ pub use gpu::GraphicsInterface;
 pub(crate) use grass::GrassList;
 pub use grass::{Grass, GrassPatch};
 pub use mesh::{AnimatedModel, Mesh, Uploads};
-pub use stats::{CpuTimes, GpuTimes, GpuTiming, PassStats, PostTimes, RenderStats};
+pub use stats::{CpuTimes, GpuTimes, GpuTiming, PartTimes, PassStats, PostTimes, RenderStats};
 pub(crate) use texture::decode_ahead;
 
 use crate::animation::AnimatedModelData;
@@ -206,6 +210,10 @@ pub(crate) struct Renderer {
     capturer: Capturer,
     stats: RenderStats,
     detailed: bool,
+    /// Of each side of the frame, for the scene.
+    scale_percent: u32,
+    /// For each pixel of the scene, as the device can do it.
+    samples: u32,
     timer: GpuTimer,
     uploader: Arc<Uploader>,
     /// Bytes of each texture of the UI.
@@ -226,7 +234,7 @@ impl Renderer {
         let targets = Targets::new(&gpu.device, surface.size());
         let uploader = Arc::new(Uploader::new(&gpu.device, &gpu.queue));
         let mesh_pass = MeshPass::new(&gpu.device, &gpu.queue, &uploader.textures);
-        let post = Post::new(&gpu.device);
+        let post = Post::new(&gpu.device, targets.samples());
         let egui = egui_wgpu::Renderer::new(
             &gpu.device,
             targets::FRAME_FORMAT,
@@ -242,6 +250,8 @@ impl Renderer {
             capturer: Capturer::default(),
             stats: RenderStats::default(),
             detailed: false,
+            scale_percent: 100,
+            samples: targets::SAMPLES,
             timer,
             uploader,
             ui_textures: HashMap::new(),
@@ -292,8 +302,34 @@ impl Renderer {
         Uploads::new(self.uploader.clone(), self.mesh_pass.grass.memory.clone())
     }
 
-    /// Makes on threads what skies, water and rain need when they are first drawn.
+    /// The size of the scene, in percent of each side of the frame.
+    pub fn set_scale(&mut self, percent: u32) {
+        self.scale_percent = percent;
+    }
+
+    /// Takes the next number that the device can do. What depends on it is made anew
+    /// when it is next needed.
+    pub fn set_samples(&mut self, wanted: u32) {
+        self.samples = self.gpu.samples(wanted);
+    }
+
+    pub fn samples(&self) -> u32 {
+        self.samples
+    }
+
+    fn apply_samples(&mut self) {
+        if self.mesh_pass.samples() != self.samples {
+            let (Gpu { device, queue, .. }, samples) = (&self.gpu, self.samples);
+            self.mesh_pass
+                .set_samples(device, queue, &self.uploader.textures, samples);
+            self.post = Post::new(device, samples);
+        }
+    }
+
+    /// Makes on threads what skies, water, rain and clouds of smoke need when they are
+    /// first drawn.
     pub fn make_ahead(&mut self, water: WaterQuality) {
+        self.apply_samples();
         let Gpu { device, queue, .. } = &self.gpu;
         self.mesh_pass.make_ahead(device, queue, water);
     }
@@ -359,11 +395,15 @@ impl Renderer {
     }
 
     pub fn cloud_time(&self) -> std::time::Duration {
-        self.timer.clouds()
+        self.timer.parts().clouds
     }
 
     pub fn water_time(&self) -> std::time::Duration {
-        self.timer.water()
+        self.timer.parts().water
+    }
+
+    pub fn part_times(&self) -> PartTimes {
+        self.timer.parts()
     }
 
     pub fn post_times(&self) -> PostTimes {
@@ -404,9 +444,13 @@ impl Renderer {
             ui.textures.clear();
             return Err(EngineError::DeviceLost(reason));
         }
+        self.apply_samples();
         let Gpu { device, queue, .. } = &self.gpu;
         let size = self.surface.size();
-        self.targets.ensure_size(device, size);
+        self.targets
+            .ensure(device, size, self.scale_percent, self.samples);
+        // A picture must not depend on what the frames before it have seen.
+        self.mesh_pass.water.always = !screenshots.is_empty() || film.is_some();
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("frame"),
@@ -487,6 +531,7 @@ impl Renderer {
             unfinished.fetch_sub(1, Ordering::Relaxed);
         });
         self.timer.submitted();
+        self.mesh_pass.water.submitted();
         if let Some(capture) = capture {
             self.capturer.begin(capture);
         }
@@ -501,12 +546,12 @@ impl Renderer {
         stats.buffer_bytes =
             self.uploader.meshes.bytes() + self.mesh_pass.buffer_bytes() + self.post.buffer_bytes();
         let textures = &self.uploader.textures.memory;
-        stats.textures = Targets::COUNT
+        stats.textures = self.targets.textures().0
             + self.mesh_pass.texture_count()
             + self.post.textures().0
             + self.ui_textures.len()
             + textures.count();
-        stats.texture_bytes = self.targets.bytes()
+        stats.texture_bytes = self.targets.textures().1
             + self.mesh_pass.texture_bytes()
             + self.post.textures().1
             + textures.bytes()

@@ -10,7 +10,7 @@ use wgpu::util::DeviceExt;
 
 use super::batch::Frustum;
 use super::stats::{Memory, PassStats};
-use super::targets::{DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
+use super::targets::{DEPTH_FORMAT, SCENE_FORMAT};
 use crate::grass::{PackedPatch, PackedPlant, Random, GRASS_PUSHERS};
 use crate::{Camera, GrassPlant, GrassStyle, GrassView, ModelError, Wind};
 
@@ -332,11 +332,15 @@ pub(super) struct GrassPass {
 }
 
 impl GrassPass {
+    /// `samples`: of the scene. `memory`: that of the pass before this one, so that what
+    /// was uploaded still counts.
     pub fn new(
         device: &wgpu::Device,
         globals: &wgpu::BindGroupLayout,
         arriving: &wgpu::BindGroupLayout,
         sky: &wgpu::BindGroupLayout,
+        samples: u32,
+        memory: Arc<Memory>,
     ) -> Self {
         let entry = |binding, dynamic, size| wgpu::BindGroupLayoutEntry {
             binding,
@@ -414,7 +418,7 @@ impl GrassPass {
                     bias: Default::default(),
                 }),
                 multisample: wgpu::MultisampleState {
-                    count: if lit { SAMPLES } else { 1 },
+                    count: if lit { samples } else { 1 },
                     ..Default::default()
                 },
                 fragment: lit.then(|| wgpu::FragmentState {
@@ -445,7 +449,7 @@ impl GrassPass {
             patches,
             stride,
             layout,
-            memory: Arc::default(),
+            memory,
         }
     }
 

@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use winit::window::Window;
 
 use super::surface::WindowSurface;
+use super::targets::{usable_samples, DEPTH_FORMAT, SCENE_FORMAT};
 use crate::EngineError;
 
 /// Set by whoever has a broken driver; wins over [`GraphicsInterface`].
@@ -68,6 +69,8 @@ pub(super) struct Gpu {
     /// Name of the graphics card, and how it is talked to.
     pub adapter: String,
     pub backend: wgpu::Backend,
+    /// Whether the scene can have two samples for each pixel; one and four always work.
+    two_samples: bool,
     lost: Arc<Mutex<Option<String>>>,
 }
 
@@ -140,13 +143,28 @@ impl Gpu {
             return Err(EngineError::AdapterTooOld { adapter: info.name });
         }
 
+        // wgpu only allows what every card can do, unless asked for what this one can.
+        let own_formats = wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
+        let two_samples = adapter.features().contains(own_formats)
+            && [SCENE_FORMAT, DEPTH_FORMAT].into_iter().all(|format| {
+                let features = adapter.get_texture_format_features(format);
+                features.flags.sample_count_supported(2)
+            });
+        let own_formats = if two_samples {
+            own_formats
+        } else {
+            wgpu::Features::empty()
+        };
+
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 label: Some("engine"),
                 // Only for performance displays; does without.
                 // Nor without compressed pictures: they are then kept as they are.
                 required_features: adapter.features()
-                    & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TEXTURE_COMPRESSION_BC),
+                    & (wgpu::Features::TIMESTAMP_QUERY
+                        | wgpu::Features::TEXTURE_COMPRESSION_BC
+                        | own_formats),
                 required_limits: limits(&adapter.limits()),
                 ..Default::default()
             }))?;
@@ -167,10 +185,16 @@ impl Gpu {
             instance,
             adapter: info.name,
             backend: info.backend,
+            two_samples,
             lost,
         };
         let surface = WindowSurface::new(&gpu, &adapter, surface, window, vsync)?;
         Ok((gpu, surface))
+    }
+
+    /// What the scene gets when this many samples are asked for.
+    pub fn samples(&self, wanted: u32) -> u32 {
+        usable_samples(wanted, |count| count == 2 && self.two_samples)
     }
 
     pub fn lost_reason(&self) -> Option<String> {

@@ -10,7 +10,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
-use assets::Assets;
+use assets::laps::timed;
+use assets::{Assets, Loading};
 use engine::{egui, CloudQuality, Context, KeyCode, Vec2, Vec3};
 use gamedata::GameData;
 use netclient::Event;
@@ -29,17 +30,17 @@ use crate::fps::FpsCounter;
 use crate::game::cues::{Cue, Sound};
 use crate::game::effects::Spell;
 use crate::game::entities::Kind;
-use crate::game::inventory::Potion;
+use crate::game::inventory::{Inventory, Potion};
 use crate::game::log::Tone;
 use crate::game::talk::Conversation;
-use crate::game::{Destination, World};
+use crate::game::{Destination, Site, World};
 use crate::hearing::{self, Hearing};
 use crate::net::{Mode, NetEvent, Network};
 use crate::performance::Performance;
 use crate::preferences::{Preferences, PreferencesFile};
 use crate::script::effect_points;
 use crate::social::{Channel, Social};
-use crate::sound::{Around, Sounds};
+use crate::sound::{Around, Outside, Sounds};
 use crate::text;
 use crate::ui::characters::{CharacterScreen, Waiting};
 use crate::ui::hud::{self, Status};
@@ -47,7 +48,7 @@ use crate::ui::login::LoginScreen;
 use crate::ui::menu::{Display, Graphics, GraphicsInUse, Settings};
 use crate::ui::performance::{PerformanceWindow, Sources};
 use crate::ui::{self, theme, Action, Dock, Panels};
-use crate::view::actors::{Actors, Models};
+use crate::view::actors::{self, Actors, Models};
 use crate::view::backdrop::{self, Backdrop};
 use crate::view::intro::Intro;
 use crate::view::nameplates::Nameplates;
@@ -66,6 +67,48 @@ struct Arriving {
     shown: bool,
     /// The scenery of the map, once it is built.
     scenery: Option<Rc<Scenery>>,
+    /// Makes the rest. Whoever drops it gives it up.
+    loading: Option<Loading<Ahead>>,
+    /// The rest, once it is made.
+    ahead: Option<Ahead>,
+}
+
+/// What the world needs besides its scenery, made on a thread: on that of the window it
+/// would stop the loading screen.
+struct Ahead {
+    site: Site,
+    models: actors::Made,
+    /// `None`: they are there already.
+    outside: Option<Outside>,
+}
+
+impl Ahead {
+    fn begin(
+        data: &Arc<GameData>,
+        models: &mut Models,
+        sounds: &Sounds,
+        entered: &EnteredWorld,
+    ) -> Loading<Self> {
+        let items = Inventory::new(entered.items.clone());
+        let weapon = items.weapon().map(|item| item.template);
+        let order = models.order(data, entered.map, weapon);
+        let (data, map, sounds) = (data.clone(), entered.map, sounds.missing());
+        assets::load(move |gpu| {
+            let mut laps = assets::laps::Laps::of("ahead");
+            // Says what is wrong if there is no such map.
+            let site = Site::of(&data, map)?;
+            laps.done("site");
+            let models = order.make(gpu);
+            laps.done("models");
+            let outside = sounds.map(|files| Outside::load(&files)).transpose()?;
+            laps.done("sounds");
+            Ok(Self {
+                site,
+                models,
+                outside,
+            })
+        })
+    }
 }
 
 /// Everything that exists only while a character is in the world.
@@ -171,14 +214,14 @@ impl Client {
         let mut laps = assets::laps::Laps::of("client");
         theme::apply(&ctx.egui());
         let chosen = preferences.preferences();
-        let mut sounds = Sounds::load(&assets).context("loading the sounds")?;
+        // To try out with a script what a player gets.
+        let background = std::env::var_os("MMO_LOADING").is_some_and(|v| v == "background");
+        let waits = scripted && !background;
+        let mut sounds = Sounds::load(&assets, !waits).context("loading the sounds")?;
         sounds.muted = chosen.muted;
         sounds.music = chosen.music;
         sounds.effects = chosen.effects;
         laps.done("sounds");
-        // To try out with a script what a player gets.
-        let background = std::env::var_os("MMO_LOADING").is_some_and(|v| v == "background");
-        let waits = scripted && !background;
         let people = data.people.iter();
         let sitting = people.map(|people| (people.id, townsfolk::sitting(people)));
         let mut sceneries = Sceneries::new(assets.files(), sitting.collect());
@@ -196,7 +239,7 @@ impl Client {
             }
             laps.done("backdrop");
         }
-        let models = Models::new(ctx, &assets, &data).context("loading the models")?;
+        let models = Models::new(ctx, &assets, &data, !waits).context("loading the models")?;
         let vfx = Vfx::load(ctx, assets.reader());
         let scene = &chosen.graphics.scene;
         ctx.make_ahead(scene.water);
@@ -774,6 +817,8 @@ impl Client {
                     entered: *entered,
                     shown: false,
                     scenery: None,
+                    loading: None,
+                    ahead: None,
                 });
             }
             ServerMsg::LeftWorld { reason } => {
@@ -834,6 +879,10 @@ impl Client {
         let Some(changed) = self.assets.changed(ctx) else {
             return;
         };
+        if let Some(arriving) = &mut self.arriving {
+            // Made of the old files, maybe: it begins again.
+            (arriving.loading, arriving.ahead) = (None, None);
+        }
         self.sounds.reload(&changed);
         let people = self.models.reload(ctx, &self.data, &changed);
         if let Screen::InGame(game) = &mut self.screen {
@@ -960,28 +1009,54 @@ impl Client {
         if !std::mem::replace(&mut arriving.shown, true) {
             return true;
         }
-        let scenery = match map {
-            Some(map) => match arriving.scenery.take().or(self.sceneries.ready(map.id)) {
-                Some(scenery) => Some(scenery),
-                None => {
-                    // If another map is still on its way, this one is next.
-                    self.sceneries.begin(map);
+        if arriving.scenery.is_none() {
+            arriving.scenery = map.and_then(|map| self.sceneries.ready(map.id));
+        }
+        if let (Some(map), None) = (map, &arriving.scenery) {
+            // If another map is still on its way, this one is next.
+            self.sceneries.begin(map);
+            if self.waits {
+                // One after the other, so that all is made in the same order every time.
+                return true;
+            }
+        }
+        if arriving.ahead.is_none() {
+            let loading = arriving.loading.get_or_insert_with(|| {
+                Ahead::begin(
+                    &self.data,
+                    &mut self.models,
+                    &self.sounds,
+                    &arriving.entered,
+                )
+            });
+            let budget = (!self.waits).then_some(Duration::ZERO);
+            match loading.serve(ctx, budget) {
+                Some(Ok(ahead)) => arriving.ahead = Some(ahead),
+                Some(Err(error)) => {
+                    self.cannot_load(&error);
                     return true;
                 }
-            },
-            // `World::new` says what is wrong.
-            None => None,
-        };
-        let entered = self.arriving.take().map(|arriving| arriving.entered);
-        if let Some(entered) = entered {
-            self.enter(ctx, entered, scenery);
+                None => return true,
+            }
+        }
+        if arriving.scenery.is_none() {
+            return true;
+        }
+        if let Some(Arriving {
+            entered,
+            scenery: Some(scenery),
+            ahead: Some(ahead),
+            ..
+        }) = self.arriving.take()
+        {
+            self.enter(ctx, entered, scenery, ahead);
         }
         true
     }
 
     /// A character has entered the world, or the next map: then this comes
-    /// without a `LeftWorld` before it. `scenery`: that of its map.
-    fn enter(&mut self, ctx: &Context, entered: EnteredWorld, scenery: Option<Rc<Scenery>>) {
+    /// without a `LeftWorld` before it. `scenery` and `ahead`: those of its map.
+    fn enter(&mut self, ctx: &Context, entered: EnteredWorld, scenery: Rc<Scenery>, ahead: Ahead) {
         let start = Instant::now();
         let now = ctx.elapsed();
         self.characters.waiting = None;
@@ -990,16 +1065,11 @@ impl Client {
         let listed = |id| self.characters.list.iter().find(|c| c.id == id);
         let name = listed(entered.character_id).map_or_else(|| "You".into(), |c| c.name.clone());
         let yaw = entered.yaw;
-        let game = World::new(self.data.clone(), name, entered).and_then(|world| {
-            let scenery = scenery.context("the scenery of the map is missing")?;
-            self.models.prepare(ctx, &world)?;
-            self.sounds.enter_world()?;
-            Ok((scenery, world))
-        });
-        let (scenery, mut world) = match game {
-            Ok(game) => game,
-            Err(error) => return self.cannot_load(&error),
-        };
+        let mut world = World::on(ahead.site, self.data.clone(), name, entered);
+        if let Err(error) = self.models.prepare(ctx, &world, ahead.models) {
+            return self.cannot_load(&error.into());
+        }
+        self.sounds.enter_world(ahead.outside);
         self.reached.push("in the world");
         world.estimate_time(wall_clock(), now);
         let hearing = self.hearing.entry(world.map.id);
@@ -1176,24 +1246,30 @@ impl InGame {
         let time = self.world.server_time(now);
         // Nothing gives way to somebody whom the camera does not follow.
         let subject = self.camera.fixed.as_ref().map_or(position, |c| c.position);
-        self.scenery.draw(ctx, subject, grass, time);
+        timed("scenery", || self.scenery.draw(ctx, subject, grass, time));
         let world = &self.world;
-        self.actors
-            .draw(ctx, models, &self.scenery, world, position, (vfx, now));
+        timed("actors", || {
+            self.actors
+                .draw(ctx, models, &self.scenery, world, position, (vfx, now));
+        });
         // After everything that moves a point of an effect. What shakes is the
         // camera of this picture, not the one that the player turns.
-        let shake = vfx.update(ctx, now, camera.position, self.scenery.particles());
+        let shake = timed("effects", || {
+            vfx.update(ctx, now, camera.position, self.scenery.particles())
+        });
         if options.shake {
             ctx.set_camera(shake.apply(camera));
         }
         if !self.nameless {
-            self.nameplates.draw(
-                ctx,
-                (models, &self.actors),
-                (&self.world, self.scenery.open()),
-                position,
-                grass.scene.view,
-            );
+            timed("name plates", || {
+                self.nameplates.draw(
+                    ctx,
+                    (models, &self.actors),
+                    (&self.world, self.scenery.open()),
+                    position,
+                    grass.scene.view,
+                );
+            });
         }
     }
 

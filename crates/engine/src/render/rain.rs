@@ -13,7 +13,7 @@ use wgpu::util::DeviceExt;
 use super::ahead::Ahead;
 use super::gpu_timer::{GpuTimer, Pass};
 use super::sky::SkyPass;
-use super::targets::{Targets, DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
+use super::targets::{Targets, DEPTH_FORMAT, SCENE_FORMAT};
 use crate::weather::{bolt, part, BoltPart};
 use crate::{Camera, RainQuality, Weather};
 
@@ -173,6 +173,8 @@ pub(super) struct Layouts<'a> {
     pub globals: &'a wgpu::BindGroupLayout,
     pub arriving: &'a wgpu::BindGroupLayout,
     pub sky: &'a wgpu::BindGroupLayout,
+    /// Of the scene.
+    pub samples: u32,
 }
 
 impl RainPass {
@@ -182,6 +184,7 @@ impl RainPass {
             return;
         }
         let (device, queue) = (device.clone(), queue.clone());
+        let samples = layouts.samples;
         let layouts = [layouts.globals, layouts.arriving, layouts.sky].map(Clone::clone);
         self.ahead.begin(move || {
             let [globals, arriving, sky] = &layouts;
@@ -189,9 +192,16 @@ impl RainPass {
                 globals,
                 arriving,
                 sky,
+                samples,
             };
             Pipelines::new(&device, &queue, &layouts)
         });
+    }
+
+    /// What was made was for another number of samples.
+    pub fn forget_samples(&mut self) {
+        self.made = None;
+        self.ahead = Ahead::default();
     }
 
     pub fn buffer_bytes(&self) -> u64 {
@@ -353,8 +363,7 @@ impl RainPass {
                 depth_ops: None,
                 stencil_ops: None,
             }),
-            // Together with the particles: there are not many timestamps left.
-            timestamp_writes: timer.writes(Pass::Particles),
+            timestamp_writes: timer.writes(Pass::Rain),
             ..Default::default()
         });
         pass.set_bind_group(0, globals, &[]);
@@ -564,7 +573,7 @@ impl Pipelines {
                     bias: Default::default(),
                 }),
                 multisample: wgpu::MultisampleState {
-                    count: SAMPLES,
+                    count: layouts.samples,
                     ..Default::default()
                 },
                 fragment: Some(wgpu::FragmentState {

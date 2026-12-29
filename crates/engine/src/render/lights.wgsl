@@ -256,6 +256,9 @@ const UNSEEN: f32 = 0.004;
 // need the good filter for its shadow.
 const FAINT: f32 = 0.03;
 const NEAR_BY: f32 = 20.0;
+// Nor does a light that adds less than this part of what those before it add: where many
+// overlap only the few strongest have it.
+const MINOR_LIGHT: f32 = 0.25;
 
 // How much of a light counts that adds `amount` to a white surface.
 fn worth(amount: f32) -> f32 {
@@ -274,6 +277,7 @@ fn local_light(world: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
     }
     let beside = beside_daylight();
     let close = near_by(world);
+    var before = 0.0;
     var sum = vec3<f32>(0.0);
     for (var i = 0u; i < near.y; i++) {
         let index = local_cells[near.x + i];
@@ -282,7 +286,8 @@ fn local_light(world: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
         let amount = beside * facing * max(ray.color.r, max(ray.color.g, ray.color.b));
         let part = worth(amount);
         if part > 0.0 {
-            let soft = close && amount > FAINT;
+            let soft = close && amount > max(FAINT, MINOR_LIGHT * before);
+            before += amount;
             sum += ray.color * facing * part
                 * local_visibility(index, world, normal, facing, soft);
         }
@@ -311,6 +316,7 @@ fn local_light_detailed(
     }
     let beside = beside_daylight();
     let close = near_by(world);
+    var before = 0.0;
     let a = roughness * roughness;
     let n_v = max(dot(normal, to_eye), 1e-3);
     for (var i = 0u; i < near.y; i++) {
@@ -324,7 +330,8 @@ fn local_light_detailed(
         if part <= 0.0 {
             continue;
         }
-        let soft = close && amount > FAINT;
+        let soft = close && amount > max(FAINT, MINOR_LIGHT * before);
+        before += amount;
         let arriving = ray.color * n_l * part * saturate(facing * 10.0)
             * local_visibility(index, world, smooth_normal, facing, soft);
         sum.matte += arriving;

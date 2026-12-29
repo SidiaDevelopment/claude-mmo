@@ -26,10 +26,15 @@ const MAP_LARGE: f64 = 26000.0;
 const MAP_SMALL: f64 = 9400.0;
 const SHAPE: f64 = 3900.0;
 const DETAIL: f64 = 640.0;
-/// The picture of the shadows: pixels along a side (also in the shader), and
-/// metres.
+/// The picture of the shadows: pixels along a side, and metres of one (also in the
+/// shader).
 const SHADOW_SIDE: u32 = 512;
-const SHADOW_SIZE: f32 = 2000.0;
+const SHADOW_PIXEL: f32 = 2000.0 / SHADOW_SIDE as f32;
+/// Shadows fade out from this part of the way to the edge on (also in `sky.wgsl`).
+const SHADOW_FULL: f32 = 0.8;
+/// Metres beyond the end of the fog that still have shadows: with a low sun, what is
+/// high up looks for its shadow that far aside.
+const SHADOW_MARGIN: f32 = 100.0;
 /// How much light a metre of the thickest cloud takes away. Less than in reality,
 /// where nothing at all shines through a small cumulus.
 const TAKEN: f32 = 0.030;
@@ -70,6 +75,16 @@ pub(super) struct ShadowPlace {
     slope: [f32; 4],
 }
 
+/// How many pixels of the picture of the shadows are needed along a side if one sees no
+/// further than `sight`. An even number, so that the pixels stay in their places.
+fn shadow_side(sight: f32) -> u32 {
+    let metres = 2.0 * (sight + SHADOW_MARGIN) / SHADOW_FULL;
+    let side = (metres / SHADOW_PIXEL)
+        .ceil()
+        .clamp(2.0, SHADOW_SIDE as f32) as u32;
+    side.next_multiple_of(2)
+}
+
 /// What a frame looks like from where.
 #[derive(Clone, Copy)]
 struct View {
@@ -106,6 +121,8 @@ pub(super) struct CloudInput<'a> {
     /// Whether the light is another one all of a sudden.
     pub new_light: bool,
     pub camera: &'a Camera,
+    /// Metres beyond which fog hides everything; infinite without fog.
+    pub sight: f32,
     /// Of the window.
     pub size: (u32, u32),
     /// Where the wind in the grass blows to.
@@ -366,12 +383,12 @@ pub(super) fn make_noise(
 }
 
 impl Clouds {
-    /// `sky`: layout of group 3.
+    /// Layouts of group 0 and 3. `samples`: of the scene that they are drawn into.
     pub fn new(
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        globals: &wgpu::BindGroupLayout,
-        sky: &wgpu::BindGroupLayout,
+        [globals, sky]: [&wgpu::BindGroupLayout; 2],
+        samples: u32,
     ) -> Self {
         let layout = |label, entries: &[wgpu::BindGroupLayoutEntry]| {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -526,7 +543,11 @@ impl Clouds {
                 &[COLOR_FORMAT, KNOWN_FORMAT],
                 &[],
             ),
-            draw: super::sky::volume_pipeline(device, [globals, &result_layout, &no_entries, sky]),
+            draw: super::sky::volume_pipeline(
+                device,
+                [globals, &result_layout, &no_entries, sky],
+                samples,
+            ),
             noise_bytes: noise.iter().map(texture_bytes).sum::<u64>() + texture_bytes(&shadow),
             shadow: shadow.create_view(&Default::default()),
             smoothly: sampler("cloud picture", wgpu::AddressMode::ClampToEdge),
@@ -649,8 +670,10 @@ impl Clouds {
         queue.write_buffer(&self.model, 0, bytemuck::bytes_of(&model));
 
         let has_shadows = model.shadow[3] > 0.0;
-        let (mut begin, mut end) = timer.span(Pass::Clouds);
+        // Of the picture of the shadows only what is not behind the fog.
+        let side = model.shadow[2] / SHADOW_PIXEL;
         let mut run = |label,
+                       side: Option<f32>,
                        pipeline: &wgpu::RenderPipeline,
                        second: &wgpu::BindGroup,
                        attachments: &[Option<wgpu::RenderPassColorAttachment>],
@@ -661,6 +684,9 @@ impl Clouds {
                 timestamp_writes,
                 ..Default::default()
             });
+            if let Some(side) = side {
+                pass.set_viewport(0.0, 0.0, side, side, 0.0, 1.0);
+            }
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, groups[0], &[]);
             pass.set_bind_group(1, &self.own, &[]);
@@ -672,26 +698,33 @@ impl Clouds {
             let to = [attachment(&self.shadow, None)];
             run(
                 "cloud shadows",
+                Some(side),
                 &self.shade,
                 &self.nothing,
                 &to,
-                begin.take(),
+                timer.writes(Pass::CloudShadows),
             );
         }
+        let (begin, end) = timer.span(Pass::Clouds);
         let to = [
             attachment(&pictures.new_color, None),
             attachment(&pictures.new_distance, None),
         ];
-        run("clouds", &self.walk, &self.nothing, &to, begin.take());
+        run("clouds", None, &self.walk, &self.nothing, &to, begin);
         self.written = 1 - self.written;
         let [color, known] = &pictures.joined[self.written];
         let to = [attachment(color, None), attachment(known, None)];
         let second = &pictures.inputs[self.written];
-        run("joining clouds", &self.join, second, &to, end.take());
+        run("joining clouds", None, &self.join, second, &to, end);
         self.pictures = Some(pictures);
         if has_shadows {
             ShadowPlace {
-                middle: [model.shadow[0], model.shadow[1], 1.0 / model.shadow[2], 1.0],
+                middle: [
+                    model.shadow[0],
+                    model.shadow[1],
+                    1.0 / model.shadow[2],
+                    side / SHADOW_SIDE as f32,
+                ],
                 slope: model.slope,
             }
         } else {
@@ -752,8 +785,9 @@ impl Clouds {
             * (1.0 - cover.powi(3))
             * ((to_main.y - 0.03) / 0.12).clamp(0.0, 1.0);
         // It moves in whole pixels, so that the edges of the shadows stand still.
-        let pixel = SHADOW_SIZE / SHADOW_SIDE as f32;
+        let pixel = SHADOW_PIXEL;
         let middle = (Vec2::new(view.position.x, view.position.z) / pixel).round() * pixel;
+        let shadow_size = shadow_side(input.sight) as f32 * pixel;
 
         // Only the part of the way within a picture, which repeats: 32 bits are
         // not enough for all of it.
@@ -806,7 +840,7 @@ impl Clouds {
                 24000.0 / (0.6 + 0.4 * number(input.sky.haze, 0.0, 20.0)),
                 0.0,
             ],
-            shadow: [middle.x, middle.y, SHADOW_SIZE, shadows],
+            shadow: [middle.x, middle.y, shadow_size, shadows],
             slope: [slope.x, slope.y, view.position.y, scale],
             moved: (view.position - last.position - Vec3::new(shift.x as f32, 0.0, shift.y as f32))
                 .extend(0.0)
@@ -883,6 +917,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shadows_reach_beyond_the_fog_but_not_much() {
+        for sight in [30.0, 155.0, 218.0, 500.0] {
+            let side = shadow_side(sight);
+            let full = side as f32 * SHADOW_PIXEL * 0.5 * SHADOW_FULL;
+            assert!(side.is_multiple_of(2) && side <= SHADOW_SIDE);
+            assert!((sight + SHADOW_MARGIN..sight + SHADOW_MARGIN + 7.0).contains(&full));
+        }
+        assert_eq!(shadow_side(f32::INFINITY), SHADOW_SIDE, "without fog");
+        assert_eq!(shadow_side(5000.0), SHADOW_SIDE);
+    }
+
+    #[test]
     fn a_wind_that_turns_does_not_move_all_clouds() {
         let mut drift = Drift::default();
         drift.go_on(Vec2::new(10.0, 0.0), 1.0, None, 10_000.0);
@@ -927,7 +973,7 @@ mod tests {
         let globals = globals(device);
         let sky = super::super::sky::SkyPass::new(device, &globals);
         let mut encoder = device.create_command_encoder(&Default::default());
-        Clouds::new(device, &mut encoder, &globals, sky.layout())
+        Clouds::new(device, &mut encoder, [&globals, sky.layout()], 4)
     }
 
     #[test]
@@ -959,6 +1005,7 @@ mod tests {
                 light: &calculated,
                 new_light,
                 camera: &camera,
+                sight: 155.0,
                 size: (128, 64),
                 wind: Vec2::X,
                 clock: 5.0,

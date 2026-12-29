@@ -21,9 +21,9 @@ use crate::{
     Cloudscape, Color, CpuTimes, DisplayInfo, EffectLook, EffectPicture, EffectShape, Effects,
     Emitter, FilmFrame, Grass, GrassPatch, GrassPlant, GrassStyle, GrassView, Input, Light,
     LightLevels, Lighting, LocalLight, LocalLightStats, LocalLighting, Mesh, MeshData, ModelError,
-    Night, NightLook, ParticleStyle, Plume, PointLight, PostTimes, Projected, Ray, RenderStats,
-    RibbonPoint, ShadowQuality, Sky, SoundError, Surroundings, SurroundingsStats, Water, Waves,
-    Weather, Wind,
+    Night, NightLook, PartTimes, ParticleStyle, Plume, PointLight, PostTimes, Projected, Ray,
+    RenderStats, RibbonPoint, ShadowQuality, Sky, SoundError, Surroundings, SurroundingsStats,
+    Water, Waves, Weather, Wind,
 };
 
 /// Default for [`Context::set_shadow_radius`].
@@ -272,7 +272,7 @@ impl Context {
         self.renderer.uploads()
     }
 
-    /// Water, clouds and rain need something that is only made when they are first drawn,
+    /// Water, clouds, rain and smoke with a body need something that is only made when they are first drawn,
     /// which takes some tenths of a second altogether. This has it made on threads now, for
     /// whoever will show a landscape in a moment and must not stop for it. `water`: how it
     /// is going to be drawn.
@@ -710,6 +710,27 @@ impl Context {
         self.renderer.set_texture_skip(levels.min(4));
     }
 
+    /// How large the scene is drawn, in percent of each side of the frame: 100, as at
+    /// the start, down to 50. It is made larger afterwards; the UI and screenshots
+    /// always have the size of the frame, and so have all places in pixels here.
+    pub fn set_render_scale(&mut self, percent: u32) {
+        self.renderer.set_scale(percent.clamp(50, 100));
+    }
+
+    /// Samples for each pixel of the scene, which smooth the edges: 1 (steps), 2 or 4,
+    /// as at the start. Another number makes much anew, in the next frame, which takes
+    /// some tenths of a second: something for an options page. Before
+    /// [`make_ahead`](Self::make_ahead) it costs least.
+    pub fn set_samples(&mut self, samples: u32) {
+        self.renderer.set_samples(samples);
+    }
+
+    /// What is used of [`set_samples`](Self::set_samples): 4 if 2 was asked for and
+    /// the graphics card cannot do that.
+    pub fn samples(&self) -> u32 {
+        self.renderer.samples()
+    }
+
     /// Sharpness and range of the shadows; [`ShadowQuality::SINGLE`] at the
     /// start. Stays in effect until changed. Changing the number of cascades or
     /// their resolution allocates new shadow maps, so do not do it every frame.
@@ -822,6 +843,13 @@ impl Context {
 
     pub fn cloudscape(&self) -> Option<Cloudscape> {
         self.scene.cloudscape
+    }
+
+    /// How long the graphics device worked on some parts of one of the last frames, all
+    /// from the same one. Zero without
+    /// [`set_detailed_stats`](Self::set_detailed_stats).
+    pub fn part_times(&self) -> PartTimes {
+        self.renderer.part_times()
     }
 
     /// How long the graphics device calculated clouds in one of the last frames:

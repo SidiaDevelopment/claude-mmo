@@ -64,6 +64,11 @@ fn sun_in_single(world: vec3<f32>, offset: vec3<f32>, lift: f32, soft: bool) -> 
     return mix(light, 1.0, smoothstep(0.8, 1.0, edge));
 }
 
+// Where two cascades change into each other, one that counts for less than this has the
+// simple filter: both with the good one cost twice as much on most of what one sees. It
+// must not count for much when its filter changes, or one would see a line there.
+const MINOR: f32 = 0.35;
+
 fn sun_in_cascades(world: vec3<f32>, offset: vec3<f32>, lift: f32, soft: bool) -> f32 {
     let distance = distance(world, globals.camera_position.xyz);
     let count = i32(globals.cascades.numbers.x);
@@ -83,7 +88,8 @@ fn sun_in_cascades(world: vec3<f32>, offset: vec3<f32>, lift: f32, soft: bool) -
             break;
         }
         let depth = clip.z - lift * size.x * size.y;
-        light += open * (1.0 - next) * filtered(map, clip.xy, depth, soft);
+        let share = open * (1.0 - next);
+        light += share * filtered(map, clip.xy, depth, soft && share > MINOR);
         open *= next;
         if open <= 0.0 {
             break;

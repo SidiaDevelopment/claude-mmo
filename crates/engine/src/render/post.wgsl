@@ -17,6 +17,10 @@ struct Settings {
     flash: vec4<f32>,
 }
 
+// The number is replaced, and with 1 the type of the texture as well; see
+// `reading_scene` in `targets.rs`.
+const SCENE_SAMPLES: i32 = 4;
+
 @group(0) @binding(0) var<uniform> settings: Settings;
 // The scene as it was drawn, with all samples of each pixel.
 @group(0) @binding(1) var scene: texture_multisampled_2d<f32>;
@@ -66,7 +70,7 @@ fn fs_bright(in: Pixel) -> @location(0) vec4<f32> {
         let pixel = min(corner + vec2<i32>(i & 1, i >> 1u), last);
         // One sample of each pixel, another one in each of the four: all of it gets
         // blurred, and reading 16 takes longer than the rest of the bloom.
-        let light = bright_part(textureLoad(scene, pixel, i).rgb);
+        let light = bright_part(textureLoad(scene, pixel, i % SCENE_SAMPLES).rgb);
         let weight = 1.0 / (1.0 + largest(light) * settings.exposure);
         sum += light * weight;
         weights += weight;
@@ -192,10 +196,11 @@ fn fs_finish(in: Pixel) -> @location(0) vec4<f32> {
     if settings.intensity > 0.0 {
         glow = larger(in.uv) * settings.intensity;
     }
+    // With fewer samples they are read more than once, which gives the same average.
     let first = textureLoad(scene, pixel, 0).rgb;
-    let second = textureLoad(scene, pixel, 1).rgb;
-    let third = textureLoad(scene, pixel, 2).rgb;
-    let fourth = textureLoad(scene, pixel, 3).rgb;
+    let second = textureLoad(scene, pixel, 1 % SCENE_SAMPLES).rgb;
+    let third = textureLoad(scene, pixel, 2 % SCENE_SAMPLES).rgb;
+    let fourth = textureLoad(scene, pixel, 3 % SCENE_SAMPLES).rgb;
     let color = shown(first, glow);
     // Everywhere but at edges they are the same.
     if all(first == second) && all(first == third) && all(first == fourth) {

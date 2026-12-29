@@ -58,6 +58,8 @@ pub enum Effect {
     Fog(bool),
     Lightning(Flashes),
     Rain(RainQuality),
+    Samples(u32),
+    RenderScale(u32),
 }
 
 impl Effect {
@@ -86,6 +88,8 @@ impl Effect {
             Self::Fog(on) => effects.fog = on,
             Self::Lightning(flashes) => graphics.scene.lightning = flashes,
             Self::Rain(quality) => graphics.scene.rain = quality,
+            Self::Samples(samples) => graphics.scene.samples = samples,
+            Self::RenderScale(percent) => graphics.scene.render_scale = percent,
         }
     }
 }
@@ -155,6 +159,18 @@ fn effect(name: &str, value: &str) -> Result<Effect> {
         let percent = percent.filter(|n| SceneOptions::NIGHT_BRIGHTNESS.contains(n));
         let percent = percent.with_context(|| format!("{value:?} is not from 0 to 100"))?;
         return Ok(Effect::NightBrightness(percent));
+    }
+    if name == "samples" {
+        let samples = value.parse().ok();
+        let samples = samples.filter(|n| SceneOptions::SAMPLES.contains(n));
+        let samples = samples.with_context(|| format!("{value:?} is not 1, 2 or 4"))?;
+        return Ok(Effect::Samples(samples));
+    }
+    if name == "render_scale" {
+        let percent = value.parse().ok();
+        let percent = percent.filter(|n| SceneOptions::RENDER_SCALE.contains(n));
+        let percent = percent.with_context(|| format!("{value:?} is not from 50 to 100"))?;
+        return Ok(Effect::RenderScale(percent));
     }
     if name == "light_shadows" {
         let count = value.parse().ok();
@@ -1534,6 +1550,8 @@ mod tests {
             ("time hour 25", "from 0 to 24"),
             ("effect night_brightness 101", "from 0 to 100"),
             ("effect view_distance 80", "near, normal or far"),
+            ("effect samples 3", "1, 2 or 4"),
+            ("effect render_scale 40", "from 50 to 100"),
             ("effect lighting off", "low, medium or high"),
             ("effect water deep", "off, low, medium or high"),
             ("stand_still_at noon", "number"),
@@ -1613,6 +1631,8 @@ mod tests {
             ("glow", "off"),
             ("particles", "off"),
             ("smoke_lights", "on"),
+            ("samples", "1"),
+            ("render_scale", "75"),
         ] {
             effect(name, value).unwrap().apply(&mut graphics);
         }
@@ -1623,6 +1643,8 @@ mod tests {
             glow: false,
             particles: false,
             smoke_lights: true,
+            samples: 1,
+            render_scale: 75,
             ..SceneOptions::default()
         };
         assert_eq!(graphics.scene, old);

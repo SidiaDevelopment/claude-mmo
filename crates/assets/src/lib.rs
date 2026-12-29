@@ -26,7 +26,7 @@ mod testing;
 mod watch;
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -204,6 +204,34 @@ impl Assets {
             reader.uses(path);
             Ok(model)
         })
+    }
+
+    /// The same for a model without a skeleton.
+    pub fn model_made(&self, path: &str, model: Mesh) -> Result<Handle<Mesh>, ModelError> {
+        self.0.models.get(path, self.reader(), |reader| {
+            reader.uses(path);
+            Ok(model)
+        })
+    }
+
+    /// A model without a skeleton that somebody uses already. Loads nothing.
+    pub fn model_there(&self, path: &str) -> Option<Handle<Mesh>> {
+        self.0.models.there(path)
+    }
+
+    /// The same for one with a skeleton.
+    pub fn animated_there(&self, path: &str) -> Option<Handle<AnimatedModel>> {
+        self.0.animated.there(path)
+    }
+
+    /// The paths of the models that are in use, without and with a skeleton: a thread
+    /// that makes models for this manager can leave these out.
+    pub fn models_there(&self) -> (HashSet<String>, HashSet<String>) {
+        let paths = |used: Vec<(String, usize)>| used.into_iter().map(|(path, _)| path).collect();
+        (
+            paths(self.0.models.in_use()),
+            paths(self.0.animated.in_use()),
+        )
     }
 
     /// Writes one file of the assets over another, as a tool would that makes

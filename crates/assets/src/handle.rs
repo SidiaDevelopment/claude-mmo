@@ -64,6 +64,12 @@ impl<T> Default for Shelf<T> {
 }
 
 impl<T> Shelf<T> {
+    /// The handle of a path if somebody has one. Loads nothing.
+    pub fn there(&self, path: &str) -> Option<Handle<T>> {
+        let known = self.known.borrow();
+        known.get(path).and_then(Weak::upgrade).map(Handle)
+    }
+
     /// The handle of a path. `load` is only called if nobody has one.
     pub fn get<E>(
         &self,
@@ -158,8 +164,13 @@ mod tests {
         drop(again);
         assert!(shelf.in_use().is_empty() && files.in_use().is_empty());
         // Nobody has it any more: it is read again.
-        let _barrel = ask("models/barrel.glb").unwrap();
+        assert!(shelf.there("models/barrel.glb").is_none());
+        let barrel = ask("models/barrel.glb").unwrap();
         assert_eq!(loads.get(), 2);
+        // Asking whether it is there loads nothing, and gives a handle as any other.
+        let there = shelf.there("models/barrel.glb").unwrap();
+        assert_eq!((loads.get(), barrel.users()), (2, 2));
+        assert_eq!(there.get(), barrel.get());
     }
 
     #[test]

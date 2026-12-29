@@ -12,9 +12,10 @@ use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
 
+use super::batch::Frustum;
 use super::sky::SkyPass;
 use super::stats::{texture_bytes, PassStats};
-use super::targets::{Targets, DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
+use super::targets::{reading_scene, Targets, DEPTH_FORMAT, SCENE_FORMAT};
 use crate::effects::{EffectDraw, EffectGeometry, EffectList, EffectVertex, LookData};
 use crate::Camera;
 
@@ -54,12 +55,12 @@ pub(super) struct EffectPass {
     /// Everything but the pictures is the same in all of them. Those of the
     /// last frame are kept.
     groups: HashMap<Pictures, wgpu::BindGroup>,
-    /// The size of the targets that the groups read.
-    size: (u32, u32),
+    /// The number of the targets that the groups and the copy read.
+    targets: u64,
     copy: Option<SceneCopy>,
 }
 
-/// The scene before the pass, for one size of the frame.
+/// The scene before the pass, for one set of targets.
 struct SceneCopy {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
@@ -68,12 +69,14 @@ struct SceneCopy {
 }
 
 impl EffectPass {
+    /// `samples`: of the scene.
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         globals: &wgpu::BindGroupLayout,
         arriving: &wgpu::BindGroupLayout,
         sky: &SkyPass,
+        samples: u32,
     ) -> Self {
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
@@ -96,7 +99,7 @@ impl EffectPass {
             label: Some("effects"),
             entries: &[
                 entry(0, buffer(wgpu::BufferBindingType::Uniform)),
-                entry(1, texture(wgpu::TextureSampleType::Depth, true)),
+                entry(1, texture(wgpu::TextureSampleType::Depth, samples > 1)),
                 entry(
                     2,
                     buffer(wgpu::BufferBindingType::Storage { read_only: true }),
@@ -112,15 +115,15 @@ impl EffectPass {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("effects"),
-            source: wgpu::ShaderSource::Wgsl(
+            source: wgpu::ShaderSource::Wgsl(reading_scene(
                 concat!(
                     include_str!("tone.wgsl"),
                     include_str!("common.wgsl"),
                     include_str!("sky.wgsl"),
                     include_str!("effects.wgsl")
-                )
-                .into(),
-            ),
+                ),
+                samples,
+            )),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("effects"),
@@ -156,7 +159,7 @@ impl EffectPass {
                     bias: Default::default(),
                 }),
                 multisample: wgpu::MultisampleState {
-                    count: SAMPLES,
+                    count: samples,
                     ..Default::default()
                 },
                 fragment: Some(wgpu::FragmentState {
@@ -186,18 +189,24 @@ impl EffectPass {
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ..entry(
                         1,
-                        texture(wgpu::TextureSampleType::Float { filterable: false }, true),
+                        texture(
+                            wgpu::TextureSampleType::Float { filterable: false },
+                            samples > 1,
+                        ),
                     )
                 },
                 wgpu::BindGroupLayoutEntry {
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ..entry(2, texture(wgpu::TextureSampleType::Depth, true))
+                    ..entry(2, texture(wgpu::TextureSampleType::Depth, samples > 1))
                 },
             ],
         });
         let copy_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("copy for effects"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("effect_copy.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(reading_scene(
+                include_str!("effect_copy.wgsl"),
+                samples,
+            )),
         });
         let copy_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("copy for effects"),
@@ -284,7 +293,7 @@ impl EffectPass {
             geometry: EffectGeometry::default(),
             pictures: Vec::new(),
             groups: HashMap::new(),
-            size: (0, 0),
+            targets: 0,
             copy: None,
         }
     }
@@ -308,22 +317,24 @@ impl EffectPass {
         queue: &wgpu::Queue,
         list: &EffectList,
         camera: &Camera,
+        frustum: &Frustum,
         targets: &Targets,
     ) -> PassStats {
-        if list.is_empty() {
-            self.geometry.draws.clear();
+        // What is out of view is not made, and causes no copy of the scene.
+        let seen = |middle, sides: &[_]| frustum.touches_box(middle, sides);
+        list.build(camera, seen, &mut self.geometry);
+        let geometry = &self.geometry;
+        if geometry.draws.is_empty() {
             // Nothing is shown any more: the pictures can go.
             self.groups.clear();
             return PassStats::default();
         }
-        list.build(camera, &mut self.geometry);
-        let geometry = &self.geometry;
-        if geometry.draws.is_empty() {
-            return PassStats::default();
-        }
 
-        let mut new_groups = targets.size() != self.size;
-        self.size = targets.size();
+        let mut new_groups = targets.id() != self.targets;
+        if new_groups {
+            self.targets = targets.id();
+            self.copy = None;
+        }
         let upload = |buffer: &mut Option<wgpu::Buffer>, bytes: &[u8], label, usage| {
             let needed = bytes.len() as u64;
             if buffer.as_ref().is_none_or(|b| b.size() < needed) {
@@ -367,8 +378,7 @@ impl EffectPass {
         queue.write_buffer(&self.settings, 0, bytemuck::bytes_of(&settings));
 
         let bends = geometry.draws.iter().any(|draw| draw.distorts);
-        let fits = |copy: &SceneCopy| (copy.texture.width(), copy.texture.height()) == size;
-        if bends && !self.copy.as_ref().is_some_and(fits) {
+        if bends && self.copy.is_none() {
             self.copy = Some(self.new_copy(device, targets));
             new_groups = true;
         }

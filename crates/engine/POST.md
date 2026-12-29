@@ -1,7 +1,7 @@
 # Bright light, bloom and tone mapping
 
 The scene is drawn as linear light in 16-bit floating point numbers, with 4
-samples for each pixel, and can be brighter than white. A last pass turns it into
+samples for each pixel (or fewer, see [below](#fewer-pixels-and-samples)), and can be brighter than white. A last pass turns it into
 the picture: bloom, then exposure and tone mapping for each sample, then the
 average of the samples. The UI is drawn on top of that, so nothing of this
 touches it.
@@ -45,6 +45,25 @@ them in the dark: `ctx.set_night_look(NightLook::default())` is what is set at t
 start, `NightLook::NONE` switches it off. It comes in with dusk. What a lamp lights
 is brighter than `below` and keeps its colours. Without a `Night` it does nothing.
 
+## Fewer pixels and samples
+
+```rust
+ctx.set_samples(4);         // 1, 2 or 4 for each pixel; 4 as at the start
+ctx.set_render_scale(100);  // 50 to 100 percent of each side of the frame
+```
+
+- **Samples** smooth the edges of triangles, and of holes in leaves and fences. With 1
+  both have steps: nothing else in the engine smooths edges. Not every graphics card can
+  do 2; it gets 4 then, and `ctx.samples()` says so. A change makes pipelines, water, rain
+  and clouds anew, once, in the next frame that needs them.
+- **Scale**: the scene and everything that is calculated for its pixels (ambient
+  occlusion, clouds, the copies for water, bloom) get smaller; levels of detail and grass
+  are chosen for that size as well. After the tone mapping the picture is made as large as
+  the frame (`upscale.wgsl`): sharper than a bilinear filter, but never brighter or darker
+  than the four pixels around. The UI, screenshots, films and everything the game gives or
+  gets in pixels (`viewport`, `world_to_screen`) keep the size of the frame. At 100 there
+  is no such pass.
+
 ## Cost
 
 `Context::post_times()` has the time of particles, bloom and the final pass. All
@@ -78,3 +97,12 @@ RTX 3090, other programs running, short samples, so only roughly:
   `SkyPass::nothing`.
 - The picture of the scene is only averaged in the final pass (`post.wgsl`). A
   pass in between can read `Targets::color_msaa`, or blend into it.
+- `Targets::size` is the size of the scene, not of the frame, and `Targets::samples` can be
+  1. The textures are then of another type: write the shader for several samples, give it to
+  `reading_scene` (`targets.rs`), and say `multisampled: samples > 1` in the layout. A
+  shader that reads more than the first sample has `const SCENE_SAMPLES: i32 = 4;`, whose
+  number is replaced.
+- Whatever keeps a bind group that reads the scene compares `Targets::id` and not the size:
+  a size comes back, with other textures.
+- What is drawn into the scene is made for a number of samples: add it to
+  `MeshPass::set_samples`.

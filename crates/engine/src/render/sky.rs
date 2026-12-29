@@ -9,7 +9,7 @@ use wgpu::util::DeviceExt;
 
 use super::ahead::Ahead;
 use super::clouds::{CloudInput, Clouds, ShadowPlace};
-use super::gpu_timer::GpuTimer;
+use super::gpu_timer::{GpuTimer, Pass};
 use super::stats::texture_bytes;
 use super::targets::{DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
 use super::water::WaterModel;
@@ -84,6 +84,8 @@ pub(super) struct SkyPass {
     /// from a pipeline that has them; everything in it would be 0.
     nothing: wgpu::BindGroup,
     draw: wgpu::RenderPipeline,
+    /// Of the scene that it is drawn into.
+    samples: u32,
     fill_cube: wgpu::RenderPipeline,
     air: Option<Air>,
     /// What is being calculated for a sun that moves.
@@ -315,7 +317,9 @@ impl SkyPass {
                 device,
                 [globals, &no_entries, &no_entries, &bindings.layout],
                 false,
+                SAMPLES,
             ),
+            samples: SAMPLES,
             fill_cube: cube_pipeline(device, &bindings.layout),
             bindings,
             clouds: None,
@@ -334,6 +338,25 @@ impl SkyPass {
             to_sun: Vec3::Y,
             on: false,
         }
+    }
+
+    /// For another number of samples in the scene. `globals`: layout of group 0. The
+    /// clouds begin anew.
+    pub fn set_samples(
+        &mut self,
+        device: &wgpu::Device,
+        globals: &wgpu::BindGroupLayout,
+        samples: u32,
+    ) {
+        let no_entries = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nothing"),
+            entries: &[],
+        });
+        let groups = [globals, &no_entries, &no_entries, &self.bindings.layout];
+        self.draw = draw_pipeline(device, groups, false, samples);
+        self.samples = samples;
+        self.clouds = None;
+        self.clouds_ahead = Ahead::default();
     }
 
     /// Of group 3 in the shaders.
@@ -396,6 +419,7 @@ impl SkyPass {
         lights: bool,
         levels: &LightLevels,
         clock: f64,
+        timer: &GpuTimer,
     ) {
         let was_on = std::mem::replace(&mut self.on, sky.is_some());
         let Some(sky) = sky else {
@@ -438,7 +462,7 @@ impl SkyPass {
                 },
                 self.picture.size(),
             );
-            self.record_cube(encoder);
+            self.record_cube(encoder, timer);
         }
     }
 
@@ -458,11 +482,12 @@ impl SkyPass {
         }
         let (device, queue) = (device.clone(), queue.clone());
         let (globals, sky) = (globals.clone(), self.bindings.layout.clone());
+        let samples = self.samples;
         self.clouds_ahead.begin(move || {
             let label = Some("clouds ahead");
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label });
-            let clouds = Clouds::new(&device, &mut encoder, &globals, &sky);
+            let clouds = Clouds::new(&device, &mut encoder, [&globals, &sky], samples);
             queue.submit([encoder.finish()]);
             clouds
         });
@@ -496,7 +521,8 @@ impl SkyPass {
             return;
         };
         let clouds = self.clouds.get_or_insert_with(|| {
-            let make = || Clouds::new(device, encoder, globals.0, &self.bindings.layout);
+            let layouts = [globals.0, &self.bindings.layout];
+            let make = || Clouds::new(device, encoder, layouts, self.samples);
             let clouds = self.clouds_ahead.take_or(make);
             self.bindings.cloud_shadow = Some(clouds.shadow().clone());
             self.bind_group = self.bindings.group(device, &self.cube, true);
@@ -511,6 +537,10 @@ impl SkyPass {
             light,
             new_light: self.jumped || scene.fresh_clouds,
             camera: &scene.camera,
+            sight: match scene.effects.fog {
+                true => scene.atmosphere.fog_end,
+                false => f32::INFINITY,
+            },
             size,
             wind: scene.grass.wind.direction,
             clock: scene.grass.clock,
@@ -579,8 +609,15 @@ impl SkyPass {
         }
     }
 
-    fn record_cube(&self, encoder: &mut wgpu::CommandEncoder) {
+    fn record_cube(&self, encoder: &mut wgpu::CommandEncoder, timer: &GpuTimer) {
+        let (mut begin, mut end) = timer.span(Pass::SkyCube);
+        let last = self.cube_views.len() - 1;
         for (i, view) in (0..).zip(&self.cube_views) {
+            let times = match i as usize {
+                0 => begin.take(),
+                i if i == last => end.take(),
+                _ => None,
+            };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("sky cube"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -592,6 +629,7 @@ impl SkyPass {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
+                timestamp_writes: times,
                 ..Default::default()
             });
             pass.set_pipeline(&self.fill_cube);
@@ -742,14 +780,16 @@ fn halved(pixels: &[[u8; 2]], side: usize) -> Vec<[u8; 2]> {
 pub(super) fn volume_pipeline(
     device: &wgpu::Device,
     groups: [&wgpu::BindGroupLayout; 4],
+    samples: u32,
 ) -> wgpu::RenderPipeline {
-    draw_pipeline(device, groups, true)
+    draw_pipeline(device, groups, true, samples)
 }
 
 fn draw_pipeline(
     device: &wgpu::Device,
     groups: [&wgpu::BindGroupLayout; 4],
     volume: bool,
+    samples: u32,
 ) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("sky"),
@@ -790,7 +830,7 @@ fn draw_pipeline(
             bias: Default::default(),
         }),
         multisample: wgpu::MultisampleState {
-            count: SAMPLES,
+            count: samples,
             ..Default::default()
         },
         fragment: Some(wgpu::FragmentState {

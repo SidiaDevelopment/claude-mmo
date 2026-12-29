@@ -5,12 +5,15 @@
 //! a pixel can only be averaged after the tone mapping. Bloom needs a chain of
 //! pictures, each half the size of the one before: the bright light gets
 //! smaller step by step and is then added up again on the way back.
+//!
+//! A scene that is smaller than the frame becomes a picture of its own size, which a
+//! last pass (`upscale.wgsl`) makes larger. The UI comes after that.
 
 use bytemuck::{Pod, Zeroable};
 
 use super::gpu_timer::{GpuTimer, Pass};
 use super::stats::texture_bytes;
-use super::targets::{Targets, FRAME_SRGB_FORMAT, SCENE_FORMAT};
+use super::targets::{reading_scene, Targets, FRAME_FORMAT, FRAME_SRGB_FORMAT, SCENE_FORMAT};
 use crate::{Atmosphere, Bloom, Effects};
 
 /// Height of the smallest picture of the chain, at least.
@@ -47,15 +50,25 @@ pub(super) struct Post {
     finish: wgpu::RenderPipeline,
     /// Read in place of a picture of the chain where there is none.
     nothing: wgpu::TextureView,
-    /// To read only the scene, which has this size.
-    scene_input: Option<((u32, u32), wgpu::BindGroup)>,
+    /// To read only the scene of the targets with this number.
+    scene_input: Option<(u64, wgpu::BindGroup)>,
     /// Empty while there is no bloom.
     chain: Vec<Level>,
     chain_bytes: u64,
+    /// Once the scene was smaller than the frame.
+    upscale: Option<Upscale>,
+}
+
+/// Makes the picture of a smaller scene as large as the frame.
+struct Upscale {
+    pipeline: wgpu::RenderPipeline,
+    /// With the number of the targets that it reads.
+    input: Option<(u64, wgpu::BindGroup)>,
 }
 
 impl Post {
-    pub fn new(device: &wgpu::Device) -> Self {
+    /// `samples`: of the scene.
+    pub fn new(device: &wgpu::Device, samples: u32) -> Self {
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -78,7 +91,7 @@ impl Post {
                         min_binding_size: None,
                     },
                 ),
-                entry(1, texture(false, true)),
+                entry(1, texture(false, samples > 1)),
                 entry(2, texture(true, false)),
                 entry(
                     3,
@@ -88,9 +101,10 @@ impl Post {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("post"),
-            source: wgpu::ShaderSource::Wgsl(
-                concat!(include_str!("tone.wgsl"), include_str!("post.wgsl")).into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl(reading_scene(
+                concat!(include_str!("tone.wgsl"), include_str!("post.wgsl")),
+                samples,
+            )),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("post"),
@@ -157,6 +171,7 @@ impl Post {
             scene_input: None,
             chain: Vec::new(),
             chain_bytes: 0,
+            upscale: None,
             layout,
         }
     }
@@ -203,17 +218,20 @@ impl Post {
 
     /// Creates or frees what depends on the size and on whether there is bloom.
     fn prepare(&mut self, device: &wgpu::Device, targets: &Targets, bloom: bool) {
-        let size = targets.size();
-        // Every other size comes with other targets.
-        if self.scene_input.as_ref().is_none_or(|(s, _)| *s != size) {
-            self.scene_input = Some((size, self.input(device, targets, &self.nothing)));
+        let id = targets.id();
+        if self
+            .scene_input
+            .as_ref()
+            .is_none_or(|(known, _)| *known != id)
+        {
+            self.scene_input = Some((id, self.input(device, targets, &self.nothing)));
             self.chain.clear();
         }
         if !bloom {
             self.chain.clear();
         }
         if bloom && self.chain.is_empty() {
-            let textures: Vec<_> = chain_sizes(size)
+            let textures: Vec<_> = chain_sizes(targets.size())
                 .into_iter()
                 .map(|size| picture(device, "bloom", size))
                 .collect();
@@ -231,6 +249,10 @@ impl Post {
         }
         if self.chain.is_empty() {
             self.chain_bytes = 0;
+        }
+        if let Some((_, small)) = targets.small() {
+            let upscale = self.upscale.get_or_insert_with(|| Upscale::new(device));
+            upscale.ensure_input(device, id, small, &self.sampler);
         }
     }
 
@@ -317,9 +339,115 @@ impl Post {
             }
         }
         let input = self.chain.first().map_or(scene_input, |level| &level.input);
-        let output = targets.frame_srgb_view();
-        let timestamps = timer.writes(Pass::Finish);
-        draw("finish", &self.finish, input, output, None, timestamps);
+        let upscale = self.upscale.as_ref().and_then(|upscale| {
+            let (small, _) = targets.small()?;
+            Some((small, &upscale.pipeline, &upscale.input.as_ref()?.1))
+        });
+        let Some((small, pipeline, small_input)) = upscale else {
+            let output = targets.frame_srgb_view();
+            let timestamps = timer.writes(Pass::Finish);
+            draw("finish", &self.finish, input, output, None, timestamps);
+            return;
+        };
+        let (begin, end) = timer.span(Pass::Finish);
+        draw("finish", &self.finish, input, small, None, begin);
+        let output = targets.frame_view();
+        draw("upscale", pipeline, small_input, output, None, end);
+    }
+}
+
+impl Upscale {
+    fn new(device: &wgpu::Device) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("upscale"),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("cloud_sharp.wgsl"),
+                    include_str!("upscale.wgsl")
+                )
+                .into(),
+            ),
+        });
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty,
+            count: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("upscale"),
+            entries: &[
+                entry(
+                    0,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    1,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                ),
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("upscale"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("upscale"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_upscale"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_upscale"),
+                compilation_options: Default::default(),
+                targets: &[Some(FRAME_FORMAT.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        Self {
+            pipeline,
+            input: None,
+        }
+    }
+
+    fn ensure_input(
+        &mut self,
+        device: &wgpu::Device,
+        id: u64,
+        small: &wgpu::TextureView,
+        sampler: &wgpu::Sampler,
+    ) {
+        if self.input.as_ref().is_some_and(|(known, _)| *known == id) {
+            return;
+        }
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("upscale"),
+            layout: &self.pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(small),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+            ],
+        });
+        self.input = Some((id, group));
     }
 }
 
@@ -369,7 +497,7 @@ mod tests {
     #[test]
     fn bloom_has_textures_only_while_it_is_on() {
         let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
-        let mut post = Post::new(&device);
+        let mut post = Post::new(&device, 4);
         let timer = GpuTimer::new(&device, &queue);
         let mut record = |targets: &Targets, bloom| {
             let mut encoder = device.create_command_encoder(&Default::default());
@@ -400,5 +528,34 @@ mod tests {
         let other = Targets::new(&device, (64, 64));
         assert_eq!(record(&other, bloom), (2, (32 * 32 + 16 * 16) * 8));
         assert_eq!(record(&other, None), (0, 0));
+        // A smaller scene, which is made larger at the end, and with it the bloom.
+        let mut smaller = Targets::new(&device, (128, 64));
+        smaller.ensure(&device, (128, 64), 50, 4);
+        assert_eq!(record(&smaller, bloom), (2, (32 * 16 + 16 * 8) * 8));
+        smaller.ensure(&device, (128, 64), 100, 4);
+        assert_eq!(record(&smaller, None), (0, 0));
+    }
+
+    /// Its shader has other types then.
+    #[test]
+    fn a_single_sample_is_enough() {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let mut post = Post::new(&device, 1);
+        let mut targets = Targets::new(&device, (64, 64));
+        targets.ensure(&device, (64, 64), 100, 1);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        post.record(
+            &device,
+            &queue,
+            &mut encoder,
+            &targets,
+            (&Effects::ALL, &Atmosphere::default()),
+            Some(Bloom::default()),
+            [0.0; 3],
+            [0.0; 4],
+            &GpuTimer::new(&device, &queue),
+        );
+        queue.submit([encoder.finish()]);
+        assert_eq!(post.textures().0, 2);
     }
 }

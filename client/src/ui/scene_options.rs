@@ -22,6 +22,41 @@ pub fn scrolling(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
 }
 
 pub fn show(ui: &mut Ui, options: &mut SceneOptions) {
+    theme::caption(ui, "Resolution of the scene");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().button_padding.x = 13.0;
+        // Buttons: each size needs other pictures, which a slider would make all the time.
+        for percent in SceneOptions::RENDER_SCALE.step_by(10) {
+            let button = Button::new(format!("{percent} %"));
+            let button = button.selected(percent == options.render_scale);
+            if ui.add(button).clicked() {
+                options.render_scale = percent;
+            }
+        }
+    });
+    theme::note(
+        ui,
+        "Of the width and height of the window. Less is faster and softer; texts and windows stay sharp.",
+    );
+    theme::caption(ui, "Smooth edges");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().button_padding.x = 13.0;
+        for samples in SceneOptions::SAMPLES {
+            let name = if samples == 1 {
+                "Off".into()
+            } else {
+                format!("{samples}x")
+            };
+            let button = Button::new(name).selected(samples == options.samples);
+            if ui.add(button).clicked() {
+                options.samples = samples;
+            }
+        }
+    });
+    theme::note(
+        ui,
+        "Off is fastest, but edges have steps. A graphics card that cannot do 2x uses 4x. A change takes a moment.",
+    );
     theme::caption(ui, "View distance");
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().button_padding.x = 13.0;

@@ -294,6 +294,7 @@ impl EffectList {
         self.points.clear();
     }
 
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
@@ -317,8 +318,15 @@ impl EffectList {
     }
 
     /// The corners of everything, for this camera: some shapes turn to it. What
-    /// is far comes first.
-    pub fn build(&self, camera: &Camera, out: &mut EffectGeometry) {
+    /// is far comes first. `seen` decides about a box around each thing, given by
+    /// its middle and the ways to its sides; of what it does not want nothing is
+    /// made.
+    pub fn build(
+        &self,
+        camera: &Camera,
+        seen: impl Fn(Vec3, &[Vec3]) -> bool,
+        out: &mut EffectGeometry,
+    ) {
         out.clear();
         let eye = Eye::of(camera);
         let depth = |(kind, _): &(Kind, EffectLook)| {
@@ -333,8 +341,22 @@ impl EffectList {
             };
             (middle - eye.position).dot(eye.forward)
         };
-        let mut order: Vec<(f32, &(Kind, EffectLook))> =
-            self.items.iter().map(|item| (depth(item), item)).collect();
+        let in_view = |(kind, _): &&(Kind, EffectLook)| match kind {
+            Kind::Shape(shape, place) => {
+                let (middle, sides) = shape_box(*shape, place, &eye);
+                seen(middle, &sides)
+            }
+            Kind::Ribbon(points) => {
+                let (middle, sides) = ribbon_box(&self.points[points.clone()]);
+                seen(middle, &sides)
+            }
+        };
+        let mut order: Vec<(f32, &(Kind, EffectLook))> = self
+            .items
+            .iter()
+            .filter(in_view)
+            .map(|item| (depth(item), item))
+            .collect();
         // Stable, so that what is equally far does not change places.
         order.sort_by(|a, b| b.0.total_cmp(&a.0));
         for (depth, (kind, look)) in order {
@@ -435,6 +457,54 @@ impl Eye {
             up: right.cross(forward),
         }
     }
+}
+
+/// A box around all corners that [`shape_corners`] makes, in the world: its middle
+/// and the ways from there to its sides. The shader moves none of them.
+fn shape_box(shape: EffectShape, place: &Mat4, eye: &Eye) -> (Vec3, [Vec3; 4]) {
+    let turn = Mat3::from_mat4(*place);
+    let (x, y, z, none) = (turn.x_axis, turn.y_axis, turn.z_axis, Vec3::ZERO);
+    let origin = place.w_axis.truncate();
+    let half_up = origin + y * 0.5;
+    match shape {
+        EffectShape::Quad | EffectShape::Ring { .. } => (origin, [x, z, none, none]),
+        // Of a decal the corners are elsewhere, but it is seen only on what is
+        // inside its box.
+        EffectShape::Sphere | EffectShape::Decal => (origin, [x, y, z, none]),
+        EffectShape::Dome => (half_up, [x, y * 0.5, z, none]),
+        EffectShape::Tube { top } => {
+            let wide = if top.is_finite() {
+                top.clamp(1.0, 1000.0)
+            } else {
+                1.0
+            };
+            (half_up, [x * wide, y * 0.5, z * wide, none])
+        }
+        EffectShape::Billboard => {
+            let seen = |v: Vec3| eye.right * v.x + eye.up * v.y - eye.forward * v.z;
+            (origin, [seen(x), seen(y), none, none])
+        }
+        EffectShape::Beam => {
+            // It turns to the camera: as wide to every side.
+            let half = x.length();
+            let [a, b, c] = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| axis * half);
+            (half_up, [y * 0.5, a, b, c])
+        }
+    }
+}
+
+/// The same for a ribbon. The curve between its points swings out beyond them, at
+/// most by half of how far they are apart along each axis (an eighth, and more at
+/// the ends, where [`smooth_ribbon`] makes up a point outside of them).
+fn ribbon_box(points: &[RibbonPoint]) -> (Vec3, [Vec3; 3]) {
+    let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
+    for point in points {
+        low = low.min(point.a).min(point.b);
+        high = high.max(point.a).max(point.b);
+    }
+    let size = high - low;
+    let sides = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| axis * size);
+    ((low + high) * 0.5, sides)
 }
 
 /// Adds the corners of a shape. Returns what is true of it: `ROUND` and which
@@ -676,7 +746,7 @@ mod tests {
 
     fn built(list: &EffectList) -> EffectGeometry {
         let mut geometry = EffectGeometry::default();
-        list.build(&camera(), &mut geometry);
+        list.build(&camera(), |_, _| true, &mut geometry);
         geometry
     }
 
@@ -768,6 +838,89 @@ mod tests {
             let expected = (local / Vec3::new(4.0, 0.5, 4.0)).normalize();
             assert!(vertex.normal.distance(expected) < 1e-3);
         }
+    }
+
+    /// Whether a place is in a box that has its sides along these ways, as far as
+    /// some directions can tell.
+    fn holds((middle, sides): (Vec3, &[Vec3]), place: Vec3) -> bool {
+        let steps = || [-1.0, -0.5, 0.0, 0.5, 1.0].into_iter();
+        steps().all(|x| {
+            steps().all(|y| {
+                steps().all(|z| {
+                    let way = Vec3::new(x, y, z);
+                    let reach: f32 = sides.iter().map(|side| side.dot(way).abs()).sum();
+                    (place - middle).dot(way) <= reach + 1e-3
+                })
+            })
+        })
+    }
+
+    #[test]
+    fn the_box_that_is_tested_holds_every_corner() {
+        let eye = Eye::of(&camera());
+        let place = Mat4::from_scale_rotation_translation(
+            Vec3::new(3.0, 5.0, -1.5),
+            glam::Quat::from_rotation_z(0.8) * glam::Quat::from_rotation_x(2.0),
+            Vec3::new(4.0, 1.0, -7.0),
+        );
+        for shape in SHAPES.into_iter().chain([
+            EffectShape::Tube { top: 4.0 },
+            EffectShape::Tube { top: f32::NAN },
+        ]) {
+            let (middle, sides) = shape_box(shape, &place, &eye);
+            for vertex in one(shape, place).vertices {
+                assert!(holds((middle, &sides), vertex.position), "{shape:?}");
+            }
+        }
+        // Sharp turns, where the curve swings out the most, and a short one.
+        let edge = |x: f32, y: f32| RibbonPoint {
+            a: Vec3::new(x, y, 0.0),
+            b: Vec3::new(x, y, 1.0),
+            along: 0.0,
+        };
+        let turns = [(0.0, 0.0), (9.0, 1.0), (9.5, -8.0), (0.0, 0.5), (0.1, 7.0)];
+        let points = turns.map(|(x, y)| edge(x, y));
+        for points in [&points[..], &points[..3], &points[1..4], &points[..2]] {
+            let (middle, sides) = ribbon_box(points);
+            for edge in smooth_ribbon(points) {
+                assert!(holds((middle, &sides), edge.a) && holds((middle, &sides), edge.b));
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_is_made_of_what_is_out_of_view() {
+        use crate::render::Frustum;
+        let camera = camera();
+        let frustum = Frustum::new(camera.view_projection(16.0 / 9.0));
+        let bending = EffectLook {
+            distort: 0.5,
+            ..EffectLook::default()
+        };
+        let mut list = EffectList::default();
+        let shapes = SHAPES.into_iter().chain([EffectShape::Decal]);
+        for shape in shapes.clone() {
+            // Behind the camera and beside the view.
+            for at in [Vec3::Z * 40.0, Vec3::X * 60.0] {
+                list.add(shape, Mat4::from_translation(at), &bending);
+            }
+        }
+        let behind = [0.0, 1.0].map(|x| RibbonPoint {
+            a: Vec3::new(x, 0.0, 30.0),
+            b: Vec3::new(x, 1.0, 30.0),
+            along: x,
+        });
+        list.add_ribbon(&behind, &bending);
+        let mut geometry = EffectGeometry::default();
+        let seen = |middle, sides: &[Vec3]| frustum.touches_box(middle, sides);
+        list.build(&camera, seen, &mut geometry);
+        assert!(geometry.draws.is_empty() && geometry.vertices.is_empty());
+        for shape in shapes.clone() {
+            list.add(shape, Mat4::IDENTITY, &bending);
+        }
+        list.build(&camera, seen, &mut geometry);
+        assert_eq!(geometry.draws.len(), shapes.count());
+        assert_eq!(geometry.looks.len(), geometry.draws.len());
     }
 
     #[test]
@@ -1051,7 +1204,7 @@ mod tests {
         let mut list = EffectList::default();
         list.add(EffectShape::Decal, place, &EffectLook::default());
         let mut geometry = EffectGeometry::default();
-        list.build(&camera, &mut geometry);
+        list.build(&camera, |_, _| true, &mut geometry);
         assert_eq!(geometry.looks[0].kind[3], DECAL as f32);
         // The middle of the box is the middle of its own space, a corner is at 1.
         let rows = geometry.looks[0].decal;
@@ -1072,7 +1225,7 @@ mod tests {
             target: Vec3::new(0.0, 0.2, -11.0),
             ..Camera::default()
         };
-        list.build(&within, &mut geometry);
+        list.build(&within, |_, _| true, &mut geometry);
         let widest = geometry.vertices.iter().map(|v| v.position.x.abs());
         assert!(widest.fold(0.0, f32::max) > close * 10.0);
         // Behind the camera there is nothing of it.
@@ -1081,7 +1234,7 @@ mod tests {
             target: Vec3::Z,
             ..Camera::default()
         };
-        list.build(&away, &mut geometry);
+        list.build(&away, |_, _| true, &mut geometry);
         assert!(geometry.vertices.is_empty());
     }
 }

@@ -54,8 +54,9 @@ it is, and `Loading::progress` reads that.
 |---|---|
 | start | sounds of the interface and of fights, the effects (`assets/vfx`), nothing else. The window shows the intro (`client/src/view/intro.rs`: the name of the game, at least 2.6 s, until the map behind the forms is there but for 5.6 s at most; nothing skips it), then the login form. If the map is still missing then, the form is over a picture of the town from the last run (`backdrop.png` in the folder of the import), or over a dark background |
 | behind the forms | the scenery of the start map and the props all maps share, on a thread that shares its work with all processor cores. When it is there it takes the place of the picture in 0.8 s |
-| a map is entered | its scenery (on a thread, behind the loading screen with the name of the map), then the models of who lives there: the player, the monsters of its spawners, its NPCs, its townsfolk, the weapons these and the player hold; on the first map also the sounds of place, sea and weather |
-| somebody comes into view | a weapon that another player holds, a monster or NPC that the map did not announce (`Models::need`, every frame) |
+| a map is entered | behind the loading screen with the name of the map: its scenery on one thread, and on another (`Ahead` in `client.rs`) what one collides with and the models of who lives there: the player, the monsters of its spawners, its NPCs, its townsfolk, the weapons these and the player hold; on the first map also the sounds of place, sea and weather |
+| somebody comes into view | a weapon that another player holds, a monster or NPC that the map did not announce (`Models::need`, every frame). A thread makes it; until then the weapon is missing, and the monster or NPC is not drawn |
+| an effect is first heard | its sound, on a thread. One that is there more than 0.15 s late is not played for what happened then |
 | a map is left | its scenery, unless the backdrop holds it (the start map stays for as long as the client runs), and the models that the next map does not need. The next map is loaded first, so what both have is not read twice |
 
 The picture for the next start is taken when the player enters the world: one

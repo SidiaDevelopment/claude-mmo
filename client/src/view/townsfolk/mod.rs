@@ -18,7 +18,8 @@ use scenery::things::Seat;
 use crate::game::entities::{Entity, Kind};
 use crate::game::interpolation::lerp_angle;
 use crate::game::{ground_distance, yaw_towards, World};
-use assets::{Assets, Changed, Handle, Reader};
+use crate::view::stock::Stock;
+use assets::{Assets, Changed, Files, Handle, Maker, Reader};
 use carrying::{Load, Standing};
 use looks::{Hold, Looks};
 
@@ -120,6 +121,48 @@ impl Figure {
     }
 }
 
+/// Nobody has this number.
+const STRANGER: PersonId = PersonId(0);
+
+/// What the files say about the people of all towns. A thread can read them, and make the
+/// models that they name.
+pub struct Tables {
+    files: Reader,
+    looks: Looks,
+}
+
+impl Tables {
+    pub fn read(files: &Arc<Files>, data: &GameData) -> Result<Self, ModelError> {
+        let files = Reader::new(files);
+        let looks = Looks::load(&files, data);
+        let looks = looks.map_err(|e| ModelError::InvalidMesh(format!("{e:#}")))?;
+        Ok(Self { files, looks })
+    }
+
+    /// Makes all that [`Townsfolk::of`] needs for these people.
+    pub fn make(
+        &self,
+        gpu: &dyn Maker,
+        stock: &mut Stock,
+        persons: &[PersonId],
+    ) -> Result<(), ModelError> {
+        let exists = |path: &str| self.files.exists(path);
+        for person in persons.iter().chain([&STRANGER]) {
+            let model = self.looks.model(*person, exists).model;
+            match stock.animated(gpu, &model) {
+                // A thing without a skeleton will do. What is no model at all
+                // fails here as well.
+                Err(ModelError::Unsupported { .. }) => stock.still(gpu, &model)?,
+                made => made?,
+            }
+        }
+        for path in self.looks.things(exists) {
+            stock.still(gpu, &path)?;
+        }
+        Ok(())
+    }
+}
+
 /// The models of the people of one map, and the tables.
 pub struct Townsfolk {
     /// Read the tables.
@@ -143,23 +186,27 @@ impl Townsfolk {
         ctx: &Context,
         assets: &Assets,
         data: &GameData,
-        persons: impl Iterator<Item = PersonId>,
+        persons: &[PersonId],
     ) -> Result<Self, ModelError> {
-        let files = assets.reader();
-        let looks =
-            Looks::load(&files, data).map_err(|e| ModelError::InvalidMesh(format!("{e:#}")))?;
+        let tables = Tables::read(&assets.files(), data)?;
+        let mut stock = Stock::beside(assets);
+        tables.make(ctx, &mut stock, persons)?;
+        // Until there are handles in the figures.
+        let _held = stock.shelve(assets);
+        Self::of(tables, assets, persons)
+    }
+
+    /// Of models that [`Tables::make`] has made, and that are on the shelf now.
+    pub fn of(tables: Tables, assets: &Assets, persons: &[PersonId]) -> Result<Self, ModelError> {
+        let Tables { files, looks } = tables;
         let exists = |path: &str| assets.exists(path);
+        let gone = |path: &str| ModelError::InvalidMesh(format!("{path} was not made"));
         let figure = |person: PersonId| {
             let chosen = looks.model(person, exists);
-            let shape = match assets.animated(ctx, &chosen.model) {
-                Ok(model) => Shape::Animated(model),
-                // A thing without a skeleton will do. What is no model at all
-                // fails here as well.
-                Err(ModelError::Unsupported { .. }) => {
-                    Shape::Still(assets.model(ctx, &chosen.model)?)
-                }
-                Err(error) => return Err(error),
-            };
+            let animated = assets.animated_there(&chosen.model).map(Shape::Animated);
+            let still = || assets.model_there(&chosen.model).map(Shape::Still);
+            let shape = animated.or_else(still);
+            let shape = shape.ok_or_else(|| gone(&chosen.model))?;
             Ok(Figure {
                 shape,
                 scale: chosen.scale,
@@ -170,14 +217,12 @@ impl Townsfolk {
         };
         let mut figures = HashMap::new();
         for person in persons {
-            figures.insert(person, figure(person)?);
+            figures.insert(*person, figure(*person)?);
         }
-        // Nobody has this number.
-        let stranger = figure(PersonId(0))?;
+        let stranger = figure(STRANGER)?;
         let mut things = HashMap::new();
-        let paths = looks.tools().into_iter().chain(looks.loads());
-        for path in paths.filter(|path| exists(path)) {
-            let thing = assets.model(ctx, &path)?;
+        for path in looks.things(exists) {
+            let thing = assets.model_there(&path).ok_or_else(|| gone(&path))?;
             things.insert(path, thing);
         }
         Ok(Self {

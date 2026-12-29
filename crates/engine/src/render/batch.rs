@@ -40,10 +40,17 @@ pub(super) struct Caster {
     /// The sphere around it.
     pub middle: Vec3,
     pub radius: f32,
+    /// The radius of its bounds alone.
+    own: f32,
     /// The same as long as its shadow is the same, apart from the wind.
     pub contents: u64,
     /// Somebody who walks, not a thing.
     pub animated: bool,
+    /// It is likely to be somewhere else in the next frame: somebody who walks, or
+    /// what they carry.
+    pub moving: bool,
+    /// The level of detail; see [`DrawList::choose_levels`].
+    pub level: usize,
 }
 
 /// From where the picture is taken and how large it is, to choose the level
@@ -80,6 +87,19 @@ impl LevelView {
             eye: camera.position,
             fov_y: camera.fov_y,
             height: height as f32,
+            forced: None,
+        }
+    }
+
+    /// For the map of a light there, which is `half` as wide as it is far away and
+    /// has so many texels. Levels are at most half a texel from the real shape, also
+    /// in the corners, where a texel is 1.7 times smaller than straight ahead: less than
+    /// how far above a surface its shadow is looked up.
+    pub fn of_light(eye: Vec3, half: f32, resolution: u32) -> Self {
+        Self {
+            eye,
+            fov_y: 2.0 * half.atan(),
+            height: resolution as f32 * 2.0 * 1.75,
             forced: None,
         }
     }
@@ -253,8 +273,14 @@ impl DrawList {
         calls
     }
 
-    /// For each of these spheres what lies in it, sorted by mesh.
-    pub(super) fn near(&self, spheres: &[(Vec3, f32)]) -> Vec<Vec<Caster>> {
+    /// For each of these spheres what lies in it, sorted by mesh. `moves` is asked
+    /// once for each thing: whether what has these contents moves, and the first
+    /// sphere that it lies in.
+    pub(super) fn near(
+        &self,
+        spheres: &[(Vec3, f32)],
+        mut moves: impl FnMut(u64, usize) -> bool,
+    ) -> Vec<Vec<Caster>> {
         let mut near: Vec<_> = spheres.iter().map(|_| Vec::new()).collect();
         if spheres.is_empty() {
             return near;
@@ -262,26 +288,54 @@ impl DrawList {
         for (batch, Batch { mesh, instances }) in self.batches.iter().enumerate() {
             let sphere = sphere_of(mesh);
             for (i, instance) in instances.iter().enumerate() {
-                let (middle, radius, _) = sphere(instance);
+                let (middle, radius, own) = sphere(instance);
                 // Only calculated for what lies in one of them.
-                let mut contents = None;
-                for (list, (at, reach)) in near.iter_mut().zip(spheres) {
+                let mut known = None;
+                for (place, (list, (at, reach))) in near.iter_mut().zip(spheres).enumerate() {
                     let most = reach + radius;
                     if middle.distance_squared(*at) > most * most {
                         continue;
                     }
+                    let (contents, moving) = *known.get_or_insert_with(|| {
+                        let contents = self.contents(mesh, instance);
+                        (contents, mesh.is_skinned() || moves(contents, place))
+                    });
                     list.push(Caster {
                         batch,
                         instance: i,
                         middle,
                         radius,
+                        own,
                         animated: mesh.is_skinned(),
-                        contents: *contents.get_or_insert_with(|| self.contents(mesh, instance)),
+                        contents,
+                        moving,
+                        level: 0,
                     });
                 }
             }
         }
         near
+    }
+
+    /// Chooses the levels of detail for what [`near`](Self::near) has found around a
+    /// light, and sorts it by them.
+    pub(super) fn choose_levels(&self, casters: &mut [Caster], view: &LevelView) {
+        let mut any = false;
+        for caster in casters.iter_mut() {
+            let mesh = &self.batches[caster.batch].mesh;
+            if mesh.levels() < 2 {
+                continue;
+            }
+            // Of its closest point: a house is much closer than its middle.
+            let distance = view.eye.distance(caster.middle) - caster.radius;
+            let pixels =
+                model_import::radius_in_pixels(caster.own, distance, view.fov_y, view.height);
+            caster.level = mesh.level(pixels);
+            any |= caster.level > 0;
+        }
+        if any {
+            casters.sort_by_key(|c| (c.batch, c.level));
+        }
     }
 
     fn contents(&self, mesh: &Mesh, instance: &Instance) -> u64 {
@@ -318,17 +372,18 @@ impl DrawList {
             let Batch { mesh, instances } = &self.batches[caster.batch];
             let place = out.len() as u32;
             out.push(instances[caster.instance]);
-            match calls.last_mut().filter(|_| last == Some(caster.batch)) {
+            let kind = Some((caster.batch, caster.level));
+            match calls.last_mut().filter(|_| last == kind) {
                 Some(call) => call.instances.end = place + 1,
                 // The map of a light is kept while nothing in it moves, wherever
-                // the camera goes: it has to be right from close by.
+                // the camera goes: its level must not follow from the camera.
                 None => calls.push(Call {
                     mesh,
                     instances: place..place + 1,
-                    level: 0,
+                    level: caster.level,
                 }),
             }
-            last = Some(caster.batch);
+            last = kind;
         }
         calls
     }
@@ -386,6 +441,27 @@ impl Frustum {
         self.0.iter().all(|plane| plane.dot(point) >= -radius)
     }
 
+    /// The same for a box, given by its middle and by the ways from there to its
+    /// sides. There may be more than three of them: then it is everything that can
+    /// be reached by going up to that far along each, there or back.
+    pub fn touches_box(&self, center: Vec3, sides: &[Vec3]) -> bool {
+        let point = center.extend(1.0);
+        self.0.iter().all(|plane| {
+            let reach: f32 = sides.iter().map(|side| plane.xyz().dot(*side).abs()).sum();
+            // A little more, for what rounding does to the numbers.
+            plane.dot(point) >= -reach - 1e-3
+        })
+    }
+
+    /// The same for everything between these points, and up to `border` beside it.
+    pub fn touches_between(&self, points: &[Vec3], border: f32) -> bool {
+        let inside = |plane: &Vec4| {
+            let mut points = points.iter();
+            points.any(|point| plane.dot(point.extend(1.0)) >= -border)
+        };
+        self.0.iter().all(inside)
+    }
+
     /// The same for a sphere on its whole way along `path`.
     pub fn touches_on_the_way(&self, center: Vec3, radius: f32, path: Vec3) -> bool {
         let point = center.extend(1.0);
@@ -411,11 +487,23 @@ mod tests {
         // At distance 10 the view is 5.77 m high to each side.
         assert!(!frustum.touches(Vec3::Y * 7.5, 1.0));
         assert!(frustum.touches(Vec3::Y * 6.5, 1.0));
+        // A box counts as far as it reaches towards the view.
+        let flat = [Vec3::X * 50.0, Vec3::Z * 0.5];
+        assert!(!frustum.touches_box(Vec3::Y * 7.5, &flat));
+        assert!(frustum.touches_box(Vec3::Y * 7.5, &[flat[0], flat[1], Vec3::Y * 3.0]));
+        assert!(frustum.touches_box(Vec3::X * 40.0, &flat));
+        assert!(!frustum.touches_box(Vec3::Z * 12.0, &flat), "behind");
         // A shadow may fall into the view from something outside of it.
         let above = Vec3::Y * 30.0;
         assert!(!frustum.touches(above, 1.0));
         assert!(frustum.touches_on_the_way(above, 1.0, Vec3::NEG_Y * 40.0));
         assert!(!frustum.touches_on_the_way(above, 1.0, Vec3::X * 40.0));
         assert!(!frustum.touches_on_the_way(above, 1.0, Vec3::NEG_Y * 10.0));
+        // Neither end is in view, but what is between them.
+        let across = [Vec3::X * -50.0, Vec3::X * 50.0];
+        assert!(frustum.touches_between(&across, 0.0));
+        let beside = [Vec3::X * 20.0, Vec3::X * 50.0];
+        assert!(!frustum.touches_between(&beside, 1.0));
+        assert!(frustum.touches_between(&beside, 15.0));
     }
 }

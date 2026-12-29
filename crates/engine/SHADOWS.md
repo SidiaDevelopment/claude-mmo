@@ -41,6 +41,8 @@ Changing `cascades` or `resolution` allocates new maps: not every frame.
   small shadows of the tiles came and went.
 - Bias grows with the texel: a surface is looked up 0.5 to 3.5 texels above
   itself. The filter is 5 x 5 texels everywhere, so edges are softer far away.
+  Where two cascades change into each other, one that counts for less than about a third
+  has two samples instead (`MINOR` in `shadow.wgsl`).
 - A cascade only draws what it covers *and* what can throw a shadow into the
   view. Beyond the first one, things smaller than 1.5 texels (radius) are left
   out: flowers far away.
@@ -60,6 +62,30 @@ Changing `cascades` or `resolution` allocates new maps: not every frame.
   steps, or slowly enough.
 - Grass receives shadows from all cascades. If it casts them
   (`GrassView::shadows`), then only into the first two.
+
+## Maps of lamps
+
+What they are for and how a light gets them is in [LIGHTS.md](LIGHTS.md#shadows). How the
+sharp ones are kept up to date (`render/local_shadow.rs`):
+
+- Each map has two numbers, one that follows from **all** that is in it and one only from
+  what **stands still**. As long as the first is the same, nothing is done.
+- If only somebody has moved, what stands still is **copied** from a second set of maps and
+  only who moves is drawn on top. If it has changed too, everything is drawn in one go;
+  what stands still is only kept once it is the same for two frames.
+- The second set has half as many places as there are sharp maps, and at most 48 MB: 24 MB
+  for 32 lamps at 256 texels, 48 MB (85 places) at 384. A map only takes a place when
+  something moves in it, and loses it after 30 frames without need. Without a place it is
+  drawn whole, as all of them were before.
+- **Who moves:** everything with joints; and a thing without them that is new near a lamp
+  that was there before, until it has been the same for 10 frames. That is how the sword in
+  a hand and a boat count. A wrong guess costs time, never a wrong shadow.
+- A map is **not drawn while nothing it throws shadows on can be in view**, if only somebody
+  has moved in it. In the first frame in which it can be, it is, whatever else waits.
+  Maps with the player's own character are drawn all the same.
+- Things are drawn in the **level of detail** that is at most half a texel of the map from
+  their real shape. It follows from the distance to the lamp, not to the camera, so a map
+  stays right wherever the camera goes. Plain maps have full detail.
 
 ## Plants that sway
 

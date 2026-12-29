@@ -17,8 +17,9 @@ use super::ahead::Ahead;
 use super::gpu_timer::{GpuTimer, Pass};
 use super::sky::SkyPass;
 use super::stats::texture_bytes;
-use super::targets::{Targets, DEPTH_FORMAT, SAMPLES, SCENE_FORMAT};
+use super::targets::{reading_scene, Targets, DEPTH_FORMAT, SCENE_FORMAT};
 use super::water_light::{self, WaterLight};
+use super::water_seen::{Tracker, View, WaterBox, WaterSeen, MOST_BOXES};
 use super::Scene;
 use super::{foam_pattern, water_pattern};
 use crate::water::{
@@ -242,15 +243,97 @@ fn blocks(camera: &Camera, aspect: f32, waves: &Waves, side: i32, out: &mut Vec<
                 continue;
             }
             let first = Vec2::new((x * side) as f32, (z * side) as f32);
-            let low = center + (first - 1.0) * size - reach;
-            let high = center + (first + side as f32 + 1.0) * size + reach;
-            if !shows_water(&seen, waves, low, high) {
-                continue;
-            }
-            out.push(Block {
+            let block = Block {
                 ring: [center.x, center.y, size, f32::from(u8::from(hole))],
                 block: [first.x, first.y, shift.x, shift.y],
-            });
+            };
+            let (low, high) = block.area(side, reach);
+            if shows_water(&seen, waves, low, high) {
+                out.push(block);
+            }
+        }
+    }
+}
+
+impl Block {
+    /// Where its water can be, if waves carry it this far.
+    fn area(&self, side: i32, reach: f32) -> (Vec2, Vec2) {
+        let (center, size) = (Vec2::new(self.ring[0], self.ring[1]), self.ring[2]);
+        let first = Vec2::new(self.block[0], self.block[1]);
+        (
+            center + (first - 1.0) * size - reach,
+            center + (first + side as f32 + 1.0) * size + reach,
+        )
+    }
+}
+
+/// Boxes around everything of the sea in these blocks that can be on the screen. Stops
+/// when there are too many.
+fn sea_boxes(
+    camera: &Camera,
+    aspect: f32,
+    waves: &Waves,
+    side: i32,
+    blocks: &[Block],
+    out: &mut Vec<WaterBox>,
+) {
+    let far = Camera {
+        far: HORIZON,
+        ..*camera
+    };
+    let seen = far.view_projection(aspect);
+    for block in blocks {
+        let (low, high) = block.area(side, waves.reach());
+        collect_sea(&seen, waves, camera.position, (low, high), out);
+    }
+}
+
+/// Divides a rectangle until its parts are small, as seen from the camera: the land in a
+/// box counts as water.
+fn collect_sea(
+    seen: &Mat4,
+    waves: &Waves,
+    eye: Vec3,
+    (low, high): (Vec2, Vec2),
+    out: &mut Vec<WaterBox>,
+) {
+    let (level, reach) = (waves.level(), waves.reach());
+    let has_sea = |shore: &Arc<Shore>| shore.has_sea(low, high, waves.run_up() + 0.1);
+    if out.len() > MOST_BOXES
+        || !in_view(seen, low, high, level, reach)
+        || !waves.shore().is_none_or(has_sea)
+    {
+        return;
+    }
+    let from = Vec2::new(eye.x, eye.z);
+    let away = from.distance(from.clamp(low, high));
+    if high.x - low.x < (away * 0.5).max(30.0) {
+        let corner = |at: Vec2, y: f32| Vec3::new(at.x, level + y, at.y);
+        out.push(WaterBox::around(
+            corner(low, -reach),
+            corner(high, reach),
+            eye,
+        ));
+        return;
+    }
+    let middle = (low + high) * 0.5;
+    for part in [
+        (low, middle),
+        (middle, high),
+        (Vec2::new(low.x, middle.y), Vec2::new(middle.x, high.y)),
+        (Vec2::new(middle.x, low.y), Vec2::new(high.x, middle.y)),
+    ] {
+        collect_sea(seen, waves, eye, part, out);
+    }
+}
+
+/// The same for streams and ponds, also for those that are too far away to be a reason
+/// to draw any: they are drawn together.
+fn inland_boxes(camera: &Camera, aspect: f32, inland: &InlandWater, out: &mut Vec<WaterBox>) {
+    let seen = camera.view_projection(aspect);
+    for (low, high) in inland.pieces() {
+        if piece_in_view(&seen, *low, *high) {
+            out.push(WaterBox::around(*low, *high, camera.position));
         }
     }
 }
@@ -334,17 +417,21 @@ fn shows_inland(camera: &Camera, aspect: f32, inland: &InlandWater) -> bool {
     let seen = camera.view_projection(aspect);
     let mut pieces = inland.pieces().iter();
     pieces.any(|(low, high)| {
-        let (middle, half) = ((low.y + high.y) * 0.5, (high.y - low.y) * 0.5);
         let near = camera.position.clamp(*low, *high);
-        near.distance(camera.position) < INLAND_REACH
-            && in_view(
-                &seen,
-                Vec2::new(low.x, low.z),
-                Vec2::new(high.x, high.z),
-                middle,
-                half + 0.01,
-            )
+        near.distance(camera.position) < INLAND_REACH && piece_in_view(&seen, *low, *high)
     })
+}
+
+/// Of a stream or pond.
+fn piece_in_view(seen: &Mat4, low: Vec3, high: Vec3) -> bool {
+    let (middle, half) = ((low.y + high.y) * 0.5, (high.y - low.y) * 0.5);
+    in_view(
+        seen,
+        Vec2::new(low.x, low.z),
+        Vec2::new(high.x, high.z),
+        middle,
+        half + 0.01,
+    )
 }
 
 /// Streams and ponds on the graphics device.
@@ -354,9 +441,10 @@ struct Inland {
     indices: wgpu::Buffer,
 }
 
-/// Copies of the scene, as large as the frame.
+/// Copies of the scene, as large as that.
 struct Copies {
-    size: (u32, u32),
+    /// Number of the targets that they are made from.
+    targets: u64,
     color: wgpu::TextureView,
     distance: wgpu::TextureView,
     sky: wgpu::TextureView,
@@ -395,6 +483,10 @@ struct Parts {
     copies: Option<Copies>,
     /// Once there was water of the best quality.
     light: Option<WaterLight>,
+    /// Whether any of it can be seen.
+    seen: WaterSeen,
+    /// Of the scene.
+    samples: u32,
 }
 
 #[derive(Default)]
@@ -412,26 +504,43 @@ pub(super) struct WaterPass {
     inland: bool,
     /// Whether light below the waves has to be gathered.
     gathers: bool,
+    /// Draw it also if it seems to be hidden: for pictures, which must not depend on the
+    /// frames before them.
+    pub always: bool,
+    /// What the graphics device has said about it.
+    known: Tracker,
+    /// Around the water in view. Kept between frames to reuse its memory.
+    boxes: Vec<WaterBox>,
+    /// Whether it is drawn in this frame.
+    drawn: bool,
 }
 
 /// Bind group layouts of group 0, 2 and 3.
 pub(super) type Layouts<'a> = [&'a wgpu::BindGroupLayout; 2];
 
 impl WaterPass {
+    /// What was made was for another number of samples.
+    pub fn forget_samples(&mut self) {
+        self.parts = None;
+        self.ahead = Ahead::default();
+        self.known.forget();
+    }
+
     /// Makes on a thread what is needed when water is first in view. `layouts`: of group 0,
-    /// 2 and 3.
+    /// 2 and 3. `samples`: of the scene.
     pub fn make_ahead(
         &mut self,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
         layouts: [&wgpu::BindGroupLayout; 3],
         quality: WaterQuality,
+        samples: u32,
     ) {
         if self.parts.is_some() || quality == WaterQuality::Off {
             return;
         }
         let (device, queue, layouts) = (device.clone(), queue.clone(), layouts.map(Clone::clone));
         self.ahead.begin(move || {
-            let mut parts = Parts::new(&device, &queue, layouts.each_ref());
+            let mut parts = Parts::new(&device, &queue, layouts.each_ref(), samples);
             parts.ensure_pipeline(&device, quality);
             parts.ensure_inland_pipeline(&device, quality);
             parts
@@ -439,8 +548,8 @@ impl WaterPass {
     }
 
     /// Call before anything of the frame is drawn: what gets wet needs it too.
-    /// Returns whether water is in view, which is when the depth of the scene has
-    /// to be kept.
+    /// Returns whether water is drawn, which is when the depth of the scene has to be
+    /// kept: it is in view, and not known to be hidden.
     /// `light`: what shines, its colour and the direction it travels in.
     pub fn prepare(
         &mut self,
@@ -454,9 +563,14 @@ impl WaterPass {
         self.blocks.clear();
         self.inland = false;
         self.gathers = false;
+        self.drawn = false;
+        if let Some(parts) = &mut self.parts {
+            parts.seen.hear(&mut self.known);
+        }
         let water = scene.water.as_ref();
         let Some(water) = water.filter(|w| w.quality != WaterQuality::Off) else {
             self.upload_model(queue, sky, WaterModel::default());
+            self.known.forget();
             return false;
         };
         let wind = scene.grass.wind.direction;
@@ -492,12 +606,18 @@ impl WaterPass {
             model = model.with_light(&scene.camera, -light.1);
         }
         self.upload_model(queue, sky, model);
-        if self.is_unseen() && !self.gathers {
-            return false;
+        if self.is_unseen() {
+            self.known.forget();
+            if !self.gathers {
+                return false;
+            }
         }
         self.quality = water.quality;
         let parts = self.parts.get_or_insert_with(|| {
-            let make = || Parts::new(device, queue, [globals, arriving, sky.layout()]);
+            let make = || {
+                let layouts = [globals, arriving, sky.layout()];
+                Parts::new(device, queue, layouts, targets.samples())
+            };
             self.ahead.take_or(make)
         });
         parts.ensure_pipeline(device, water.quality);
@@ -539,7 +659,80 @@ impl WaterPass {
         if !lids.is_empty() {
             queue.write_buffer(&parts.lids, 0, lids);
         }
-        !self.is_unseen()
+        if self.is_unseen() {
+            return false;
+        }
+        self.look(queue, scene, targets, water, &waves);
+        let hidden = self.known.is_hidden() && !self.always;
+        self.drawn = !hidden;
+        self.drawn
+    }
+
+    /// Prepares the question whether anything in view can be seen, for the frames after
+    /// this one.
+    fn look(
+        &mut self,
+        queue: &wgpu::Queue,
+        scene: &Scene,
+        targets: &Targets,
+        water: &Water,
+        waves: &Waves,
+    ) {
+        let Some(parts) = &mut self.parts else {
+            return;
+        };
+        let (camera, aspect) = (&scene.camera, targets.aspect());
+        let number = |at: Option<usize>| at.map_or(0, |at| at as u64);
+        self.known.follow(View {
+            eye: camera.position,
+            forward: (camera.target - camera.position).normalize_or(Vec3::NEG_Z),
+            fov: camera.fov_y,
+            what: [
+                targets.id(),
+                number(waves.shore().map(|s| Arc::as_ptr(s) as usize)),
+                number(water.inland.as_ref().map(|i| Arc::as_ptr(i) as usize)),
+                // The one can come into view while the other is known to be hidden.
+                u64::from(self.inland) * 2 + u64::from(!self.blocks.is_empty()),
+            ],
+            level: waves.level(),
+        });
+        if !self.known.is_due() {
+            return;
+        }
+        self.boxes.clear();
+        let side = cells(water.quality);
+        sea_boxes(camera, aspect, waves, side, &self.blocks, &mut self.boxes);
+        if let Some(inland) = water.inland.as_ref().filter(|_| self.inland) {
+            inland_boxes(camera, aspect, inland, &mut self.boxes);
+        }
+        let known = &mut self.known;
+        parts.seen.ask(queue, known, &self.boxes, camera.position);
+    }
+
+    /// For the scene pass, which finds out whether the water can be seen.
+    pub fn queries(&self) -> Option<&wgpu::QuerySet> {
+        self.parts.as_ref().and_then(|parts| parts.seen.queries())
+    }
+
+    /// In that pass, after everything that hides water.
+    pub fn look_for_it(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some(parts) = &self.parts {
+            parts.seen.draw(pass);
+        }
+    }
+
+    /// After it.
+    pub fn end_look(&self, encoder: &mut wgpu::CommandEncoder) {
+        if let Some(parts) = &self.parts {
+            parts.seen.resolve(encoder);
+        }
+    }
+
+    /// Call after the commands were submitted.
+    pub fn submitted(&mut self) {
+        if let Some(parts) = &mut self.parts {
+            parts.seen.submitted();
+        }
     }
 
     /// Gathers the light that goes through the waves and that they throw back. Call before
@@ -578,7 +771,7 @@ impl WaterPass {
         keep_depth: bool,
         timer: &GpuTimer,
     ) {
-        let Some(parts) = self.parts.as_ref().filter(|_| !self.is_unseen()) else {
+        let Some(parts) = self.parts.as_ref().filter(|_| self.drawn) else {
             return;
         };
         let pipeline = parts.pipelines.iter().find(|p| p.0 == self.quality);
@@ -687,6 +880,7 @@ impl WaterPass {
                 + p.indices.size()
                 + p.instances.size()
                 + p.lids.size()
+                + p.seen.buffer_bytes()
                 + p.light.as_ref().map_or(0, WaterLight::buffer_bytes)
                 + p.inland
                     .as_ref()
@@ -724,6 +918,7 @@ impl Parts {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         [globals, arriving, sky]: [&wgpu::BindGroupLayout; 3],
+        samples: u32,
     ) -> Self {
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
@@ -746,8 +941,8 @@ impl Parts {
             label: Some("copy for water"),
             entries: &[
                 entry(0, uniform),
-                entry(1, texture(float(false), true)),
-                entry(2, texture(wgpu::TextureSampleType::Depth, true)),
+                entry(1, texture(float(false), samples > 1)),
+                entry(2, texture(wgpu::TextureSampleType::Depth, samples > 1)),
             ],
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -797,8 +992,9 @@ impl Parts {
                 &copy_layout,
                 "fs_copy",
                 &[SCENE_FORMAT, DISTANCE_FORMAT],
+                samples,
             ),
-            copy_sky: copy_pipeline(device, &copy_layout, "fs_sky", &[SCENE_FORMAT]),
+            copy_sky: copy_pipeline(device, &copy_layout, "fs_sky", &[SCENE_FORMAT], samples),
             copy_layout,
             copy_settings: buffer("copy for water", 16, wgpu::BufferUsages::UNIFORM),
             settings: buffer("water", size_of::<Settings>(), wgpu::BufferUsages::UNIFORM),
@@ -863,10 +1059,12 @@ impl Parts {
             inland: None,
             indices: index_buffer,
             instances: buffer("water blocks", most, wgpu::BufferUsages::VERTEX),
-            lid: lid_pipeline(device, globals),
+            lid: lid_pipeline(device, globals, samples),
             lids: lid_buffer(device, 4096),
             copies: None,
             light: None,
+            seen: WaterSeen::new(device, globals, samples),
+            samples,
         }
     }
 
@@ -973,7 +1171,7 @@ impl Parts {
             },
             depth_stencil: Some(water_depth()),
             multisample: wgpu::MultisampleState {
-                count: SAMPLES,
+                count: self.samples,
                 ..Default::default()
             },
             fragment: Some(wgpu::FragmentState {
@@ -991,11 +1189,11 @@ impl Parts {
     }
 
     fn ensure_size(&mut self, device: &wgpu::Device, targets: &Targets) {
-        let size = targets.size();
-        // Every other size comes with other targets.
-        if self.copies.as_ref().is_some_and(|c| c.size == size) {
+        let id = targets.id();
+        if self.copies.as_ref().is_some_and(|c| c.targets == id) {
             return;
         }
+        let size = targets.size();
         let texture = |label, format, part: u32| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
@@ -1039,7 +1237,7 @@ impl Parts {
         };
         use wgpu::BindingResource::{Sampler, TextureView};
         self.copies = Some(Copies {
-            size,
+            targets: id,
             input: group(
                 "copy for water",
                 &self.copy_layout,
@@ -1081,7 +1279,11 @@ fn lid_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
     })
 }
 
-fn lid_pipeline(device: &wgpu::Device, globals: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
+fn lid_pipeline(
+    device: &wgpu::Device,
+    globals: &wgpu::BindGroupLayout,
+    samples: u32,
+) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("lids on boats"),
         source: wgpu::ShaderSource::Wgsl(
@@ -1119,7 +1321,7 @@ fn lid_pipeline(device: &wgpu::Device, globals: &wgpu::BindGroupLayout) -> wgpu:
         primitive: Default::default(),
         depth_stencil: Some(water_depth()),
         multisample: wgpu::MultisampleState {
-            count: SAMPLES,
+            count: samples,
             ..Default::default()
         },
         fragment: Some(wgpu::FragmentState {
@@ -1153,11 +1355,12 @@ fn copy_pipeline(
     layout: &wgpu::BindGroupLayout,
     entry: &str,
     formats: &[wgpu::TextureFormat],
+    samples: u32,
 ) -> wgpu::RenderPipeline {
     let targets: Vec<_> = formats.iter().map(|f| Some((*f).into())).collect();
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("copy for water"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("water_copy.wgsl").into()),
+        source: wgpu::ShaderSource::Wgsl(reading_scene(include_str!("water_copy.wgsl"), samples)),
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("copy for water"),
@@ -1411,7 +1614,7 @@ mod tests {
         };
         let globals = globals_layout(&device);
         let sky = SkyPass::new(&device, &globals);
-        let parts = Parts::new(&device, &queue, [&globals, &globals, sky.layout()]);
+        let parts = Parts::new(&device, &queue, [&globals, &globals, sky.layout()], 4);
         let light = parts.new_light(&device, sky.layout());
         let eye = Vec3::new(3.0, 4.0, -2.0);
         let camera = Camera::look_at(eye, eye + Vec3::new(0.5, -1.0, 1.0));

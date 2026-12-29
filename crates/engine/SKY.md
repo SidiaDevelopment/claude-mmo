@@ -175,8 +175,9 @@ In the demo: `--volume medium --clouds 0.45,100 --cloud-scale 1 --cloud-shadows 
 - **Undersides**: light from the sky gets weaker the more cloud there is above, and
   what hangs down gets more from the ground and the sides. A low sun shines from a
   little below.
-- **Shadows** are one picture of 2 x 2 km around the camera for all scene shaders
-  (`below_clouds` in `sky.wgsl`). They fade out for a sun lower than 9 degrees, and
+- **Shadows** are one picture around the camera for all scene shaders
+  (`below_clouds` in `sky.wgsl`), as large as one sees in the fog and 100 m more on each
+  side, at most 2 x 2 km (without fog). A pixel is always 4 m. They fade out for a sun lower than 9 degrees, and
   towards a cover of 1, for which `Sky::light` is weak already. They have the
   shape of the clouds between there and the sun, with an edge some metres wide. In fog
   that ends after 100 m an edge crosses the view in some seconds, then it is dark or

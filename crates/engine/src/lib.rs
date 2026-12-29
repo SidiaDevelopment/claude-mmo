@@ -240,7 +240,8 @@ pub use plume::{Plume, PlumeForm};
 pub use post::{Bloom, NightLook};
 pub use render::{
     AnimatedModel, CpuTimes, DisplayInfo, EffectPicture, FilmFrame, GpuTimes, GpuTiming,
-    GraphicsInterface, Grass, GrassPatch, Mesh, PassStats, PostTimes, RenderStats, Uploads,
+    GraphicsInterface, Grass, GrassPatch, Mesh, PartTimes, PassStats, PostTimes, RenderStats,
+    Uploads,
 };
 pub use shadow_quality::ShadowQuality;
 pub use sky::{CloudFront, CloudSide, Clouds, Sky, SkyFog};

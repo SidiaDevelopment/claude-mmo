@@ -9,6 +9,10 @@ struct CopySettings {
     far: f32,
 }
 
+// The number is replaced, and with 1 the types of the textures as well; see
+// `reading_scene` in `targets.rs`.
+const SCENE_SAMPLES: i32 = 4;
+
 @group(0) @binding(0) var<uniform> settings: CopySettings;
 @group(0) @binding(1) var scene: texture_multisampled_2d<f32>;
 @group(0) @binding(2) var scene_depth: texture_depth_multisampled_2d;
@@ -30,9 +34,9 @@ fn fs_copy(@builtin(position) at: vec4<f32>) -> Copy {
     let pixel = vec2<i32>(at.xy);
     // Two samples on opposite sides are enough to find most edges, and half the work.
     let first = textureLoad(scene_depth, pixel, 0);
-    let last = textureLoad(scene_depth, pixel, 3);
+    let last = textureLoad(scene_depth, pixel, SCENE_SAMPLES - 1);
     let depth = max(first, last);
-    let color = textureLoad(scene, pixel, select(0, 3, last > first));
+    let color = textureLoad(scene, pixel, select(0, SCENE_SAMPLES - 1, last > first));
     // The sky is further than anything.
     var distance = 1e6;
     if depth < 1.0 {

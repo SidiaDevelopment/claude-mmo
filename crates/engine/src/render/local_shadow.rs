@@ -10,18 +10,24 @@
 //! what stands still is, so that no light ever shines through walls, however many
 //! there are. Which lights are the closest changes all the time while the camera
 //! moves; what is seen of that is only that a shadow gets sharper or softer.
+//!
+//! Where somebody walks, a sharp map changes in every frame, but only they do. So
+//! what stands still there is kept in a map of its own: it is copied, and only who
+//! moves is drawn on top. There are fewer of these than maps, for those that need
+//! them. A map that nobody can see the shadows of is left until somebody can.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::f32::consts::FRAC_PI_4;
 
 use glam::camera::rh;
 use glam::{Mat4, Vec3};
 
-use super::batch::{Call, Caster, DrawList, Frustum, Instance};
+use super::batch::{Call, Caster, DrawList, Frustum, Instance, LevelView};
 use super::lights::{GpuShadow, SeenLight};
-use super::shadow::ShadowMap;
+use super::stats::texture_bytes;
+use super::targets::DEPTH_FORMAT;
 use crate::lights::{ShiningLight, MOST_PLAIN_SHADOWS};
-use crate::{LocalLighting, PointLight, ShadowQuality};
+use crate::{LocalLighting, PointLight};
 
 /// Texels around the 90 degrees of each map, for the filter.
 const BORDER: f32 = 3.0;
@@ -56,6 +62,19 @@ const MOST_FOCUSED: usize = 24;
 const HALF_AS_URGENT: f32 = 8.0;
 /// Plain maps are made for a multiple of so many lights.
 const PLAIN_STEP: usize = 16;
+/// Bytes of the maps of what stands still, at most...
+const MOST_KEPT_BYTES: u64 = 48 << 20;
+/// ...and one for so many sharp maps: there is not somebody in each of them.
+const SHARP_FOR_KEPT: u32 = 2;
+/// A map of what stands still belongs to a sharp one until that has not needed it for
+/// so many frames. If they changed hands sooner while there are too few, each would be
+/// drawn anew all the time and be of no use to anybody.
+const KEPT_FOR: u64 = 30;
+/// A thing without joints that has not moved for so many frames stands still. What
+/// somebody carries never does.
+const STILL: u64 = 10;
+/// Texels beside a map from which its shadow may be looked up.
+const BESIDE: f32 = 4.0;
 
 /// Directions of the maps and what is up in them; the shader has the same order.
 const SIDES: [(Vec3, Vec3); 6] = [
@@ -70,12 +89,49 @@ const SIDES: [(Vec3, Vec3); 6] = [
 #[derive(Debug, Clone, Copy, Default)]
 struct Side {
     view: Mat4,
+    /// The light and the corners of what it lights through this map.
+    corners: [Vec3; 5],
     /// What was in it; `None` before it was drawn.
-    contents: Option<u64>,
+    contents: Option<Contents>,
+    /// What stood still in it in the last frame, drawn or not.
+    stood: Option<u64>,
+    /// Its place in [`Kept`], if it still has it.
+    kept: Option<usize>,
     /// Frames since it became wrong.
     late: u32,
     /// Whether somebody who walks is in it, where the camera is aimed at.
     focused: bool,
+    /// Whether something that it throws shadows on may be in view.
+    visible: bool,
+}
+
+/// What is in a map, as numbers that are the same as long as it is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Contents {
+    all: u64,
+    /// Only of what stands still.
+    still: u64,
+    /// Whether there is anything else.
+    moving: bool,
+}
+
+impl Contents {
+    const NOTHING: Self = Self {
+        all: 1,
+        still: 1,
+        moving: false,
+    };
+
+    fn add(&mut self, caster: &Caster, moving: bool) {
+        let number = caster.contents.wrapping_add(caster.level as u64);
+        let add = |sum: u64| (sum.rotate_left(5) ^ number).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.all = add(self.all);
+        if moving {
+            self.moving = true;
+        } else {
+            self.still = add(self.still);
+        }
+    }
 }
 
 /// The maps of one light.
@@ -96,6 +152,9 @@ struct Slot {
     moved: Option<(PointLight, u32)>,
     /// Whether its light is among the chosen. If not, the maps are left as they are.
     active: bool,
+    /// Whether it was in the last frame too, at the same place: what is new near it
+    /// has then come from somewhere.
+    watched: bool,
 }
 
 /// A light that would have shadows.
@@ -119,6 +178,7 @@ impl Slot {
             at_once: false,
             moved: None,
             active: true,
+            watched: false,
         };
         slot.place(light, resolution);
         slot
@@ -140,12 +200,29 @@ impl Slot {
     fn place(&mut self, light: PointLight, resolution: u32) {
         self.light = light;
         self.moved = None;
-        let angle = 2.0 * Self::half(&light, resolution).atan();
+        self.watched = false;
+        let half = Self::half(&light, resolution);
+        let angle = 2.0 * half.atan();
         let far = light.radius.max(light.shadow_start * 1.01);
         let projection = rh::proj::directx::perspective(angle, 1.0, light.shadow_start, far);
-        let side = |(direction, up): (Vec3, Vec3)| Side {
-            view: projection * rh::view::look_to_mat4(light.position, direction, up),
-            ..Side::default()
+        let side = |(direction, up): (Vec3, Vec3)| {
+            let right = direction.cross(up).normalize_or_zero();
+            let up_there = right.cross(direction);
+            let corner = |x: f32, y: f32| {
+                let way = direction + (right * x + up_there * y) * half;
+                light.position + way * light.radius
+            };
+            Side {
+                view: projection * rh::view::look_to_mat4(light.position, direction, up),
+                corners: [
+                    light.position,
+                    corner(-1.0, -1.0),
+                    corner(1.0, -1.0),
+                    corner(-1.0, 1.0),
+                    corner(1.0, 1.0),
+                ],
+                ..Side::default()
+            }
         };
         self.sides = match Self::narrow(&light) {
             Some((direction, _)) => {
@@ -172,12 +249,30 @@ impl Slot {
     }
 }
 
+/// What a map begins with when it is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Before {
+    /// It is cleared.
+    Nothing,
+    /// What stands still is copied from this place; see [`LocalShadows::put_back`].
+    Kept(usize),
+    /// What stands still is all that is in it.
+    There,
+}
+
 /// A map to be drawn in this frame.
 pub(super) struct SideDraw<'a> {
     /// Its number in [`LocalShadows::map`].
     pub layer: usize,
     pub view: Mat4,
-    pub calls: Vec<Call<'a>>,
+    pub before: Before,
+    /// Drawn after [`Before::Nothing`]: what stands still, or everything if that is
+    /// not kept.
+    pub first: Vec<Call<'a>>,
+    /// Where the map is copied to after that; see [`LocalShadows::keep`].
+    pub keep: Option<usize>,
+    /// Drawn on top of it.
+    pub then: Vec<Call<'a>>,
 }
 
 /// Which lights a set of maps is for, and what is in them.
@@ -193,6 +288,8 @@ pub(super) enum Kind {
 struct Wrong {
     /// Its light has moved: its maps have to go together.
     moved: bool,
+    /// It was not in view before, so it was left as it was. Now one would see that.
+    entering: bool,
     /// Somebody who walks where the camera is aimed at is in it.
     focused: bool,
     seen: bool,
@@ -205,12 +302,151 @@ struct Wrong {
     /// Its light in [`LocalShadows::checked`].
     near: usize,
     side: usize,
-    contents: u64,
+    contents: Contents,
+    /// What stands still in it is the same as in the last frame.
+    settled: bool,
+}
+
+/// Depth textures in one.
+pub(super) struct Maps {
+    texture: wgpu::Texture,
+    /// All of them, for reading.
+    pub view: wgpu::TextureView,
+    /// Each on its own, for drawing.
+    pub layers: Vec<wgpu::TextureView>,
+    resolution: u32,
+    bytes: u64,
+}
+
+impl Maps {
+    fn new(device: &wgpu::Device, count: u32, resolution: u32) -> Self {
+        let resolution = resolution.min(device.limits().max_texture_dimension_2d);
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("local shadow maps"),
+            size: wgpu::Extent3d {
+                width: resolution,
+                height: resolution,
+                depth_or_array_layers: count,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let layer = |i| {
+            texture.create_view(&wgpu::TextureViewDescriptor {
+                label: Some("local shadow map"),
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_array_layer: i,
+                array_layer_count: Some(1),
+                ..Default::default()
+            })
+        };
+        Self {
+            view: texture.create_view(&wgpu::TextureViewDescriptor {
+                label: Some("local shadow maps"),
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            }),
+            layers: (0..count).map(layer).collect(),
+            resolution,
+            bytes: texture_bytes(&texture),
+            texture,
+        }
+    }
+
+    fn place(&self, layer: usize) -> wgpu::TexelCopyTextureInfo<'_> {
+        wgpu::TexelCopyTextureInfo {
+            texture: &self.texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d {
+                z: layer as u32,
+                ..wgpu::Origin3d::ZERO
+            },
+            aspect: wgpu::TextureAspect::All,
+        }
+    }
+
+    /// One whole map: of depth textures no part can be copied.
+    fn copy(&self, encoder: &mut wgpu::CommandEncoder, from: usize, to: (&Self, usize)) {
+        let size = wgpu::Extent3d {
+            width: self.resolution,
+            height: self.resolution,
+            depth_or_array_layers: 1,
+        };
+        encoder.copy_texture_to_texture(self.place(from), to.0.place(to.1), size);
+    }
+}
+
+/// Who a map of what stands still belongs to.
+#[derive(Debug, Clone, Copy)]
+struct Owner {
+    /// Its number in [`LocalShadows::map`].
+    layer: usize,
+    /// See [`Contents`].
+    still: u64,
+    /// The frame in which it was last needed.
+    used: u64,
+}
+
+/// Which sharp maps have a map of what stands still in them.
+#[derive(Debug, Default)]
+struct Kept(Vec<Option<Owner>>);
+
+impl Kept {
+    /// How many there are for so many sharp maps.
+    fn places(sharp: u32, resolution: u32) -> u32 {
+        let bytes = u64::from(resolution).pow(2) * 4;
+        (sharp / SHARP_FOR_KEPT).min((MOST_KEPT_BYTES / bytes.max(1)) as u32)
+    }
+
+    /// Whether the one at `place` still has this for `layer`. It is then kept on.
+    fn has(&mut self, place: Option<usize>, layer: usize, still: u64, now: u64) -> bool {
+        let owner = place.and_then(|place| self.0[place].as_mut());
+        let Some(owner) = owner.filter(|o| (o.layer, o.still) == (layer, still)) else {
+            return false;
+        };
+        owner.used = now;
+        true
+    }
+
+    /// A place for this, if there is one: `old`, which `layer` had before, if that is
+    /// still its own.
+    fn take(&mut self, old: Option<usize>, layer: usize, still: u64, now: u64) -> Option<usize> {
+        let own = |place: &usize| self.0[*place].is_some_and(|o| o.layer == layer);
+        let unused = |owner: &Option<Owner>| owner.is_none_or(|o| o.used + KEPT_FOR < now);
+        let place = old.filter(own).or_else(|| self.0.iter().position(unused))?;
+        self.0[place] = Some(Owner {
+            layer,
+            still,
+            used: now,
+        });
+        Some(place)
+    }
+}
+
+/// Since when, and when last, something was as it is.
+#[derive(Debug, Clone, Copy)]
+struct Known {
+    since: u64,
+    last: u64,
 }
 
 pub(super) struct LocalShadows {
     kind: Kind,
-    pub map: ShadowMap,
+    pub map: Maps,
+    /// Of what stands still in some of them.
+    kept_maps: Option<Maps>,
+    kept: Kept,
+    /// The things near the sharp maps in the last frame, by their contents.
+    known: HashMap<u64, Known>,
+    /// The number of this frame.
+    frame: u64,
     slots: Vec<Option<Slot>>,
     resolution: u32,
     clock: f64,
@@ -228,22 +464,16 @@ pub(super) struct LocalShadows {
     middle: Vec3,
 }
 
-fn maps(device: &wgpu::Device, count: u32, resolution: u32) -> ShadowMap {
-    ShadowMap::new(
-        device,
-        &ShadowQuality {
-            cascades: count,
-            resolution,
-            ..ShadowQuality::SINGLE
-        },
-    )
-}
-
 impl LocalShadows {
     pub fn new(device: &wgpu::Device, kind: Kind) -> Self {
         Self {
             kind,
-            map: maps(device, 1, 1),
+            map: Maps::new(device, 1, 1),
+            kept_maps: None,
+            kept: Kept::default(),
+            known: HashMap::new(),
+            // So that what was there from the beginning has been for long enough.
+            frame: STILL,
             slots: Vec::new(),
             resolution: 1,
             clock: 0.0,
@@ -304,11 +534,19 @@ impl LocalShadows {
             self.used = needed;
             self.resolution = resolution;
             self.slots = vec![None; if needed { count } else { 0 }];
+            let layers = count as u32 * 6;
             self.map = if needed {
-                maps(device, count as u32 * 6, resolution)
+                Maps::new(device, layers, resolution)
             } else {
-                maps(device, 1, 1)
+                Maps::new(device, 1, 1)
             };
+            let places = if needed && self.kind == Kind::Sharp {
+                Kept::places(layers, self.map.resolution)
+            } else {
+                0
+            };
+            self.kept = Kept(vec![None; places as usize]);
+            self.kept_maps = (places > 0).then(|| Maps::new(device, places, resolution));
         }
         let passed = (clock - self.clock).clamp(0.0, 0.1);
         self.clock = clock;
@@ -325,6 +563,8 @@ impl LocalShadows {
     /// [`DrawList::near`]. `covered`: the lights whose shadow in this set nobody
     /// sees, because they have a better one.
     pub fn spheres(&mut self, covered: &HashSet<u64>) -> Vec<(Vec3, f32)> {
+        self.known.retain(|_, known| known.last == self.frame);
+        self.frame += 1;
         self.checked = self.next_to_check(covered);
         // The six maps of a light that has moved go together: they have to fit
         // each other. If there are too many, a light keeps its old ones.
@@ -347,6 +587,24 @@ impl LocalShadows {
         places.map(|s| (s.light.position, s.light.radius)).collect()
     }
 
+    /// Whether something without joints moves, for [`DrawList::near`]: what somebody
+    /// carries, or a boat. It does if it is new near a light that was there before.
+    /// `near` is its place in [`Self::spheres`]; what is behind those does not count.
+    /// A wrong answer costs time, but the shadows are right all the same.
+    pub fn moves(&mut self, contents: u64, near: usize) -> bool {
+        let Some(place) = self.checked.get(near) else {
+            return false;
+        };
+        let watched = self.slots[*place].as_ref().is_some_and(|s| s.watched);
+        let now = self.frame;
+        let known = self.known.entry(contents).or_insert(Known {
+            since: if watched { now } else { 0 },
+            last: now,
+        });
+        known.last = now;
+        now - known.since < STILL
+    }
+
     /// Gives the maps to the closest lights in view. Those that are left over are made
     /// ready for the closest that are not, so that they have their shadows when the
     /// camera turns. What is `fade` further on is seen more, or less if it has to go.
@@ -363,6 +621,11 @@ impl LocalShadows {
         closest.truncate(self.slots.len());
         let resolution = self.resolution;
         for slot in self.slots.iter_mut().flatten() {
+            slot.watched = slot.active;
+            if !slot.active {
+                // Its maps were not looked at.
+                slot.sides.iter_mut().for_each(|side| side.visible = false);
+            }
             slot.active = false;
             slot.seen = seen.contains(&slot.id);
         }
@@ -434,13 +697,17 @@ impl LocalShadows {
     }
 
     /// Finds the maps that are wrong, given what is near each of [`Self::spheres`],
-    /// and as many of them as may be drawn: first those with the player's own character,
-    /// which do not count, then those that wait longest, the closer the sooner. Adds
-    /// their instances to `out`.
+    /// and as many of them as may be drawn: first those that have just come into the
+    /// view of the `camera` and those with the player's own character, which do not
+    /// count, then those that wait longest, the closer the sooner. Sharp maps out of
+    /// view are left as they are if only somebody has moved in them. `levels`: whether
+    /// things may be drawn in less detail. Adds their instances to `out`.
     pub fn outdated<'a>(
         &mut self,
-        casters: &[Vec<Caster>],
+        casters: &mut [Vec<Caster>],
         draws: &'a DrawList,
+        camera: &Frustum,
+        levels: bool,
         out: &mut Vec<Instance>,
     ) -> Vec<SideDraw<'a>> {
         let updates = self.updates;
@@ -452,8 +719,9 @@ impl LocalShadows {
                 && c.middle.distance(middle) < c.radius + FOCUS
                 && c.middle.distance(light.position) < SEEN * light.radius
         };
-        let counts =
-            |c: &&Caster| kind == Kind::Sharp || (!c.animated && c.radius > PLAIN_SMALLEST);
+        let sharp = kind == Kind::Sharp;
+        let counts = |c: &&Caster| sharp || (!c.animated && c.radius > PLAIN_SMALLEST);
+        let moving = |c: &Caster| sharp && c.moving;
         for (near, place) in self.checked.iter().enumerate() {
             let Some(slot) = &mut self.slots[*place] else {
                 continue;
@@ -461,32 +729,54 @@ impl LocalShadows {
             // Those from above.
             let moved =
                 slot.strength > 0.0 && slot.sides.iter().all(|side| side.contents.is_none());
+            if sharp && levels {
+                let half = Slot::half(&slot.light, self.resolution);
+                let view = LevelView::of_light(slot.light.position, half, self.resolution);
+                draws.choose_levels(&mut casters[near], &view);
+            }
+            let border = BESIDE * 2.0 * slot.light.radius / self.resolution as f32;
             for (j, side) in slot.sides.iter_mut().enumerate() {
                 let frustum = Frustum::new(side.view);
                 let inside = |c: &&Caster| frustum.touches(c.middle, c.radius);
-                let counted = casters[near].iter().filter(counts);
                 side.focused = false;
-                let contents = counted.filter(inside).fold(1, |sum: u64, c| {
-                    side.focused |= focused(c, &slot.light);
-                    (sum.rotate_left(5) ^ c.contents).wrapping_mul(0x9e37_79b9_7f4a_7c15)
-                });
-                if side.contents == Some(contents) {
-                    side.late = 0;
-                } else {
-                    side.late += 1;
-                    let far = slot.light.position.distance(middle);
-                    wrong.push(Wrong {
-                        moved,
-                        focused: side.focused && slot.seen,
-                        seen: slot.seen,
-                        first: side.contents.is_none(),
-                        urgency: side.late as f32 / (HALF_AS_URGENT + far),
-                        far,
-                        near,
-                        side: j,
-                        contents,
-                    });
+                let mut contents = Contents::NOTHING;
+                for caster in casters[near].iter().filter(counts).filter(inside) {
+                    side.focused |= focused(caster, &slot.light);
+                    contents.add(caster, moving(caster));
                 }
+                let visible =
+                    slot.seen && (!sharp || camera.touches_between(&side.corners, border));
+                let entering = sharp && visible && !side.visible && side.contents.is_some();
+                side.visible = visible;
+                let settled = side.stood.replace(contents.still) == Some(contents.still);
+                let focused = side.focused && slot.seen;
+                if side.contents.is_some_and(|c| c.all == contents.all) {
+                    // Something in it may count as standing still by now.
+                    (side.contents, side.late) = (Some(contents), 0);
+                    continue;
+                }
+                let only_moved = side.contents.is_some_and(|c| c.still == contents.still);
+                if sharp && only_moved && !visible && !focused {
+                    side.late = 0;
+                    continue;
+                }
+                side.late += 1;
+                let first = side.contents.is_none();
+                let far = slot.light.position.distance(middle);
+                wrong.push(Wrong {
+                    moved,
+                    entering,
+                    focused,
+                    // A light has no shadow before all of its maps are there.
+                    seen: visible || (slot.seen && first),
+                    first,
+                    urgency: side.late as f32 / (HALF_AS_URGENT + far),
+                    far,
+                    near,
+                    side: j,
+                    contents,
+                    settled,
+                });
             }
         }
         // Of those with the own character only the closest go before all others.
@@ -496,7 +786,7 @@ impl LocalShadows {
         }
         // Then those in view, and of them those that were never drawn.
         wrong.sort_by(|a, b| {
-            let order = |w: &Wrong| (w.moved, w.focused, w.seen, w.first);
+            let order = |w: &Wrong| (w.moved, w.entering, w.focused, w.seen, w.first);
             (order(b).cmp(&order(a))).then_with(|| b.urgency.total_cmp(&a.urgency))
         });
         let mut sides = Vec::new();
@@ -504,7 +794,7 @@ impl LocalShadows {
         for late in wrong {
             let (near, j, contents) = (late.near, late.side, late.contents);
             let i = self.checked[near];
-            if !late.focused {
+            if !late.focused && !late.entering {
                 if counted >= updates as usize && !late.moved {
                     break;
                 }
@@ -514,19 +804,70 @@ impl LocalShadows {
                 continue;
             };
             let side = &mut slot.sides[j];
+            let (layer, still, now) = (i * 6 + j, contents.still, self.frame);
+            let kept = self.kept.has(side.kept, layer, still, now);
+            let before = match (side.contents, side.kept) {
+                (Some(old), _) if !old.moving && old.still == still => Before::There,
+                (_, Some(place)) if kept => Before::Kept(place),
+                _ => Before::Nothing,
+            };
+            // Not what changes all the time, as around a light that moves.
+            let worth = contents.moving && !kept && (before == Before::There || late.settled);
+            let keep = if worth {
+                self.kept.take(side.kept, layer, still, now)
+            } else {
+                None
+            };
+            if keep.is_some() {
+                side.kept = keep;
+            }
             (side.contents, side.late) = (Some(contents), 0);
             let frustum = Frustum::new(side.view);
-            let inside = casters[near]
-                .iter()
-                .filter(counts)
-                .filter(|c| frustum.touches(c.middle, c.radius));
+            let inside = |c: &&Caster| counts(c) && frustum.touches(c.middle, c.radius);
+            let inside = || casters[near].iter().filter(inside);
+            let (first, then) = if before == Before::Nothing && keep.is_none() {
+                (draws.calls(inside(), out), Vec::new())
+            } else {
+                let first = if before == Before::Nothing {
+                    draws.calls(inside().filter(|c| !moving(c)), out)
+                } else {
+                    Vec::new()
+                };
+                (first, draws.calls(inside().filter(|c| moving(c)), out))
+            };
             sides.push(SideDraw {
-                layer: i * 6 + j,
+                layer,
                 view: side.view,
-                calls: draws.calls(inside, out),
+                before,
+                first,
+                keep,
+                then,
             });
         }
         sides
+    }
+
+    /// Copies the map `layer` to a place for what stands still.
+    pub fn keep(&self, encoder: &mut wgpu::CommandEncoder, layer: usize, place: usize) {
+        if let Some(kept) = &self.kept_maps {
+            self.map.copy(encoder, layer, (kept, place));
+        }
+    }
+
+    /// Copies what stands still back to the map `layer`.
+    pub fn put_back(&self, encoder: &mut wgpu::CommandEncoder, place: usize, layer: usize) {
+        if let Some(kept) = &self.kept_maps {
+            kept.copy(encoder, place, (&self.map, layer));
+        }
+    }
+
+    /// How many textures it has, and their bytes.
+    pub fn textures(&self) -> (usize, u64) {
+        let kept = self.kept_maps.as_ref();
+        (
+            usize::from(self.used) + usize::from(kept.is_some()),
+            self.map.bytes + kept.map_or(0, |maps| maps.bytes),
+        )
     }
 
     /// Which shadow a light has.
@@ -554,7 +895,8 @@ impl LocalShadows {
     /// been, and the oldest of those with the player's own character.
     pub fn waiting(&self) -> (usize, u32, u32) {
         let slots = self.slots.iter().flatten().filter(|s| s.active && s.seen);
-        let sides = slots.flat_map(|s| &s.sides).filter(|side| side.late > 0);
+        let sides = slots.flat_map(|s| &s.sides);
+        let sides = sides.filter(|side| side.visible && side.late > 0);
         sides.fold((0, 0, 0), |(count, oldest, own), side| {
             let own = if side.focused {
                 own.max(side.late)
@@ -633,8 +975,21 @@ mod tests {
         }
     }
 
+    /// How a map was drawn.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    struct Drawn {
+        layer: usize,
+        before: Before,
+        keep: Option<usize>,
+        /// Things drawn first and on top.
+        things: [u32; 2],
+    }
+
     struct Test {
         shadows: LocalShadows,
+        camera: Camera,
+        /// The maps of the last frame.
+        drawn: Vec<Drawn>,
         device: wgpu::Device,
         mesh: Mesh,
         settings: LocalLighting,
@@ -654,6 +1009,8 @@ mod tests {
             let cube = MeshData::cuboid(Vec3::ONE);
             Self {
                 shadows: LocalShadows::new(&device, kind),
+                camera: Camera::look_at(Vec3::new(0.0, 20.0, 40.0), Vec3::ZERO),
+                drawn: Vec::new(),
                 mesh: Mesh::upload(&uploader, &cube, None).unwrap(),
                 device,
                 settings: LocalLighting {
@@ -678,8 +1035,7 @@ mod tests {
             cubes: &[Vec3],
             covered: &HashSet<u64>,
         ) -> Vec<usize> {
-            let camera = Camera::look_at(Vec3::new(0.0, 20.0, 40.0), Vec3::ZERO);
-            let frustum = Frustum::new(camera.view_projection(1.0));
+            let frustum = Frustum::new(self.camera.view_projection(1.0));
             let lights = lights.iter().map(|(id, at)| ShiningLight {
                 id: Some(*id),
                 light: PointLight {
@@ -688,7 +1044,7 @@ mod tests {
                 },
                 now: 1.0,
             });
-            let in_view = lights_in_view(lights.clone(), &camera, &frustum);
+            let in_view = lights_in_view(lights.clone(), &self.camera, &frustum);
             let mut draws = DrawList::default();
             for at in cubes {
                 draws.add(&self.mesh, [(Mat4::from_translation(*at), Color::WHITE)]);
@@ -703,12 +1059,31 @@ mod tests {
                 Vec3::ZERO,
                 self.clock,
             );
-            let mut near = draws.near(&self.shadows.spheres(covered));
+            let spheres = self.shadows.spheres(covered);
+            let mut near = draws.near(&spheres, |contents, i| self.shadows.moves(contents, i));
             for caster in near.iter_mut().flatten() {
                 caster.animated = self.walkers;
+                caster.moving |= self.walkers;
             }
-            let sides = self.shadows.outdated(&near, &draws, &mut out);
-            sides.iter().map(|side| side.layer).collect()
+            let shadows = &mut self.shadows;
+            let sides = shadows.outdated(&mut near, &draws, &frustum, true, &mut out);
+            let things = |calls: &[Call]| calls.iter().map(|c| c.instances.len() as u32).sum();
+            let drawn = sides.iter().map(|side| Drawn {
+                layer: side.layer,
+                before: side.before,
+                keep: side.keep,
+                things: [things(&side.first), things(&side.then)],
+            });
+            self.drawn = drawn.collect();
+            self.drawn.iter().map(|side| side.layer).collect()
+        }
+
+        /// The only map of the last frame.
+        fn only(&self) -> (Before, Option<usize>, [u32; 2]) {
+            let [one] = self.drawn[..] else {
+                panic!("{:?}", self.drawn);
+            };
+            (one.before, one.keep, one.things)
         }
 
         fn strengths(&self) -> Vec<(u64, f32)> {
@@ -735,6 +1110,109 @@ mod tests {
         // The light itself moves.
         assert_eq!(test.frame(&[(7, Vec3::Y * 0.1)], &[left]).len(), 6);
         assert_eq!(test.frame(&[(7, Vec3::Y * 0.101)], &[left]), NONE, "barely");
+    }
+
+    #[test]
+    fn what_stands_still_is_drawn_once() {
+        let mut test = Test::new();
+        let light = [(7, Vec3::ZERO)];
+        let (wall, walker) = (Vec3::X * 4.0, |i: u8| {
+            Vec3::X * 2.5 + Vec3::Y * 0.01 * f32::from(i)
+        });
+        test.frame(&light, &[wall]);
+        assert!(test.drawn.iter().all(|d| d.before == Before::Nothing));
+        assert!(test.drawn.iter().all(|d| d.keep.is_none()), "nobody there");
+        // Somebody comes: what is in the map is what stands still.
+        test.frame(&light, &[wall, walker(0)]);
+        assert_eq!(test.only(), (Before::There, Some(0), [0, 1]));
+        for i in 1..5 {
+            test.frame(&light, &[wall, walker(i)]);
+            assert_eq!(test.only(), (Before::Kept(0), None, [0, 1]));
+        }
+        // They leave, and come back.
+        test.frame(&light, &[wall]);
+        assert_eq!(test.only(), (Before::Kept(0), None, [0, 0]));
+        test.frame(&light, &[wall, walker(5)]);
+        assert_eq!(test.only(), (Before::There, None, [0, 1]));
+        // The wall goes: all at once, and when nothing more changes it is kept.
+        test.frame(&light, &[walker(6)]);
+        assert_eq!(test.only(), (Before::Nothing, None, [1, 0]));
+        test.frame(&light, &[walker(7)]);
+        assert_eq!(test.only(), (Before::Nothing, Some(0), [0, 1]));
+        test.frame(&light, &[walker(8)]);
+        assert_eq!(test.only(), (Before::Kept(0), None, [0, 1]));
+        // The light moves: nothing that was kept is right any more.
+        let light = [(7, Vec3::Y * 0.1)];
+        test.frame(&light, &[walker(9)]);
+        assert_eq!(test.drawn.len(), 6);
+        assert!(test.drawn.iter().all(|d| d.before == Before::Nothing));
+    }
+
+    #[test]
+    fn who_stops_is_not_drawn_again() {
+        let mut test = Test::new();
+        let light = [(7, Vec3::ZERO)];
+        let (there, further) = (Vec3::X * 3.0, Vec3::X * 3.1);
+        test.frame(&light, &[]);
+        test.frame(&light, &[there]);
+        assert_eq!(test.only(), (Before::There, Some(0), [0, 1]));
+        for _ in 0..2 * STILL {
+            assert_eq!(test.frame(&light, &[there]), NONE);
+        }
+        // It counts as standing now, and is what the map holds.
+        test.frame(&light, &[there, further]);
+        assert_eq!(test.only().0, Before::There);
+        assert_eq!(test.only().2, [0, 1]);
+    }
+
+    #[test]
+    fn a_place_for_what_stands_still_goes_to_who_needs_it() {
+        assert_eq!(Kept::places(192, 256), 96);
+        assert_eq!(Kept::places(192, 384), 85, "48 MB");
+        assert_eq!(Kept::places(192, 4096), 0);
+        let mut kept = Kept(vec![None; 2]);
+        assert_eq!(kept.take(None, 10, 5, 100), Some(0));
+        assert_eq!(kept.take(None, 11, 5, 100), Some(1));
+        assert_eq!(kept.take(None, 12, 5, 101), None, "both are in use");
+        assert!(kept.has(Some(0), 10, 5, 110));
+        assert!(
+            !kept.has(Some(0), 10, 6, 110),
+            "something else stands there"
+        );
+        assert!(!kept.has(Some(0), 11, 5, 110), "of another map");
+        assert!(!kept.has(None, 10, 5, 110));
+        assert_eq!(kept.take(Some(0), 10, 6, 110), Some(0), "its own again");
+        let later = 100 + KEPT_FOR + 1;
+        assert_eq!(kept.take(None, 12, 5, later), Some(1));
+        assert!(!kept.has(Some(1), 11, 5, later), "it has lost it");
+    }
+
+    #[test]
+    fn maps_out_of_view_wait_until_they_are_seen() {
+        let mut test = Test::new();
+        test.settings.shadow_updates = 6;
+        let light = [(7, Vec3::ZERO)];
+        // From 2 m beside the light away from it: only what is to the right is in view.
+        let away = Camera::look_at(Vec3::X * 2.0, Vec3::X * 10.0);
+        let back = Camera::look_at(Vec3::X * 9.0, Vec3::ZERO);
+        let left = |i: u8| Vec3::X * -3.0 + Vec3::Y * 0.01 * f32::from(i);
+        test.camera = away;
+        for _ in 0..2 {
+            test.frame(&light, &[]);
+        }
+        assert_eq!(test.frame(&light, &[left(0)]), NONE);
+        assert_eq!(test.frame(&light, &[left(1)]), NONE);
+        assert_eq!(test.shadows.waiting(), (0, 0, 0), "nobody sees it");
+        // At once, even if there is no turn left for it.
+        test.settings.shadow_updates = 1;
+        test.camera = back;
+        assert_eq!(test.frame(&light, &[left(2), Vec3::X * 3.0]), [1, 0]);
+        // What does not move is drawn out of view too, when it is its turn.
+        test.camera = away;
+        for _ in 0..2 * STILL {
+            test.frame(&light, &[left(2), Vec3::X * 3.0]);
+        }
+        assert_eq!(test.frame(&light, &[Vec3::X * 3.0]), [1]);
     }
 
     #[test]
