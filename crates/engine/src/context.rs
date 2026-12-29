@@ -875,12 +875,15 @@ impl Context {
 
     /// Before the particles of this frame: waves throw some up.
     pub(crate) fn update_water_contacts(&mut self) {
+        let (width, height) = self.viewport().into();
         let scene = &mut self.scene;
+        let view = scene.camera.view_projection(width / height.max(1.0));
+        let view = crate::render::Frustum::new(view);
         scene.contacts.update(
             scene.water.as_ref(),
             scene.grass.wind.direction,
             scene.grass.clock,
-            scene.camera.position,
+            (scene.camera.position, |at, radius| view.touches(at, radius)),
             &mut scene.particles,
         );
     }

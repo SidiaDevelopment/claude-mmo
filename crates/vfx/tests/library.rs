@@ -118,6 +118,14 @@ fn a_folder_that_is_not_there_is_an_error_and_no_panic() {
     assert_eq!(library.names().count(), 0);
 }
 
+/// Asks as frames do, until something has changed or it takes far too long.
+fn noticed(library: &mut Library) -> bool {
+    (0..500).any(|_| {
+        std::thread::sleep(Duration::from_millis(20));
+        library.refresh()
+    })
+}
+
 #[test]
 fn changed_new_and_removed_files_are_read_again() {
     let folder = scratch("reload");
@@ -182,12 +190,20 @@ fn changed_new_and_removed_files_are_read_again() {
     player.update(&mut stage, &library, 0.4, engine::Vec3::ZERO);
     assert!(!player.is_playing(id));
 
-    // Asked in every frame, the folder is only looked at now and then.
+    // Asked in every frame, a thread looks at the folder now and then.
     std::fs::write(folder.join("three.vfx"), effect(THREE, "three", "quad")).unwrap();
     assert!(!library.refresh(), "too soon after the last look");
-    std::thread::sleep(Duration::from_millis(450));
-    assert!(library.refresh());
+    assert!(noticed(&mut library));
     assert_eq!(library.names().count(), 2);
+    std::fs::remove_file(folder.join("three.vfx")).unwrap();
+    assert!(noticed(&mut library));
+    assert_eq!(library.names().count(), 1);
+    // What was read at once is no news from the thread.
+    wait();
+    std::fs::write(folder.join("two.vfx"), effect(TWO, "two", "quad")).unwrap();
+    assert!(library.refresh_now());
+    std::thread::sleep(Duration::from_millis(900));
+    assert!(!library.refresh());
     std::fs::remove_dir_all(&folder).unwrap();
 }
 

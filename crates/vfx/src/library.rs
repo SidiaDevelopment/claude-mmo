@@ -7,8 +7,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use engine::{Context, EffectPicture};
 use ids::asset::{file_in, files, missing, AssetId, Claimed};
@@ -17,7 +18,7 @@ use serde_json::Value;
 use crate::effect::Effect;
 use crate::variables::{read_variants, write_variants, Settings, Variants, VariantsFile};
 
-/// How often [`Library::refresh`] really looks at the folder.
+/// How often the thread behind [`Library::refresh`] looks at the folder.
 const INTERVAL: Duration = Duration::from_millis(400);
 
 /// What a file was like when it was read: it is read again when this differs.
@@ -25,6 +26,75 @@ type Stamp = (Option<SystemTime>, u64);
 
 fn stamp(path: &Path) -> Stamp {
     vfs::stamp(path).unwrap_or((None, 0))
+}
+
+/// The files there are, and how each was at that time.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Found {
+    /// Whether the folder can be read at all.
+    there: bool,
+    pictures: BTreeMap<String, Stamp>,
+    /// By the file within the folder.
+    effects: BTreeMap<String, Stamp>,
+    variants: BTreeMap<PathBuf, Stamp>,
+}
+
+impl Found {
+    fn look(folder: &Path, pictures: &Path) -> Self {
+        let stamped = |(name, path): (String, PathBuf)| (name, stamp(&path));
+        let pictures = files_of(pictures, "png").unwrap_or_default();
+        let effects = vfs::read_dir(folder).and_then(|_| files(folder, "vfx"));
+        let there = effects.is_ok();
+        let effects = effects.unwrap_or_default().into_iter();
+        let variants = files(folder, "variants").unwrap_or_default().into_iter();
+        Self {
+            there,
+            pictures: pictures.into_iter().map(stamped).collect(),
+            effects: effects
+                .map(|path| stamped((file_in(folder, &path), path)))
+                .collect(),
+            variants: variants.map(|path| (path.clone(), stamp(&path))).collect(),
+        }
+    }
+}
+
+/// A thread that looks at the files: hundreds of them take several milliseconds, which
+/// would be a hitch in every one of these frames.
+struct Watcher {
+    /// What it found whenever that was something else than before.
+    found: Receiver<Found>,
+    /// It ends once this is gone.
+    _end: Sender<()>,
+}
+
+impl Watcher {
+    /// `None`: nothing there ever changes, or there is no thread to be had.
+    fn new(folder: &Path, pictures: &Path) -> Option<Self> {
+        if vfs::is_mounted(folder) && vfs::is_mounted(pictures) {
+            return None;
+        }
+        let (folder, pictures) = (folder.to_owned(), pictures.to_owned());
+        let (send, found) = channel();
+        let (end, ended) = channel::<()>();
+        let work = move || {
+            let mut before = None;
+            while ended.recv_timeout(INTERVAL) == Err(RecvTimeoutError::Timeout) {
+                let now = Found::look(&folder, &pictures);
+                if before.as_ref() != Some(&now) {
+                    before = Some(now.clone());
+                    if send.send(now).is_err() {
+                        break;
+                    }
+                }
+            }
+        };
+        let thread = std::thread::Builder::new().name("effect files".into());
+        thread
+            .spawn(work)
+            .inspect_err(|problem| tracing::warn!(%problem, "changed effects are not noticed"))
+            .ok()?;
+        Some(Self { found, _end: end })
+    }
 }
 
 /// What is played: an effect, and which of its variants.
@@ -94,7 +164,10 @@ pub struct Library {
     /// What is wrong with `.variants` files.
     variant_errors: Vec<String>,
     picture_errors: BTreeMap<String, String>,
-    looked: Instant,
+    /// Whether the folder could be read.
+    there: bool,
+    /// From the first [`refresh`](Self::refresh) on; `Some(None)` where none is needed.
+    watcher: Option<Option<Watcher>>,
 }
 
 impl Library {
@@ -133,7 +206,8 @@ impl Library {
             other_errors: Vec::new(),
             variant_errors: Vec::new(),
             picture_errors: BTreeMap::new(),
-            looked: Instant::now(),
+            there: false,
+            watcher: None,
         }
     }
 
@@ -166,18 +240,35 @@ impl Library {
         &self.folder
     }
 
-    /// Reads changed, new and removed files again, at most every 0.4 seconds:
-    /// call it in every frame. `true` if something changed.
+    /// Reads changed, new and removed files again, about half a second after they
+    /// changed: call it in every frame, a thread does the looking. `true` if something
+    /// changed.
     pub fn refresh(&mut self) -> bool {
-        if self.looked.elapsed() < INTERVAL {
+        if self.folder.as_os_str().is_empty() {
             return false;
         }
-        self.refresh_now()
+        let new = || Watcher::new(&self.folder, &self.pictures_folder);
+        let watcher = self.watcher.get_or_insert_with(new);
+        let found = watcher.as_ref().and_then(|w| w.found.try_iter().last());
+        found.is_some_and(|found| found != self.known()) && self.refresh_now()
     }
 
-    /// The same without waiting.
+    /// The files as they were read.
+    fn known(&self) -> Found {
+        let read = self.entries.iter().filter(|(_, entry)| !entry.made_up);
+        let variants = self.variant_files.iter();
+        Found {
+            there: self.there,
+            pictures: self.known_pictures.clone(),
+            effects: read.map(|(file, e)| (file.clone(), e.stamp)).collect(),
+            variants: variants
+                .map(|(path, (at, _))| (path.clone(), *at))
+                .collect(),
+        }
+    }
+
+    /// The same at once, without the thread.
     pub fn refresh_now(&mut self) -> bool {
-        self.looked = Instant::now();
         if self.folder.as_os_str().is_empty() {
             return false;
         }
@@ -203,6 +294,7 @@ impl Library {
 
         // Not there at all is an error here, although nothing is in it either way.
         let found = vfs::read_dir(&self.folder).and_then(|_| files(&self.folder, "vfx"));
+        self.there = found.is_ok();
         let paths = found.unwrap_or_else(|error| {
             let folder = self.folder.display();
             self.other_errors

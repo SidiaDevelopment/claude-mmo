@@ -364,7 +364,7 @@ pub(super) struct Call<'a> {
 }
 
 /// The space a camera or a light sees, as planes pointing inwards.
-pub(super) struct Frustum([Vec4; 6]);
+pub(crate) struct Frustum([Vec4; 6]);
 
 impl Frustum {
     pub fn new(view_projection: Mat4) -> Self {

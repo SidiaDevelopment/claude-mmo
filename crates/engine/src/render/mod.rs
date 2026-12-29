@@ -70,7 +70,7 @@ use std::sync::Arc;
 use egui_wgpu::ScreenDescriptor;
 use winit::window::Window;
 
-pub(crate) use batch::DrawList;
+pub(crate) use batch::{DrawList, Frustum};
 pub use capture::FilmFrame;
 pub(crate) use capture::ScreenshotDone;
 pub use effect_picture::EffectPicture;

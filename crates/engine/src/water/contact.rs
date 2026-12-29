@@ -31,6 +31,8 @@ pub(crate) const CELL: f32 = 2.0;
 /// Metres around an obstacle in which there can be foam of it, also behind it.
 const AROUND: f32 = 1.3;
 const BEHIND: f32 = 3.2;
+/// And up and down with the waves, for telling whether that is in view.
+const HIGH: f32 = 3.0;
 /// Spray further away is not worth its particles.
 const SPRAY_FAR: f32 = 90.0;
 /// No splash lasts longer, in seconds.
@@ -354,13 +356,14 @@ pub(crate) struct Contacts {
 }
 
 impl Contacts {
-    /// Call once in each frame, before the particles are.
+    /// Call once in each frame, before the particles are. `eye`: where the camera is, and
+    /// whether it sees anything of a sphere: foam elsewhere is not worked out.
     pub fn update(
         &mut self,
         water: Option<&Water>,
         wind: Vec2,
         clock: f64,
-        eye: Vec3,
+        (eye, seen): (Vec3, impl Fn(Vec3, f32) -> bool),
         particles: &mut ParticleSystem,
     ) {
         let moving = std::mem::take(&mut self.moving);
@@ -417,7 +420,11 @@ impl Contacts {
         self.corner = ((flat / CELL).floor() - CELLS as f32 * 0.5) * CELL;
         let end = self.corner + CELLS as f32 * CELL;
         let near = |o: &WaterObstacle| {
-            o.center.cmpgt(self.corner).all() && o.center.cmplt(end).all() && o.foam > 0.0
+            let middle = Vec3::new(o.center.x, waves.level(), o.center.y);
+            o.center.cmpgt(self.corner).all()
+                && o.center.cmplt(end).all()
+                && o.foam > 0.0
+                && seen(middle, o.half.length() + o.radius + BEHIND + HIGH)
         };
         let mut shown: Vec<(f32, ObstacleRecord)> = Vec::new();
         for (i, fixed) in self.fixed.iter().enumerate() {
@@ -434,9 +441,11 @@ impl Contacts {
             .map(|(shape, at)| Fixed::new(shape.moved(*at), &waves))
             .collect();
         if !floats.is_empty() {
-            let seas: Vec<Sea> = (0..needed as i64)
-                .map(|back| waves.at((step - back) as f64 * STEP))
-                .collect();
+            let past = || {
+                let times = (0..needed as i64).map(|back| (step - back) as f64 * STEP);
+                times.map(|time| waves.at(time)).collect::<Vec<Sea>>()
+            };
+            let seas = std::cell::LazyCell::new(past);
             for (i, float) in floats.iter().enumerate() {
                 let WaterObstacle {
                     center,
@@ -457,7 +466,10 @@ impl Contacts {
         shown.sort_by(|a, b| a.0.total_cmp(&b.0));
         shown.truncate(MOST);
         self.records.extend(shown.iter().map(|s| s.1));
-        self.sort_into_cells();
+        // Without any, nobody looks at the cells.
+        if !self.records.is_empty() {
+            self.sort_into_cells();
+        }
     }
 
     fn learn(&mut self, water: &Water, waves: &Waves) {
@@ -635,6 +647,9 @@ mod tests {
         }
     }
 
+    /// Everything is seen from there.
+    const AROUND_ORIGIN: (Vec3, fn(Vec3, f32) -> bool) = (Vec3::Y, |_, _| true);
+
     fn rock(x: f32, z: f32) -> WaterObstacle {
         WaterObstacle {
             center: Vec2::new(x, z),
@@ -684,7 +699,7 @@ mod tests {
         let look = |contacts: &mut Contacts, particles: &mut ParticleSystem, time: f64| {
             let mut water = water(Vec::new(), time);
             water.obstacles = obstacles.clone();
-            contacts.update(Some(&water), Vec2::X, 0.0, Vec3::Y, particles);
+            contacts.update(Some(&water), Vec2::X, 0.0, AROUND_ORIGIN, particles);
             particles.update();
         };
         let (mut early, mut drops) = (Contacts::default(), ParticleSystem::default());
@@ -706,6 +721,32 @@ mod tests {
     }
 
     #[test]
+    fn foam_out_of_view_is_left_out_and_the_same_once_it_is_seen() {
+        let obstacles: Arc<[WaterObstacle]> = vec![rock(3.0, 4.0), rock(-6.0, 1.0)].into();
+        let look = |contacts: &mut Contacts, time: f64, from: f32| {
+            let mut water = water(Vec::new(), time);
+            water.obstacles = obstacles.clone();
+            let seen = |at: Vec3, _: f32| at.x > from;
+            let mut particles = ParticleSystem::default();
+            contacts.update(Some(&water), Vec2::X, 0.0, (Vec3::Y, seen), &mut particles);
+        };
+        let (mut turning, mut always) = (Contacts::default(), Contacts::default());
+        for i in 0..100 {
+            let time = 50.0 + f64::from(i) * 0.05;
+            look(&mut turning, time, if i < 50 { 100.0 } else { 0.0 });
+            look(&mut always, time, -100.0);
+            let all = &always.records;
+            assert_eq!(all.len(), 2);
+            if i < 50 {
+                assert!(turning.records.is_empty());
+            } else {
+                assert_eq!(turning.records.len(), 1);
+                assert!(all.contains(&turning.records[0]));
+            }
+        }
+    }
+
+    #[test]
     fn foam_comes_and_goes_with_the_waves() {
         let (mut contacts, mut particles) = (Contacts::default(), ParticleSystem::default());
         let obstacles: Arc<[WaterObstacle]> = vec![rock(3.0, 4.0)].into();
@@ -713,7 +754,7 @@ mod tests {
         for i in 0..200 {
             let mut water = water(Vec::new(), f64::from(i) * 0.2);
             water.obstacles = obstacles.clone();
-            contacts.update(Some(&water), Vec2::X, 0.0, Vec3::Y, &mut particles);
+            contacts.update(Some(&water), Vec2::X, 0.0, AROUND_ORIGIN, &mut particles);
             let now = contacts.records[0].foam[0][0];
             (least, most) = (least.min(now), most.max(now));
         }
@@ -724,7 +765,7 @@ mod tests {
     fn what_lies_behind_a_rock_gets_no_spray() {
         let water = water(vec![rock(0.0, 0.0), rock(3.0, 0.0)], 0.0);
         let (mut contacts, mut particles) = (Contacts::default(), ParticleSystem::default());
-        contacts.update(Some(&water), Vec2::X, 0.0, Vec3::Y, &mut particles);
+        contacts.update(Some(&water), Vec2::X, 0.0, AROUND_ORIGIN, &mut particles);
         assert_eq!(contacts.fixed[0].exposed, 1.0);
         assert!(contacts.fixed[1].exposed < 0.4);
     }

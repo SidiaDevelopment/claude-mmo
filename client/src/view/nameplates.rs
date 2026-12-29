@@ -51,6 +51,9 @@ const HIDDEN_TARGET: f32 = 0.3;
 /// Metres that a plate at its own place counts as nearer, so that two plates
 /// do not keep swapping.
 const KEEP_PLACE: f32 = 1.0;
+/// Seconds between two looks at whether somebody is hidden: every look compares two rays
+/// with all obstacles of the map.
+const LOOK_EVERY: f64 = 0.1;
 /// How large a mark above a name is, and the space between the two.
 const MARK: f32 = 25.0;
 const MARK_GAP: f32 = 7.0;
@@ -64,8 +67,36 @@ const RISE: f32 = 70.0;
 #[derive(Default)]
 pub struct Nameplates {
     plates: HashMap<EntityId, Shown>,
+    sights: HashMap<EntityId, Sight>,
     /// Where each damage number was moved to be readable.
     numbers: HashMap<u64, egui::Vec2>,
+}
+
+/// Whether somebody was hidden when that was last looked at.
+#[derive(Clone, Copy)]
+struct Sight {
+    hidden: bool,
+    /// When to look again.
+    again: f64,
+}
+
+impl Sight {
+    /// `look`: whether they are hidden now.
+    fn next(before: Option<Self>, id: EntityId, now: f64, look: impl FnOnce() -> bool) -> Self {
+        match before {
+            // Not if the clock was set back.
+            Some(before) if (now..=now + LOOK_EVERY).contains(&before.again) => before,
+            // Whoever came at the same time is not looked at together ever after.
+            None => Self {
+                hidden: look(),
+                again: now + LOOK_EVERY * (id.0 % 7 + 1) as f64 / 7.0,
+            },
+            Some(_) => Self {
+                hidden: look(),
+                again: now + LOOK_EVERY,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -189,7 +220,7 @@ impl Nameplates {
     /// The plates in view, each where it would be without the others. There
     /// is none for the player: name and health are in the corner.
     fn wanted<'a>(
-        &self,
+        &mut self,
         ctx: &Context,
         painter: &Painter,
         (models, actors): (&Models, &Actors),
@@ -198,6 +229,8 @@ impl Nameplates {
         now: f64,
     ) -> Vec<Plate<'a>> {
         let eye = ctx.camera().position;
+        let before = std::mem::take(&mut self.sights);
+        let mut sights = HashMap::with_capacity(before.len());
         let plate = |(id, entity): (&EntityId, &'a Entity)| {
             let selected = world.target() == Some(*id);
             let villager = actors.villager(*id);
@@ -228,11 +261,16 @@ impl Nameplates {
             };
             let at = project(ctx, feet + Vec3::Y * (height + 0.25))?;
             let stands = Vec2::new(feet.x, feet.z);
-            let hidden = is_hidden(eye, feet, height, |ray, reach| {
-                raycast::first_opaque(ray, world, reach, |obstacle| {
-                    is_open(obstacle, open) || distance_to(obstacle, stands) < -WITHIN
+            let look = || {
+                is_hidden(eye, feet, height, |ray, reach| {
+                    raycast::first_opaque(ray, world, reach, |obstacle| {
+                        is_open(obstacle, open) || distance_to(obstacle, stands) < -WITHIN
+                    })
                 })
-            });
+            };
+            let sight = Sight::next(before.get(id).copied(), *id, now, look);
+            sights.insert(*id, sight);
+            let hidden = sight.hidden;
             let at_its_place = self.plates.get(id).is_some_and(|s| s.lift < 1.0);
             Some(Plate {
                 id: *id,
@@ -254,7 +292,9 @@ impl Nameplates {
         let faded =
             |p: &Plate| p.opacity == 0.0 && self.plates.get(&p.id).is_none_or(|s| s.opacity < 0.05);
         let plates = world.entities.iter().filter_map(plate);
-        plates.filter(|p| !faded(p)).collect()
+        let plates = plates.filter(|p| !faded(p)).collect();
+        self.sights = sights;
+        plates
     }
 
     fn draw_numbers(
@@ -716,6 +756,28 @@ mod tests {
         let row: Vec<Rect> = (-5..=5).map(|n| rect(n as f32 * 80.0, 0.0)).collect();
         let moved = free_place(number, &row, None);
         assert!(!row.iter().any(|r| overlap(r, &number.translate(moved))));
+    }
+
+    #[test]
+    fn whether_somebody_is_hidden_is_not_looked_at_in_every_frame() {
+        let mut looks = 0;
+        let mut sight = None;
+        for frame in 0..100 {
+            let now = 5.0 + f64::from(frame) * 0.01;
+            sight = Some(Sight::next(sight, EntityId(3), now, || {
+                looks += 1;
+                frame >= 50
+            }));
+            let hidden = sight.unwrap().hidden;
+            assert!(if frame < 50 {
+                !hidden
+            } else {
+                hidden || frame < 61
+            });
+        }
+        assert!((9..=12).contains(&looks), "{looks}");
+        let back = Sight::next(sight, EntityId(3), 1.0, || false);
+        assert!(!back.hidden, "the clock was set back");
     }
 
     #[test]
