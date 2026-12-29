@@ -81,6 +81,25 @@ therefore takes longer than a player's.
 **Fix:** never ask with a lock held: look up, unlock, load, lock again to put it in
 (`things::models::Models::get`).
 
+### "Animated" is not "moves"
+
+**Cause:** what a character holds is drawn as a plain mesh with a new transform in
+every frame, so `mesh.is_skinned()` does not find it.
+**Fix:** whoever keeps what stands still apart has to look at whether a thing was the
+same in the frames before (`LocalShadows::moves`), or everybody with a sword spoils it.
+
+### A pass goes on reading a picture that no longer exists
+
+**Cause:** its bind group is kept as long as the *size* is the same, but the texture
+was made anew for another reason (another number of samples, another scale).
+**Fix:** keep bind groups by `Targets::id()`, or by the texture view they were made of.
+
+### 2x MSAA is refused
+
+**Cause:** wgpu allows it only with `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES` and if the
+card can do it for that format; the pretend device of the tests takes only 1 and 4.
+**Fix:** ask with `Gpu::samples`, and look at 2x on a real card.
+
 ## Tips
 
 ### A picture for egui may be at most 2048 wide
@@ -170,6 +189,17 @@ one `.ppm` for each map and prints how long it took.
 The shader of the ground finds the edge between two covers in it. Whoever mixes
 colours with it has to clamp it first, or grass turns black and cobbles pink.
 
+### Models made by a thread
+
+`Assets` and `Handle` belong to the thread of the window. A thread makes the raw `Mesh`
+or `AnimatedModel` (`client/src/view/stock.rs`); the window shelves it with `*_made` and
+holds those handles until the users have theirs: the shelf only keeps weak references.
+
+### Streaming sounds cost a thread each
+
+kira's `StreamingSoundData` starts a thread for every sound that plays, which wakes
+every millisecond. With a dozen loops in a town that is worse than the memory it saves.
+
 ## Finding out what a shader costs
 
 Building the client for each variant takes one to two minutes. Let `mesh_pass.rs` and
@@ -208,3 +238,23 @@ game runs from the project folder, and a tile of raised stones up to 15 ms. A
 script's `walk_to` has hitches of its own (15 to 20 ms, finding the way): do not
 blame the game for them. `samply` and `cargo flamegraph` need administrator rights
 on Windows (they use its event tracing); timers in the code do not.
+
+## A flame graph on Windows
+
+`samply record` wants `xperf`, but `samply import` reads what `wpr` records, and that comes
+with Windows. Only `wpr` needs administrator rights, so the user has to start it:
+
+1. In a shell with those rights, while a scripted client runs: `wpr -start CPU -filemode`,
+   12 seconds later `wpr -stop town.etl`.
+2. `samply import town.etl --name mmo-client --save-only -n -o prof.json`. The release
+   build has the line tables that this needs; keep the `.pdb` where it was built.
+3. The names of the functions are not in the file. `samply load prof.json` shows it in a
+   browser; a script gets them from `/symbolicate/v5` of the server that this starts.
+
+The `.etl` holds what every program on the computer did: do not pass it on.
+
+## Processor times can be three times as long from one run to the next
+
+`c.game` and `c.draw` of the same build went from 3.5 to 12 ms within minutes (a laptop, no
+other program to be seen), while the graphics card's times stayed within 1 %. Compare the
+processor's only in runs right after each other, with the old build first **and** last.

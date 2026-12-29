@@ -63,6 +63,11 @@ times: whichever was built last makes the other one look up to date, and
 it happened: `cargo clean -p <crate>` for the crates that differ, then
 build. `cmp` of two programs shows whether they are the same.
 
+### `cargo fmt` fails with os error 1224
+
+**Cause:** another program (an editor, a search index) has the file mapped.
+**Fix:** run it again.
+
 ## Tips
 
 ### Lint and test one crate

@@ -32,6 +32,81 @@ decides how *even* it is. In order of worth:
 6. **Processor work repeated each frame**: about 1.5 of 4 to 5.
 7. **Memory**: 1.6 GB of RAM and 1.0 GB on the card; about 0.3 GB are shadow maps.
 
+## Built since, and what it gave
+
+29 December 2026, same computer, 2560x1440, preset as the client starts (so not the
+"everything High" of the tables below). Medians in ms on the graphics card, old and new
+one after the other, mostly a single run each. The harbour's new figure is from after the
+last change (water that is seen is asked about less often), the others from before it.
+
+| Place | Before | After | Mostly because of |
+|---|---|---|---|
+| Square, day | 3.78 | 3.36 | water hidden behind houses is left out |
+| Square, night | 6.02 | 5.46 | the same; lamp maps 0.26 to 0.19 |
+| Square, night, crowd | 6.71 | 5.98 | the same; lamp maps 0.53 to 0.28 |
+| Harbour | 3.62 | 3.56 | |
+| Atomic blast, 6 s of it | 10.86 | 7.35 | clouds of smoke at half the size: 6.1 to 2.3 |
+| Entering the town, longest stop | 495 | 2.4 | a thread makes models and sounds |
+| Through a portal | 56 | 5.6 | the same |
+
+New options at the square at night: 2x smoothing saves 0.2, none 0.5; 75 % resolution
+saves 1.4, 50 % saves 2.6. The processor needs as long as before.
+
+### Where the processor's time goes
+
+The main thread at the square at night with a crowd, 12,057 samples in 12 s.
+[Flame graph](pictures/town-night-processor.svg) (open it in a browser).
+
+| Part | Share |
+|---|---|
+| wgpu turns the recorded passes into commands (`CommandEncoder::finish`) | 30 % |
+| Recording the scene: lists, culling, lights, buffers | 35 % |
+| Game and interface | 21 % |
+| of that: boats that bob on the waves, also with no water in view | 6.5 % |
+| Handing the commands over (`Queue::submit`) | 5 % |
+
+So: fewer draw calls and passes for shadows first; the boats are a small job.
+
+### Boats, and what keeping shadows would give
+
+30 December 2026. **Boats: built.** A thread works out how they move a little ahead, and
+nobody does while they are behind the camera and more than 30 m away
+(`crates/scenery/src/adrift.rs`). The game's part of the processor time at the square at
+night went from 0.91 to 0.74 ms (single runs).
+
+**Shadows: the ceiling, measured.** With everything that stands still kept, for a camera
+that stands still, and without the shadows of who moves. So what can be built gives less.
+
+| Square | Graphics card | Draw calls for shadows | Drawing on the processor |
+|---|---|---|---|
+| Day | 3.4 to 2.8 | 1118 to 0 | 28 % less |
+| Night | 5.4 to 4.4 | 732 to 13 | 40 % less |
+| Night, crowd | 6.0 to 4.7 | 1092 to 13 | 29 % less |
+
+- Nearly all of it are the maps of the **sun and moon**: about 0.9 on the card in each
+  case. Those of lamps are 0.1 to 0.2 (their static part is kept already).
+- Shadows on Low have 303 instead of 677 calls at night, but save only 0.14 on the card.
+- The processor's share is from three runs in a row, the middle one with kept shadows. The
+  computer was two to three times slower then than in other runs, so only the share counts.
+
+**Baking to files** cannot give more than keeping at run time does: the same maps are not
+drawn. But sun and moon move, so it would need many sets, minutes after each change of a
+map, and it lacks who moves. What fits: keep a map of what stands still for each cascade,
+draw people and swaying plants on top, move the sun in small steps. Difficult: the camera
+moves the maps, so new borders have to be filled in.
+
+**Clouds**: 0.57 where the sky is in view, 0.08 on the square.
+
+| Part | ms |
+|---|---|
+| Walking through the clouds | 0.31 |
+| Light from the sun at each step of it: the most that stored light can save | 0.13 |
+| Joining with the last pictures | 0.12 to 0.13 |
+| Shadows of the clouds on the ground | 0.01 |
+
+Their shapes are made once at the start already. A new quarter in every second frame above
+120 frames a second would save about 0.2 on average (an estimate).
+
 ## Graphics card
 
 | Part | Town noon | Town night | Rain, noon | Meadow |
