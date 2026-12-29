@@ -7,32 +7,37 @@
 //! They only ever rise above the ground they lie on. For that the ground under
 //! them is sunk a little, by as much as the usual stone is high, so that feet
 //! still stand on the stones. This way no tile needs a hole in the ground, there
-//! is no seam to close, and a tile that is not there yet is hardly missed.
+//! is no seam to close, and a tile that is not there yet is hardly missed. So a
+//! thread makes them, and no frame has to wait for one.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::thread::JoinHandle;
+use std::time::Instant;
 
 use engine::{Color, Context, Displacement, Mat4, Material, Mesh, MeshData, ModelError};
-use engine::{Vec2, Vec3};
+use engine::{Uploads, Vec2, Vec3};
 
 use super::ground::{self, Block, Floor, Ground, BLOCK, FINE};
 use super::land::{self, Land};
 use super::layout::Layout;
 use assets::Maker;
 
-/// Vertices along each of the ground's finer squares: 5 cm apart.
-const SPLIT: u32 = 8;
+/// Vertices along each of the ground's finer squares: 10 cm apart, four across a
+/// stone. Twice as many cost 2 ms of a frame at night and look nearly the same:
+/// triangles of a few pixels are shaded several times over.
+const SPLIT: u32 = 4;
 /// Metres from the camera between which the stones sink into the ground. With
 /// the camera far above there are none at all, which nobody can see.
-const FADE: (f32, f32) = (10.0, 16.0);
+const FADE: (f32, f32) = (6.0, 9.0);
 /// Tiles are made this many metres before they are needed, and thrown away
 /// when they are farther away than that by the second number.
 const AHEAD: f32 = 3.0;
 const KEPT: f32 = 10.0;
-/// Time for new tiles in one frame. There is always at least one.
-const PAUSE: Duration = Duration::from_micros(700);
+/// Tiles the thread is asked for at a time. The rest waits, as others may be nearer by then.
+const ORDERS: usize = 4;
 
 /// How far the ground lies below its usual place, fully covered with dirt and
 /// with stones.
@@ -76,6 +81,8 @@ pub struct Cobbles {
     /// the tiles on the graphics device: uploading them again would take long.
     grounds: Vec<(BTreeMap<Block, Mesh>, Floor)>,
     tiles: RefCell<HashMap<Block, Tile>>,
+    /// There from the first time that a tile is missing.
+    mason: RefCell<Option<Mason>>,
 }
 
 struct Tile {
@@ -83,6 +90,120 @@ struct Tile {
     mesh: Option<Mesh>,
     /// It is shown until there is one of the ground as it is now.
     old: bool,
+}
+
+struct Order {
+    layout: Arc<Layout>,
+    /// Without its list of squares.
+    floor: Floor,
+    block: Block,
+}
+
+/// The thread that makes tiles.
+struct Mason {
+    /// `None`: there is no thread, or no longer.
+    orders: Option<Sender<Order>>,
+    done: Receiver<(Block, Option<Mesh>)>,
+    thread: Option<JoinHandle<()>>,
+    /// What it has been asked for, and whether the ground is another one since.
+    waiting: HashMap<Block, bool>,
+}
+
+impl Mason {
+    fn new(uploads: Uploads, material: Material, sink: Sink) -> Self {
+        let (orders, coming) = channel::<Order>();
+        let (finished, done) = channel();
+        let work = move || {
+            for order in coming {
+                let start = Instant::now();
+                let block = order.block;
+                let tile = tile(&order.layout, &order.floor, block, sink);
+                let mesh = (!tile.indices.is_empty())
+                    .then(|| uploads.create_mesh(&tile.textured(material.clone())));
+                let mesh = mesh.transpose().unwrap_or_else(|error| {
+                    // The ground is still there without it.
+                    tracing::error!("cannot raise the stones: {error}");
+                    None
+                });
+                tracing::debug!(?block, took = ?start.elapsed(), "laid stones");
+                if finished.send((block, mesh)).is_err() {
+                    break;
+                }
+            }
+        };
+        let thread = std::thread::Builder::new().name("stones".into());
+        let thread = thread
+            .spawn(work)
+            .inspect_err(|problem| tracing::error!(%problem, "no raised stones"))
+            .ok();
+        Self {
+            orders: thread.is_some().then_some(orders),
+            done,
+            thread,
+            waiting: HashMap::new(),
+        }
+    }
+
+    /// Puts the finished tiles to the others.
+    fn collect(&mut self, tiles: &mut HashMap<Block, Tile>) {
+        loop {
+            match self.done.try_recv() {
+                Ok((block, mesh)) => {
+                    let old = self.waiting.remove(&block).unwrap_or(false);
+                    tiles.insert(block, Tile { mesh, old });
+                }
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    if self.orders.take().is_some() {
+                        tracing::error!("nobody raises stones any more");
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    /// `missing`: the most urgent one first.
+    fn order<'a>(
+        &mut self,
+        layout: &Arc<Layout>,
+        missing: impl Iterator<Item = (Block, &'a Floor)>,
+    ) {
+        let Some(orders) = &self.orders else {
+            return;
+        };
+        for (block, floor) in missing {
+            if self.waiting.len() >= ORDERS {
+                return;
+            }
+            if self.waiting.contains_key(&block) {
+                continue;
+            }
+            let order = Order {
+                layout: layout.clone(),
+                floor: Floor {
+                    paved: Vec::new(),
+                    ..*floor
+                },
+                block,
+            };
+            if orders.send(order).is_err() {
+                return;
+            }
+            self.waiting.insert(block, false);
+        }
+    }
+}
+
+impl Drop for Mason {
+    /// Waits for the few tiles it still makes: it uses the graphics card, which may be
+    /// gone right after this.
+    fn drop(&mut self) {
+        self.orders = None;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 /// The sunk ground before it is on the graphics card.
@@ -135,6 +256,7 @@ impl Cobbles {
             sink,
             grounds: grounds.collect::<Result<_, ModelError>>()?,
             tiles: RefCell::default(),
+            mason: RefCell::default(),
         }))
     }
 
@@ -162,9 +284,13 @@ impl Cobbles {
         self.layout = layout;
         // Edges wander, and slopes are measured over a little distance.
         const MORE: f32 = 1.5;
-        for (block, tile) in self.tiles.borrow_mut().iter_mut() {
+        let mut tiles = self.tiles.borrow_mut();
+        let mut mason = self.mason.borrow_mut();
+        let made = tiles.iter_mut().map(|(block, tile)| (block, &mut tile.old));
+        let waiting = mason.iter_mut().flat_map(|mason| &mut mason.waiting);
+        for (block, old) in made.chain(waiting) {
             let corner = ground::corner_of(*block);
-            tile.old |= areas.iter().any(|(low, high)| {
+            *old |= areas.iter().any(|(low, high)| {
                 corner.cmplt(*high + MORE).all() && (corner + BLOCK).cmpgt(*low - MORE).all()
             });
         }
@@ -180,6 +306,10 @@ impl Cobbles {
     pub fn draw(&self, ctx: &mut Context) {
         let eye = ctx.camera().position;
         let mut tiles = self.tiles.borrow_mut();
+        let mut mason = self.mason.borrow_mut();
+        if let Some(mason) = mason.as_mut() {
+            mason.collect(&mut tiles);
+        }
         tiles.retain(|block, _| distance(&self.layout.land, eye, *block) < FADE.1 + AHEAD + KEPT);
         let mut missing = Vec::new();
         for (ground, floor) in &self.grounds {
@@ -203,24 +333,9 @@ impl Cobbles {
             return;
         }
         missing.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let start = Instant::now();
-        let mut count = 0;
-        for (_, block, floor) in missing {
-            let tile = tile(&self.layout, floor, block, self.sink);
-            let mesh = (!tile.indices.is_empty())
-                .then(|| ctx.create_mesh(&tile.textured(self.material.clone())));
-            let mesh = mesh.transpose().unwrap_or_else(|error| {
-                // The ground is still there without it.
-                tracing::error!("cannot raise the stones: {error}");
-                None
-            });
-            tiles.insert(block, Tile { mesh, old: false });
-            count += 1;
-            if start.elapsed() > PAUSE {
-                break;
-            }
-        }
-        tracing::debug!(count, alive = tiles.len(), took = ?start.elapsed(), "laid stones");
+        let new = || Mason::new(ctx.uploads(), self.material.clone(), self.sink);
+        let missing = missing.into_iter().map(|(_, block, floor)| (block, floor));
+        mason.get_or_insert_with(new).order(&self.layout, missing);
     }
 }
 
@@ -262,6 +377,13 @@ fn tile(layout: &Layout, floor: &Floor, block: Block, sink: Sink) -> MeshData {
         let slope = layout.land.gradient(at);
         [layers[0], layers[1], height, slope.x, slope.y]
     };
+    // Asking the land takes longest, and four squares meet at most corners.
+    const CORNERS: u32 = FINE + 1;
+    let known: Vec<_> = (0..CORNERS)
+        .flat_map(|j| (0..CORNERS).map(move |i| (i, j)))
+        .map(|(i, j)| at(i, j))
+        .collect();
+    let at = |i: u32, j: u32| known[(j * CORNERS + i) as usize];
     let mut mesh = MeshData::default();
     let mut known = vec![None; SIDE * SIDE];
     for (j, i) in (0..FINE).flat_map(|j| (0..FINE).map(move |i| (j, i))) {
@@ -380,7 +502,7 @@ mod tests {
         let raised = raised(material.clone());
         assert_eq!(Sink::of(&raised), Sink([0.0; 2]));
         let spacing = raised.displacement.unwrap().spacing;
-        assert!((spacing - 0.01).abs() < 1e-6, "{spacing}");
+        assert!((spacing - 0.02).abs() < 1e-6, "{spacing}");
     }
 
     #[test]

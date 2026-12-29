@@ -160,7 +160,8 @@ displacement: Some(Displacement {
 - **No swimming**: vertices have to stay at the same places in the world. Best
   are fixed dense tiles that replace the coarse ones near the camera. If one grid
   moves with the camera, move it by whole multiples of its vertex spacing.
-- A stone needs about four vertices across: 5 cm for stones of 20 cm.
+- A stone needs about four vertices across: 5 cm for stones of 20 cm, 10 cm for
+  those of 40 cm. Finer ones cost far more than they show.
 - 3 to 4 cm with `level` 0.6 to 0.7 suits paving. Then stones stand out by 1 to
   2 cm; things drawn flat on the ground have to be higher than
   `(1 - level) * metres`. Shadows and ambient occlusion follow the moved ground.
