@@ -284,8 +284,9 @@ pub struct LocalLighting {
     /// Texels along each side of a shadow map. A light has six, and all of them
     /// are kept: with many lights, take fewer texels.
     pub shadow_resolution: u32,
-    /// Shadow maps that are drawn in one frame at most. What did not change is
-    /// not drawn again; what is left over waits for the next frame.
+    /// Shadow maps that are drawn in one frame at most, beside a few with the
+    /// player's own character, which never wait. What did not change is not drawn
+    /// again; what is left over waits, the closer the shorter.
     pub shadow_updates: u32,
     /// How much daylight outshines local lights, 0 to 1. An eye gets used to the
     /// sun and does not notice a lantern at noon; the exposure stays the same,
@@ -338,6 +339,14 @@ pub struct LocalLightStats {
     /// Time of the graphics device for them, which is part of
     /// [`GpuTimes::shadows`](crate::GpuTimes::shadows).
     pub shadow_time: Duration,
+    /// Sharp shadow maps in view that show something as it no longer is, because more
+    /// had changed than may be drawn in a frame.
+    pub waiting: usize,
+    /// For how many frames the oldest of them has been wrong.
+    pub oldest: u32,
+    /// The same for those with somebody who walks where the camera is aimed at: the
+    /// player's own character.
+    pub oldest_own: u32,
 }
 
 /// A light that shines until this is dropped; see

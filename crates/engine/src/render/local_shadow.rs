@@ -44,6 +44,16 @@ const PLAIN_UPDATES: u32 = 12;
 const PLAIN_CHECKS: usize = 8;
 /// What is smaller than this (radius in metres) is not in a plain map.
 const PLAIN_SMALLEST: f32 = 0.5;
+/// Who walks this close (in metres) to what the camera is aimed at is the player's
+/// own character, or somebody it has to do with.
+const FOCUS: f32 = 1.5;
+/// The part of the radius of a light in which its shadow of them has to be right.
+const SEEN: f32 = 0.7;
+/// Maps with somebody like that in them that are drawn in the same frame, whatever else
+/// waits: those of the closest lights, where the shadow is seen best.
+const MOST_FOCUSED: usize = 24;
+/// A light this far (in metres) from there waits twice as long as one at that place.
+const HALF_AS_URGENT: f32 = 8.0;
 /// Plain maps are made for a multiple of so many lights.
 const PLAIN_STEP: usize = 16;
 
@@ -64,6 +74,8 @@ struct Side {
     contents: Option<u64>,
     /// Frames since it became wrong.
     late: u32,
+    /// Whether somebody who walks is in it, where the camera is aimed at.
+    focused: bool,
 }
 
 /// The maps of one light.
@@ -177,6 +189,25 @@ pub(super) enum Kind {
     Plain,
 }
 
+/// A map that no longer shows what is there.
+struct Wrong {
+    /// Its light has moved: its maps have to go together.
+    moved: bool,
+    /// Somebody who walks where the camera is aimed at is in it.
+    focused: bool,
+    seen: bool,
+    /// It was never drawn.
+    first: bool,
+    /// The higher, the sooner it is drawn.
+    urgency: f32,
+    /// Metres from its light to where the camera is aimed at.
+    far: f32,
+    /// Its light in [`LocalShadows::checked`].
+    near: usize,
+    side: usize,
+    contents: u64,
+}
+
 pub(super) struct LocalShadows {
     kind: Kind,
     pub map: ShadowMap,
@@ -193,6 +224,8 @@ pub(super) struct LocalShadows {
     updates: u32,
     /// The places that are looked at in this frame.
     checked: Vec<usize>,
+    /// Where the camera is aimed at.
+    middle: Vec3,
 }
 
 fn maps(device: &wgpu::Device, count: u32, resolution: u32) -> ShadowMap {
@@ -219,6 +252,7 @@ impl LocalShadows {
             next: 0,
             updates: 0,
             checked: Vec::new(),
+            middle: Vec3::ZERO,
         }
     }
 
@@ -283,6 +317,7 @@ impl LocalShadows {
         }
         self.seen = seen;
         self.updates = updates;
+        self.middle = middle;
         new
     }
 
@@ -399,8 +434,9 @@ impl LocalShadows {
     }
 
     /// Finds the maps that are wrong, given what is near each of [`Self::spheres`],
-    /// and as many of them as may be drawn, those that wait longest first. Adds their
-    /// instances to `out`.
+    /// and as many of them as may be drawn: first those with the player's own character,
+    /// which do not count, then those that wait longest, the closer the sooner. Adds
+    /// their instances to `out`.
     pub fn outdated<'a>(
         &mut self,
         casters: &[Vec<Caster>],
@@ -409,7 +445,13 @@ impl LocalShadows {
     ) -> Vec<SideDraw<'a>> {
         let updates = self.updates;
         let mut wrong = Vec::new();
-        let kind = self.kind;
+        let (kind, middle) = (self.kind, self.middle);
+        // At the edge of a light nobody sees its shadow among those of the others.
+        let focused = |c: &Caster, light: &PointLight| {
+            c.animated
+                && c.middle.distance(middle) < c.radius + FOCUS
+                && c.middle.distance(light.position) < SEEN * light.radius
+        };
         let counts =
             |c: &&Caster| kind == Kind::Sharp || (!c.animated && c.radius > PLAIN_SMALLEST);
         for (near, place) in self.checked.iter().enumerate() {
@@ -423,25 +465,50 @@ impl LocalShadows {
                 let frustum = Frustum::new(side.view);
                 let inside = |c: &&Caster| frustum.touches(c.middle, c.radius);
                 let counted = casters[near].iter().filter(counts);
+                side.focused = false;
                 let contents = counted.filter(inside).fold(1, |sum: u64, c| {
+                    side.focused |= focused(c, &slot.light);
                     (sum.rotate_left(5) ^ c.contents).wrapping_mul(0x9e37_79b9_7f4a_7c15)
                 });
                 if side.contents == Some(contents) {
                     side.late = 0;
                 } else {
                     side.late += 1;
-                    let first = side.contents.is_none();
-                    wrong.push((moved, slot.seen, first, side.late, near, j, contents));
+                    let far = slot.light.position.distance(middle);
+                    wrong.push(Wrong {
+                        moved,
+                        focused: side.focused && slot.seen,
+                        seen: slot.seen,
+                        first: side.contents.is_none(),
+                        urgency: side.late as f32 / (HALF_AS_URGENT + far),
+                        far,
+                        near,
+                        side: j,
+                        contents,
+                    });
                 }
             }
         }
+        // Of those with the own character only the closest go before all others.
+        wrong.sort_by(|a, b| (b.focused.cmp(&a.focused)).then_with(|| a.far.total_cmp(&b.far)));
+        for late in wrong.iter_mut().skip(MOST_FOCUSED) {
+            late.focused = false;
+        }
         // Then those in view, and of them those that were never drawn.
-        wrong.sort_by_key(|w| std::cmp::Reverse((w.0, w.1, w.2, w.3)));
+        wrong.sort_by(|a, b| {
+            let order = |w: &Wrong| (w.moved, w.focused, w.seen, w.first);
+            (order(b).cmp(&order(a))).then_with(|| b.urgency.total_cmp(&a.urgency))
+        });
         let mut sides = Vec::new();
-        for (moved, _, _, _, near, j, contents) in wrong {
+        let mut counted = 0;
+        for late in wrong {
+            let (near, j, contents) = (late.near, late.side, late.contents);
             let i = self.checked[near];
-            if sides.len() >= updates as usize && !moved {
-                break;
+            if !late.focused {
+                if counted >= updates as usize && !late.moved {
+                    break;
+                }
+                counted += 1;
             }
             let Some(slot) = &mut self.slots[i] else {
                 continue;
@@ -481,6 +548,21 @@ impl LocalShadows {
     pub fn shadowed(&self) -> usize {
         let slots = self.slots.iter().flatten();
         slots.filter(|s| s.active && s.seen).count()
+    }
+
+    /// Of the maps in view that are wrong: how many, for how many frames the oldest has
+    /// been, and the oldest of those with the player's own character.
+    pub fn waiting(&self) -> (usize, u32, u32) {
+        let slots = self.slots.iter().flatten().filter(|s| s.active && s.seen);
+        let sides = slots.flat_map(|s| &s.sides).filter(|side| side.late > 0);
+        sides.fold((0, 0, 0), |(count, oldest, own), side| {
+            let own = if side.focused {
+                own.max(side.late)
+            } else {
+                own
+            };
+            (count + 1, oldest.max(side.late), own)
+        })
     }
 
     /// Writes what the shader has to know, to as many places as there are.
@@ -557,6 +639,8 @@ mod tests {
         mesh: Mesh,
         settings: LocalLighting,
         clock: f64,
+        /// The cubes are somebody who walks.
+        walkers: bool,
     }
 
     impl Test {
@@ -578,6 +662,7 @@ mod tests {
                     ..LocalLighting::default()
                 },
                 clock: 0.0,
+                walkers: false,
             }
         }
 
@@ -618,7 +703,10 @@ mod tests {
                 Vec3::ZERO,
                 self.clock,
             );
-            let near = draws.near(&self.shadows.spheres(covered));
+            let mut near = draws.near(&self.shadows.spheres(covered));
+            for caster in near.iter_mut().flatten() {
+                caster.animated = self.walkers;
+            }
             let sides = self.shadows.outdated(&near, &draws, &mut out);
             sides.iter().map(|side| side.layer).collect()
         }
@@ -669,6 +757,43 @@ mod tests {
         }
         let moved = [(1, Vec3::X * -7.0), (2, Vec3::X * 8.0)];
         assert_eq!(test.frame(&moved, &[]).len(), 6);
+    }
+
+    /// Every map changes in every frame; which of them are drawn?
+    #[test]
+    fn the_own_character_never_waits_and_who_is_close_waits_less() {
+        let wait = |own: bool| {
+            let mut test = Test::new();
+            test.settings.shadow_updates = 2;
+            test.walkers = own;
+            // The camera is aimed at the middle.
+            let lights = [(1, Vec3::X * 2.0), (2, Vec3::X * -20.0)];
+            for _ in 0..12 {
+                test.frame(&lights, &[]);
+            }
+            let mut drawn = [0; 12];
+            for i in 0..60 {
+                let up = Vec3::Y * 0.01 * i as f32;
+                // One in the middle, and some on four sides of the light far away.
+                let far = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z];
+                let far = far.map(|way| Vec3::X * -20.0 + way * 3.0 + up);
+                let near = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z];
+                let near = near.map(|way| Vec3::X * 2.0 + way * 2.0 + up);
+                for layer in test.frame(&lights, &[&near[..], &far[..]].concat()) {
+                    drawn[layer] += 1;
+                }
+            }
+            drawn
+        };
+        let drawn = wait(false);
+        assert_eq!(drawn.iter().sum::<i32>(), 120);
+        let sum = |all: &[i32]| all.iter().sum::<i32>();
+        assert!(sum(&drawn[..6]) > sum(&drawn[6..]), "{drawn:?}");
+        assert!(sum(&drawn[6..]) > 20, "nobody is forgotten: {drawn:?}");
+        // Side 1 looks from the first light to the middle.
+        let drawn = wait(true);
+        assert_eq!(drawn[1], 60, "in every frame: {drawn:?}");
+        assert!(sum(&drawn) > 120, "beside the others: {drawn:?}");
     }
 
     #[test]

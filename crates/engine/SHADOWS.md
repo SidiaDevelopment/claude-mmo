@@ -10,7 +10,8 @@ ctx.set_shadow_quality(ShadowQuality::MEDIUM); // when the options change
 ```
 
 With nothing set it is `SINGLE`: exactly the picture and the cost from before
-there were cascades. `ctx.set_shadows(false)` still switches all shadows off.
+there were cascades. `ctx.set_shadows(false)` still switches all shadows off. No maps are drawn
+while the light has no colour: below thick clouds, or between sun and moon.
 
 | Level | Maps | Texel near the player | Shadows end | Memory |
 |---|---|---|---|---|
@@ -45,8 +46,9 @@ Changing `cascades` or `resolution` allocates new maps: not every frame.
   out: flowers far away.
 - Meshes that are nothing but displaced ground are only in the first one: the
   shadows of single stones are seen from close by.
-- `reuse`: the third map is drawn every second frame and the fourth every
-  fourth, never both in the same frame. A map is always drawn when the camera
+- `reuse`: the last map is drawn every fourth frame, of three maps every second. The
+  others are drawn in every frame: closer by one sees a shadow lag behind who throws it.
+  A map is always drawn when the camera
   has moved or turned by more than its spare border (2 % of its radius) or the
   light by 0.1 degrees. Things moving there lag by up to three frames.
 - What stands between a map and the sun counts as long as it is up to 60 m higher

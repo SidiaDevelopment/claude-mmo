@@ -249,23 +249,45 @@ fn local_visibility(
     return mix(other, lit, sharpness);
 }
 
+// Below this one does not see what a light adds, and below twice as much it fades. Most
+// lights that reach a place are so weak there, and each costs a look at its shadow.
+const UNSEEN: f32 = 0.004;
+// Up to this a light, and up to this many metres from the camera a place, does not
+// need the good filter for its shadow.
+const FAINT: f32 = 0.03;
+const NEAR_BY: f32 = 20.0;
+
+// How much of a light counts that adds `amount` to a white surface.
+fn worth(amount: f32) -> f32 {
+    return saturate(amount / UNSEEN - 1.0);
+}
+
+fn near_by(world: vec3<f32>) -> bool {
+    return distance(world, globals.camera_position.xyz) < NEAR_BY;
+}
+
 // On a matte surface.
 fn local_light(world: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
     let near = lights_near(world);
+    if near.y == 0u {
+        return vec3<f32>(0.0);
+    }
+    let beside = beside_daylight();
+    let close = near_by(world);
     var sum = vec3<f32>(0.0);
     for (var i = 0u; i < near.y; i++) {
         let index = local_cells[near.x + i];
         let ray = ray_to(index, world);
         let facing = dot(normal, ray.to_light);
-        let strength = facing * max(ray.color.r, max(ray.color.g, ray.color.b));
-        if strength > 0.0005 {
-            sum += ray.color * facing * local_visibility(index, world, normal, facing, true);
+        let amount = beside * facing * max(ray.color.r, max(ray.color.g, ray.color.b));
+        let part = worth(amount);
+        if part > 0.0 {
+            let soft = close && amount > FAINT;
+            sum += ray.color * facing * part
+                * local_visibility(index, world, normal, facing, soft);
         }
     }
-    if near.y == 0u {
-        return sum;
-    }
-    return sum * beside_daylight();
+    return sum * beside;
 }
 
 struct LocalSum {
@@ -287,6 +309,8 @@ fn local_light_detailed(
     if near.y == 0u {
         return sum;
     }
+    let beside = beside_daylight();
+    let close = near_by(world);
     let a = roughness * roughness;
     let n_v = max(dot(normal, to_eye), 1e-3);
     for (var i = 0u; i < near.y; i++) {
@@ -294,11 +318,15 @@ fn local_light_detailed(
         let ray = ray_to(index, world);
         let facing = dot(smooth_normal, ray.to_light);
         let n_l = dot(normal, ray.to_light);
-        if min(facing, n_l) * max(ray.color.r, max(ray.color.g, ray.color.b)) <= 0.0002 {
+        let amount = beside * min(facing, n_l)
+            * max(ray.color.r, max(ray.color.g, ray.color.b));
+        let part = worth(amount);
+        if part <= 0.0 {
             continue;
         }
-        let arriving = ray.color * n_l * saturate(facing * 10.0)
-            * local_visibility(index, world, smooth_normal, facing, true);
+        let soft = close && amount > FAINT;
+        let arriving = ray.color * n_l * part * saturate(facing * 10.0)
+            * local_visibility(index, world, smooth_normal, facing, soft);
         sum.matte += arriving;
 
         // Something large and close is reflected as something large: the
@@ -313,8 +341,7 @@ fn local_light_detailed(
         let mirror = reflecting + (1.0 - reflecting) * grazing;
         sum.highlight += arriving * mirror * min(lobe * hidden, 50.0);
     }
-    let strength = beside_daylight();
-    return LocalSum(sum.matte * strength, sum.highlight * strength);
+    return LocalSum(sum.matte * beside, sum.highlight * beside);
 }
 
 // On thin or soft things, calculated for a vertex: light gets around and

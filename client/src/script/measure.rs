@@ -13,13 +13,15 @@ pub const USUAL_INTERVAL: Duration = Duration::from_millis(16);
 /// The first frames still have the times from before.
 const SKIPPED: usize = 30;
 
-const NAMES: [&str; 14] = [
+const NAMES: [&str; 18] = [
     "total", "shadow", "lampsh", "depth", "ao", "clouds", "water", "scene", "partic", "bloom",
-    "finish", "ui", "c.game", "c.draw",
+    "finish", "ui", "c.game", "c.draw", "maps", "waiting", "oldest", "own",
 ];
 
-/// Milliseconds of one frame, in the order of [`NAMES`]. The last two are the
-/// processor's.
+/// Milliseconds of one frame, in the order of [`NAMES`]. Then come the
+/// processor's two, and of the shadows at lamps how many maps were drawn, how many are
+/// wrong and still wait, and for how many frames the oldest of them has, and the oldest
+/// with the own character.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sample([f32; NAMES.len()]);
 
@@ -30,7 +32,8 @@ impl Sample {
             return None;
         };
         let (post, cpu) = (ctx.post_times(), ctx.cpu_times());
-        let lamps = ctx.local_light_stats().shadow_time;
+        let lights = ctx.local_light_stats();
+        let lamps = lights.shadow_time;
         let (clouds, water) = (ctx.cloud_time(), ctx.water_time());
         let parts = [
             gpu.total(),
@@ -48,7 +51,17 @@ impl Sample {
             cpu.app + cpu.ui,
             cpu.render,
         ];
-        Some(Self(parts.map(|t| t.as_secs_f32() * 1000.0)))
+        let times = parts.map(|t| t.as_secs_f32() * 1000.0);
+        let maps = [
+            lights.shadow_maps as f32,
+            lights.waiting as f32,
+            lights.oldest as f32,
+            lights.oldest_own as f32,
+        ];
+        let mut all = [0.0; NAMES.len()];
+        all[..times.len()].copy_from_slice(&times);
+        all[times.len()..].copy_from_slice(&maps);
+        Some(Self(all))
     }
 }
 

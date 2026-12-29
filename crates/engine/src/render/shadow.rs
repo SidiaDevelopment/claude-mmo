@@ -184,9 +184,10 @@ impl Cascades {
                     && old.direction.dot(direction) > REUSE_TURN
                     && old.center.distance(center) < REUSE_SLACK * radius
             });
-            // The third every second frame, the fourth every fourth, and never
-            // both in the same.
-            let due = i < 2 || (self.frame + i as u32).is_multiple_of(1 << (i - 1));
+            // Only the last one is not drawn in every frame: of four every fourth
+            // time, of three every second. Closer by one sees that a shadow lags
+            // behind who throws it.
+            let due = i + 1 < count || self.frame.is_multiple_of(1 << count.saturating_sub(2));
             let cascade = match usable {
                 Some(old) if quality.reuse && !due => Cascade { draw: false, ..old },
                 _ => Cascade {
@@ -434,7 +435,7 @@ mod tests {
             let camera = Camera::look_at(at, at + Vec3::new(angle.sin(), -0.3, angle.cos()));
             let found = cascades.update(&camera, WIDE, SUN.normalize(), RADIUS, &quality);
             assert_eq!(found.len(), 4);
-            assert!(found[0].draw && found[1].draw);
+            assert!(found[..3].iter().all(|c| c.draw));
             skipped += found.iter().filter(|c| !c.draw).count();
             for cascade in found {
                 let end = cascade.end.unwrap();
@@ -446,7 +447,7 @@ mod tests {
                 }
             }
         }
-        assert!(skipped > 50 && skipped < 250, "{skipped}");
+        assert!(skipped > 20 && skipped < 150, "{skipped}");
     }
 
     #[test]
@@ -491,6 +492,26 @@ mod tests {
         let camera = camera(Vec3::ZERO);
         let first = cascades.update(&camera, WIDE, SUN.normalize(), RADIUS, &quality)[0];
         assert!(first.view.texel < fit(&camera).texel);
+    }
+
+    #[test]
+    fn only_the_last_map_is_not_drawn_in_every_frame() {
+        for (quality, every) in [(ShadowQuality::LOW, 2), (ShadowQuality::HIGH, 4)] {
+            let mut cascades = Cascades::default();
+            let mut drawn = [0; 4];
+            for _ in 0..9 {
+                let found = cascades.update(&camera(Vec3::ZERO), WIDE, SUN, RADIUS, &quality);
+                for (count, cascade) in drawn.iter_mut().zip(found) {
+                    *count += i32::from(cascade.draw);
+                }
+            }
+            let last = quality.cascades as usize - 1;
+            assert!(drawn[..last].iter().all(|n| *n == 9), "{drawn:?}");
+            assert!(
+                (9 / every..=9 / every + 2).contains(&drawn[last]),
+                "{drawn:?}"
+            );
+        }
     }
 
     #[test]

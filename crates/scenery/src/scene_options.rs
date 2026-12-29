@@ -199,6 +199,11 @@ impl SceneOptions {
                 (5..=8, _) | (_, Lighting::High) => 384,
                 _ => 256,
             },
+            shadow_updates: match self.lighting {
+                Lighting::Low => 8,
+                Lighting::Medium => 12,
+                Lighting::High => 16,
+            },
             ..LocalLighting::default()
         });
         ctx.set_lighting(self.lighting);

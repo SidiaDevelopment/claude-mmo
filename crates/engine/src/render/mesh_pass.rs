@@ -485,7 +485,9 @@ impl MeshPass {
         if new_shadow_map {
             self.shadow_map = ShadowMap::new(device, quality);
         }
-        if new_shadow_map || !scene.shadows {
+        // Below thick clouds, and between sun and moon, there is nothing to throw one.
+        let shadows = scene.shadows && throws_shadows(light.color);
+        if new_shadow_map || !shadows {
             self.cascades.forget();
         }
         let resolution = self.shadow_map.resolution;
@@ -494,7 +496,7 @@ impl MeshPass {
             resolution,
             ..*quality
         };
-        let cascades: &[Cascade] = if scene.shadows {
+        let cascades: &[Cascade] = if shadows {
             self.cascades.update(
                 &scene.camera,
                 targets.aspect(),
@@ -588,6 +590,7 @@ impl MeshPass {
             settings_of_lights.daylight,
         ) || new_sharp
             || new_plain;
+        let (waiting, oldest, oldest_own) = self.local_shadows.waiting();
         self.light_stats = LocalLightStats {
             lights: scene.lights.len(),
             seen: lights.len(),
@@ -599,6 +602,9 @@ impl MeshPass {
                 .map(|(_, side)| PassStats::of_calls(&side.calls, true).draw_calls)
                 .sum(),
             shadow_time: timer.local_shadows(),
+            waiting,
+            oldest,
+            oldest_own,
         };
 
         let Scene {
@@ -1405,6 +1411,12 @@ mod dim_tests {
     }
 }
 
+/// Whether the shadows of this light can be seen. Of a weaker one it cannot be told
+/// whether it is there: where shadows begin nothing jumps.
+fn throws_shadows(color: Color) -> bool {
+    color.r.max(color.g).max(color.b) > 0.002
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -1542,6 +1554,10 @@ mod tests {
         }
         scene.surroundings = None;
         scene.light = Light::default();
+        scene.light.color = Color::BLACK;
+        let stats = record(&scene, false);
+        assert_eq!((stats.scene, stats.shadows), (seen, PassStats::default()));
+        scene.light = Light::default();
         scene.shadows = false;
         let stats = record(&scene, false);
         assert_eq!((stats.scene, stats.shadows), (seen, PassStats::default()));
@@ -1557,7 +1573,7 @@ mod tests {
             *calls = record(&scene, false).shadows.draw_calls;
         }
         calls.sort_unstable();
-        assert_eq!(calls, [4, 6, 6, 6], "far cascades are not always drawn");
+        assert_eq!(calls, [6, 6, 6, 8], "the last cascade is not always drawn");
         scene.shadow_quality.reuse = false;
         assert_eq!(record(&scene, false).shadows, all);
 

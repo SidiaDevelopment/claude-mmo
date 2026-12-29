@@ -24,8 +24,8 @@ pub struct ShadowQuality {
     pub first: f32,
     /// Metres from the camera at which shadows end. They fade out before.
     pub distance: f32,
-    /// The third and the fourth map are drawn again only every second and every
-    /// fourth frame, unless the camera or the light turned.
+    /// The last map is drawn again only every fourth frame, of three maps every
+    /// second, unless the camera or the light turned.
     pub reuse: bool,
 }
 

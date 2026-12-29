@@ -73,7 +73,9 @@ and all that is seen of it is that the shadow gets sharper or softer. With 0 the
 plain ones either. Places that are left over go to the closest lights that are not in
 view. Each map (six for a light, one for a cone up to 65 degrees
 at each side) is drawn again only when something in it changed, at most
-`shadow_updates` in a frame. A lantern in an empty street costs nothing after the
+`shadow_updates` in a frame. Those with somebody who walks where the camera is aimed at,
+so the player's own character, come first and do not count (up to 24, within 70 % of
+the radius of the light). Of the others the closer ones wait less. A lantern in an empty street costs nothing after the
 first frame; one with a walking character costs the maps the character is in.
 
 - Things closer than `shadow_start` throw none: it keeps the housing of a lantern
@@ -107,6 +109,11 @@ Light of a light without `shadows` passes through walls. Keep the radius of such
 in rooms small.
 
 ## Cost
+
+A light that adds less than 0.004 to a white surface is left out, and fades up to twice
+that (`UNSEEN` in `lights.wgsl`): most lights that reach a place are that weak, and each
+costs a look at its shadow. Faint light (`FAINT`) and what is further than 20 m from the
+camera do without the good filter.
 
 The view is divided into 20 x 12 x 24 cells; each pixel looks only at the lights
 of its cell. So the cost follows the lights **that overlap at a place**, not
