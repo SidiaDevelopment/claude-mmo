@@ -10,3 +10,8 @@ logs
 assets
 docs
 .cargo
+.import
+.editor
+releases
+accounts
+settings.json

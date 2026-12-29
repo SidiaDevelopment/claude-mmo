@@ -89,6 +89,10 @@ that are finished (never one of an agent that may still run). When you
 finish, say in your report that your target folder can be deleted, or
 delete it yourself.
 
+Measured in one `target/debug` of 91 GB: `incremental` 47, `.pdb` 17, `.rlib` 16.
+`docker system df` shows the build cache of the images (21 GB) as well. File sizes
+can mislead: a sparse file says 512 GB and takes 1.6.
+
 ### Problem: a chain of commands merged although a test failed
 
 **Cause:** `cargo test ... | grep "test result"; git commit && git merge`:
@@ -101,3 +105,19 @@ the call that commits and merges.
 
 **Cause:** cargo prints `Compiling thiserror`, which contains "error".
 **Fix:** look for `^error` or `error:` and for `Finished`.
+
+### Problem: core and world restart forever after Docker was restarted
+
+**Cause:** `data/` is mounted from the working copy, the programs are in the
+image. A running server has read its data long ago; after a restart the old
+program reads the new files and refuses a field that it does not know.
+**Fix:** `scripts\mmo.ps1 up` builds the images again.
+
+### Give the space of Docker's disk back to Windows
+
+`docker builder prune -af` frees it inside only. Then trim
+(`docker run --rm --privileged --pid=host ubuntu:24.04 nsenter -t 1 -m -- fstrim -av`),
+`docker desktop stop`, `wsl --shutdown`, and in an elevated `diskpart`:
+`select vdisk`, `attach vdisk readonly`, `compact vdisk`, `detach vdisk` for
+`%LOCALAPPDATA%\Docker\wsl\disk\docker_data.vhdx`. 32 GB became 4.
+What is not in `.dockerignore` is stored again with every build.
