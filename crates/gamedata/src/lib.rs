@@ -482,6 +482,13 @@ pub struct MapDef {
     pub scene: Arc<Scene>,
 }
 
+impl MapDef {
+    /// Whether nobody can fight at a place, [x, z].
+    pub fn is_safe_at(&self, _x: f32, _z: f32) -> bool {
+        self.safe
+    }
+}
+
 // ------------------------------------------------------------- npcs.toml ---
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
