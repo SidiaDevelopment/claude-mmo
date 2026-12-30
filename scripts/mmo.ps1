@@ -8,6 +8,9 @@ Backend control. Run from anywhere:  scripts\mmo.ps1 <command>
   dev             Development mode: start PostgreSQL, apply the schema, run all services natively:
                   the map "world" on nine cores, core-a0 to core-a8, one for each area
                   (ports 50061 to 50069, logs\core-a0.log to logs\core-a8.log). "dev-run" is the same.
+                  With --background they run without a window and this command returns;
+                  "stop" ends them.
+  stop            Stop the services that "dev --background" started. Data is kept.
   db              Only PostgreSQL in Docker, nothing else.
   backup          Save the database to backups\mmo-<time>.dump.
   restore <file>  Replace the database contents with a backup (asks first).
@@ -108,6 +111,23 @@ function Invoke-Client([string]$What, [string]$Program, [string]$Folder, [string
 # The cores of dev-run: one for each area of the map "world".
 $AreaCores = 0..8 | ForEach-Object { [pscustomobject]@{ Area = $_; Name = "core-a$_"; Address = "127.0.0.1:$(50061 + $_)" } }
 
+# The services that "dev --background" started, by process id.
+$NativePids = "logs\dev.pids"
+
+# Stops what "dev --background" started. Only programs of this folder's build
+# are stopped, in case a process id has been given to something else since.
+function Stop-NativeServices {
+    if (-not (Test-Path $NativePids)) { return $false }
+    $ours = (Join-Path $Root "target\release") + "\*"
+    $stopped = $false
+    foreach ($id in Get-Content $NativePids) {
+        $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+        if ($p -and $p.Path -like $ours) { Stop-Process -Id $p.Id -Force; $stopped = $true }
+    }
+    Remove-Item $NativePids
+    return $stopped
+}
+
 # Asks every area core whether it is healthy. One line, in the order of the areas.
 function Get-AreaCoreStatus {
     $program = Join-Path $Root "target\release\core.exe"
@@ -202,6 +222,9 @@ switch ($Command) {
         & "target\release\migrate.exe"
         if ($LASTEXITCODE -ne 0) { throw "migration failed" }
         New-Item -ItemType Directory -Force "logs" | Out-Null
+        # In the background the services get no window and outlive this one.
+        $background = [bool]($Rest | Where-Object { $_ -in "--background", "-b", "bg", "background" })
+        Stop-NativeServices | Out-Null
         $procs = @()
         # name, program, extra settings.
         $plan = @(
@@ -224,11 +247,24 @@ switch ($Command) {
             $name, $exe, $extra = $entry
             # A started process inherits the settings of this shell at that moment.
             foreach ($k in $extra.Keys) { Set-Item "env:$k" $extra[$k] }
-            $procs += Start-Process -FilePath "target\release\$exe.exe" -NoNewWindow -PassThru `
+            $how = if ($background) { @{ WindowStyle = "Hidden" } } else { @{ NoNewWindow = $true } }
+            $procs += Start-Process -FilePath "target\release\$exe.exe" -PassThru @how `
                 -RedirectStandardOutput "logs\$name.log" -RedirectStandardError "logs\$name.err.log"
             foreach ($k in $extra.Keys) { Remove-Item "env:$k" }
             # The cores do not need each other to start.
             if ($exe -ne "core") { Start-Sleep -Milliseconds 500 }
+        }
+        if ($background) {
+            ($procs | ForEach-Object { $_.Id }) | Set-Content $NativePids
+            Write-Host "Starting in the background (logs in logs\). Stop them with:  scripts\mmo.ps1 stop"
+            $line = ""
+            foreach ($try in 1..30) {
+                Start-Sleep -Seconds 2
+                $line = Get-AreaCoreStatus
+                if ($line -notmatch "DOWN") { break }
+            }
+            Write-Host "$(Get-Date -Format HH:mm:ss)  $line"
+            return
         }
         Write-Host "Services are running natively (logs in logs\). Press Ctrl+C to stop them."
         try {
@@ -241,6 +277,10 @@ switch ($Command) {
             }
         }
         finally { $procs | Where-Object { -not $_.HasExited } | ForEach-Object { Stop-Process -Id $_.Id } }
+    }
+    "stop" {
+        if (Stop-NativeServices) { Write-Host "The background services are stopped. The database keeps running and keeps its data." }
+        else { Write-Host "No background services were running." }
     }
     "backup" {
         New-Item -ItemType Directory -Force "backups" | Out-Null
