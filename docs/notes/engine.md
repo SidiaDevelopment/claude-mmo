@@ -269,10 +269,23 @@ chip. What saves 1 ms on the big card can save 25 ms there, so measure options f
 `cargo test --lib` does not build the examples. `ShadowQuality { .. }` is also written out in
 `examples/demo/options.rs`: only `cargo clippy --all-targets` finds that.
 
-## The first frame of a map takes up to 1.3 s
+## The slow first frame of a map is only there in scripts
 
-In `Scenery::draw`, on the processor, with every level of shadows. The client draws that frame behind
-the loading screen now; what takes so long in it is not known.
+A scripted run showed 0.2 to 1.6 s for the first frame of a map. Players do not have it, for
+two reasons that only hold for scripts:
+
+- The client waits for everything (`Client::waits`), so people and sounds of the map
+  (`Ahead::serve`) load within that one frame: 0.2 to 0.45 s. In the game they come in small
+  shares, without holding up a frame.
+- The clock stands still (`wind_time`), so `Adrift::at_once` works out the boats in the frame
+  instead of on a thread: 0.13 to 0.57 s, once.
+
+To time what a player gets: `MMO_LOADING=background`, and `stand_still_at off` at the start of
+the script. The first frame of a map then takes 16 to 29 ms on an RTX 4070, of which the sky has 15.
+
+On an Intel Iris Xe it is 22 to 290 ms, and one frame of the loading screen before it took
+550 ms. Nearly all of that is in `queue.submit`, probably because what was loaded goes to
+the card there (not looked into). Nobody sees more of it than the loading screen standing still.
 
 ## Pictures with baked lamps need a wait
 

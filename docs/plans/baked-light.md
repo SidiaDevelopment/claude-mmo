@@ -27,8 +27,8 @@ build step, no light maps, and nothing can be out of date. Code:
   finished the lamps shine live, or the old grid of the same map stays.
 - **Loading screen**: the client draws the map behind it (`Context::prepare_unseen`) until
   `Context::is_still_light_finished`, for 6 seconds at most, and for one frame with
-  every other level: the first frame of a map takes 0.2 to 1.3 seconds whatever the level, and was
-  seen as a stop before.
+  every other level: that one takes up to 0.03 s on the RTX 4070 and 0.3 s on the Iris (more
+  in scripts, see "The slow first frame" in `docs/notes/engine.md`).
 
 ## Measured
 
@@ -51,7 +51,9 @@ Median time of the graphics card in ms, town.
   of the town became 59 to 69 MB more.
 - With the check for roofs: Iris at night, "Lighting" low, 14.7.
 - Behind the loading screen: 22 frames in the town, 0.8 to 1.7 s on the RTX 4070 and 1.9 to
-  2.2 s on the Iris, of which the first frame alone is 0.4 to 1.3 s.
+  2.2 s on the Iris, of which the first frame alone is 0.4 to 1.3 s. That
+  was with a script that waits for everything; as players load, it is 19 to 22 frames and 0.3 to
+  0.4 s on the RTX 4070 (Iris: not measured).
 - From 17 to 21 o'clock in 40 steps: no lamp is baked. Frames in which the sun's map is
   drawn, 95 % are below 23 ms (others 17) on the RTX 4070 and 30 ms (others 24) on the Iris.
   Not worth drawing it in pieces.
