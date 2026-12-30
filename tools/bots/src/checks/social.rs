@@ -363,7 +363,14 @@ async fn ignoring(bots: &mut [Bot], messages: &mut usize) -> Result<()> {
         &[ANNA, CARA, DAN, EVE],
     )
     .await?;
-    *messages += say(bots, ANNA, ChatChannel::Map, ChatScope::Map, &[ANNA, EVE]).await?;
+    *messages += say(
+        bots,
+        ANNA,
+        ChatChannel::Map,
+        ChatScope::Map,
+        &[ANNA, CARA, DAN, EVE],
+    )
+    .await?;
     *messages += say(
         bots,
         ANNA,
