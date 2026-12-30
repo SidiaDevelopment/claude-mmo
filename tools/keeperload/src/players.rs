@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use keeping::{Act, Ask, Change, FromKeeper, Stage, ToKeeper, TradeNews};
-use protocol::{ItemId, ItemRequest};
+use protocol::{ItemId, ItemRequest, TradeClosed};
 use rules::Item;
 use uuid::Uuid;
 
@@ -216,7 +216,15 @@ impl Players {
         let (Some((deal, version)), true) = (deal, worked) else {
             self.players[other].is_waiting = false;
             self.tally.trades += u64::from(worked && matches!(step, Step::Over));
-            return None;
+            // Refused in the middle: nobody goes on with it.
+            let (deal, _) = self.players[one].deal.filter(|_| !worked)?;
+            return Some(ToKeeper::End {
+                character: self.players[one].id,
+                epoch: 1,
+                deal,
+                own: None,
+                others: TradeClosed::Cancelled,
+            });
         };
         // They take turns; whoever is not asking is not idle either.
         self.players[one].is_waiting = true;

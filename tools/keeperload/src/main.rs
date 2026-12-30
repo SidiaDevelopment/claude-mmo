@@ -101,8 +101,8 @@ async fn create_characters(pool: &PgPool, options: &Options) -> Result<Vec<Vec<U
                  INSERT INTO accounts (username, password_hash)
                  SELECT $1 || '-' || n, 'x' FROM generate_series(1, $2) n RETURNING id, username)
              INSERT INTO characters (account_id, name, owner_core, owner_epoch, map_id, pos_x, pos_y,
-                 pos_z, yaw, hp)
-             SELECT id, username, $1, 1, 1, 0, 0, 0, 0, 80 FROM account RETURNING id",
+                 pos_z, yaw, hp, gold)
+             SELECT id, username, $1, 1, 1, 0, 0, 0, 0, 80, 1000 FROM account RETURNING id",
         )
         .bind(core_name(core))
         .bind(count)
@@ -110,6 +110,12 @@ async fn create_characters(pool: &PgPool, options: &Options) -> Result<Vec<Vec<U
         .await?;
         all.push(ids);
     }
+    sqlx::query(
+        "INSERT INTO gold_audit (character_id, delta, balance_after, reason, op_id, core_id, owner_epoch)
+         SELECT id, 1000, 1000, 'loot', gen_random_uuid(), 'load', 0 FROM characters",
+    )
+    .execute(pool)
+    .await?;
     Ok(all)
 }
 
