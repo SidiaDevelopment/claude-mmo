@@ -28,10 +28,14 @@ pub struct ShadowQuality {
     /// second, unless the camera or the light turned.
     pub reuse: bool,
     /// What stands still ([`Surroundings`](crate::Surroundings)) is drawn into one map of
-    /// the whole place, again only when the light has moved, and the light of the
-    /// lamps that stand still is worked out once too. The other maps are then only for
-    /// who moves. For slow graphics cards, with a sun that rarely moves.
+    /// the whole place, again only when the light has moved. The other maps are then only
+    /// for who moves. For slow graphics cards.
     pub still: bool,
+    /// Where there are [`Surroundings`](crate::Surroundings), only this many of the
+    /// `cascades` are drawn all the time. What is farther away is looked up in a map of the
+    /// whole place as with `still`, but that is drawn in pieces and follows the sun
+    /// smoothly; one more map is for who moves there. 0: all are drawn all the time.
+    pub live: u32,
 }
 
 impl ShadowQuality {
@@ -44,6 +48,7 @@ impl ShadowQuality {
         distance: 80.0,
         reuse: true,
         still: false,
+        live: 0,
     };
     /// Less than half the memory of [`SINGLE`](Self::SINGLE).
     pub const LOW: Self = Self {
@@ -53,6 +58,7 @@ impl ShadowQuality {
         distance: 100.0,
         reuse: true,
         still: false,
+        live: 0,
     };
     /// As much memory as [`SINGLE`](Self::SINGLE).
     pub const MEDIUM: Self = Self {
@@ -62,6 +68,7 @@ impl ShadowQuality {
         distance: 160.0,
         reuse: true,
         still: false,
+        live: 2,
     };
     /// Everything that stands still is worked out once.
     pub const BAKED: Self = Self {
@@ -71,6 +78,7 @@ impl ShadowQuality {
         distance: 80.0,
         reuse: true,
         still: true,
+        live: 0,
     };
     pub const HIGH: Self = Self {
         cascades: 4,
@@ -79,7 +87,22 @@ impl ShadowQuality {
         distance: 180.0,
         reuse: true,
         still: false,
+        live: 2,
     };
+
+    /// Whether what is far away is read from a map of the whole place, if there is one.
+    pub(crate) fn keeps_far(&self) -> bool {
+        self.live > 0 && self.live < self.cascades && !self.still
+    }
+
+    /// How many maps are drawn for the camera. `far`: that of the place is used too.
+    pub(crate) fn maps(&self, far: bool) -> u32 {
+        if far {
+            self.live + 1
+        } else {
+            self.cascades
+        }
+    }
 
     /// Makes usable numbers out of any.
     pub(crate) fn checked(self) -> Self {
@@ -92,6 +115,7 @@ impl ShadowQuality {
             distance: or(self.distance, Self::SINGLE.distance).max(first + 1.0),
             reuse: self.reuse,
             still: self.still,
+            live: self.live,
         }
     }
 }
@@ -123,6 +147,7 @@ mod tests {
             distance: -1.0,
             reuse: false,
             still: false,
+            live: 0,
         };
         let good = bad.checked();
         assert_eq!((good.cascades, good.resolution), (1, 256));

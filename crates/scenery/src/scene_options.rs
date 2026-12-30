@@ -14,7 +14,8 @@ const GLOWING: f32 = 5.0;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ShadowLevel {
-    /// Everything that stands still is worked out once, and the lanterns too. A trial.
+    /// Everything that stands still is worked out once, and the lanterns too
+    /// ([`SceneOptions::has_baked_lanterns`]). A trial.
     Baked,
     /// One map around the player; nothing far away has a shadow.
     Old,
@@ -125,6 +126,9 @@ pub struct SceneOptions {
     /// How many lanterns throw shadows at the same time. Choosing the lighting chooses
     /// this too, see [`Self::lamp_shadows`].
     pub light_shadows: u32,
+    /// Instead of that: the light of the lanterns is worked out once for a map, and only read
+    /// after that. Those that are carried or cast still shine as usual.
+    pub baked_lanterns: bool,
     /// Needs the calculated sky.
     pub weather: Choice,
     pub lightning: Flashes,
@@ -153,6 +157,7 @@ impl Default for SceneOptions {
             day_minutes: 20,
             night_brightness: 60,
             light_shadows: Self::lamp_shadows(Lighting::Medium),
+            baked_lanterns: false,
             weather: Choice::Automatic,
             lightning: Flashes::Full,
             rain: RainQuality::Medium,
@@ -187,6 +192,11 @@ impl SceneOptions {
         }
     }
 
+    /// With baked shadows there are no others.
+    pub fn has_baked_lanterns(&self) -> bool {
+        self.baked_lanterns || self.shadows == ShadowLevel::Baked
+    }
+
     /// Without tone mapping the bright sky would be cut off to plain white, so
     /// the old one is shown then.
     pub fn calculated_sky(&self, ctx: &Context) -> bool {
@@ -210,10 +220,14 @@ impl SceneOptions {
             distance: quality.distance * self.view.shadows(),
             ..quality
         });
+        let baked = self.has_baked_lanterns();
+        // Spells and portals are left.
+        let shadows = self.light_shadows.min(if baked { 4 } else { u32::MAX });
         ctx.set_local_lighting(LocalLighting {
-            shadows: self.light_shadows,
+            shadows,
+            still: baked,
             // All maps are kept: the more lanterns, the smaller each.
-            shadow_resolution: match (self.light_shadows, self.lighting) {
+            shadow_resolution: match (shadows, self.lighting) {
                 (0..=4, _) => 512,
                 (5..=8, _) | (_, Lighting::High) => 384,
                 _ => 256,

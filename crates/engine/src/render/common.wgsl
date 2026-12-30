@@ -52,8 +52,11 @@ struct Globals {
     // filled.
     surroundings: array<vec4<f32>, 3>,
     // What is worked out once for a place; see `Settings` in `baked.rs`.
-    still_sun_view: mat4x4<f32>,
-    still_sun: vec4<f32>,
+    still_sun_view: array<mat4x4<f32>, 2>,
+    still_sun: array<vec4<f32>, 2>,
+    // Map to be read and the one before it, how much the first counts; 0 without one, 1 if
+    // it is for everything, 2 only for what is far away.
+    still_sun_now: vec4<f32>,
     // How the place is seen from above.
     still_tops_view: mat4x4<f32>,
     still_lamps_low: vec4<f32>,

@@ -130,6 +130,8 @@ pub(super) struct MeshPass {
     cascade_globals: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
     shadow_map: ShadowMap,
     cascades: Cascades,
+    /// Whether the last cascade is only for who moves.
+    far: bool,
     shadow_sampler: wgpu::Sampler,
     lights: LightBuffers,
     /// Sharp ones for the closest lights, and plain ones for all.
@@ -295,7 +297,7 @@ impl MeshPass {
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
                         multisampled: false,
                     },
                     count: None,
@@ -325,7 +327,7 @@ impl MeshPass {
         let lights = LightBuffers::new(device);
         let local_shadows = LocalShadows::new(device, Kind::Sharp);
         let plain_shadows = LocalShadows::new(device, Kind::Plain);
-        let shadow_map = ShadowMap::new(device, &ShadowQuality::default());
+        let shadow_map = ShadowMap::new(device, &ShadowQuality::default(), 1);
         let cascade_globals = (1..MOST_CASCADES)
             .map(|_| {
                 let globals = uniforms("cascade globals", size_of::<Globals>());
@@ -445,6 +447,7 @@ impl MeshPass {
             cascade_globals,
             shadow_map,
             cascades: Cascades::default(),
+            far: false,
             shadow_sampler,
             lights,
             local_shadows,
@@ -597,19 +600,23 @@ impl MeshPass {
         let direction = light.direction.normalize_or(Vec3::NEG_Y);
         let view_projection = scene.camera.view_projection(targets.aspect());
         let quality = &scene.shadow_quality;
-        let new_shadow_map = scene.shadows && !self.shadow_map.fits(device, quality);
+        let place = scene.surroundings.as_ref();
+        // What is far away is read from a map of the whole place.
+        let far = place.is_some() && quality.keeps_far();
+        let maps = quality.maps(far);
+        let new_shadow_map = scene.shadows && !self.shadow_map.fits(device, quality, maps);
         if new_shadow_map {
-            self.shadow_map = ShadowMap::new(device, quality);
+            self.shadow_map = ShadowMap::new(device, quality, maps);
         }
         // Below thick clouds, and between sun and moon, there is nothing to throw one.
         let shadows = scene.shadows && throws_shadows(light.color);
-        if new_shadow_map || !shadows {
+        if new_shadow_map || !shadows || far != self.far {
             self.cascades.forget();
         }
-        let place = scene.surroundings.as_ref().filter(|_| quality.still);
+        self.far = far;
         let new_baked =
-            self.prepare_baked(device, encoder, scene, place, shadows.then_some(direction));
-        let baked = place.is_some();
+            self.prepare_baked(device, encoder, scene, shadows.then_some(direction), timer);
+        let baked = place.is_some() && quality.still;
         let has_lamps = self.baked.has_lamps();
         // Lamps that are worked out already are none for everything else.
         let shining = || {
@@ -634,11 +641,12 @@ impl MeshPass {
                 direction,
                 shadow_radius,
                 quality,
+                far,
             )
         } else {
             &[]
         };
-        let settings = ShadowSettings::new(cascades, resolution, scene.show_cascades);
+        let settings = ShadowSettings::new(cascades, resolution, scene.show_cascades, far);
         let shadow = cascades.first().map(|cascade| cascade.view);
 
         self.staging.clear();
@@ -667,7 +675,10 @@ impl MeshPass {
                         && cascade.wants(&camera_frustum, &light, center, radius)
                 };
                 cascade.draw.then(|| {
-                    let of = |mesh: &Mesh| !baked || !(self.baked.has(mesh) || mesh.is_displaced());
+                    let only_moving = baked || far && i + 1 == cascades.len();
+                    let of = |mesh: &Mesh| {
+                        !only_moving || !(self.baked.has(mesh) || mesh.is_displaced())
+                    };
                     let mut calls = scene
                         .draws
                         .chosen(of, wants, &level_view, &mut self.staging);
@@ -1258,17 +1269,29 @@ impl MeshPass {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         scene: &Scene,
-        place: Option<&crate::Surroundings>,
         direction: Option<Vec3>,
+        timer: &GpuTimer,
     ) -> bool {
+        let quality = &scene.shadow_quality;
+        let sun = match quality {
+            _ if !scene.shadows => None,
+            quality if quality.still => Some(baked::SunMaps::Single),
+            quality if quality.keeps_far() => Some(baked::SunMaps::Smooth),
+            _ => None,
+        };
+        let lamps = scene.lights.settings.still;
+        let place = scene.surroundings.as_ref();
+        let place = place.filter(|_| sun.is_some() || lamps);
         let wanted = place.map(|place| baked::Wanted {
             place,
+            sun,
             direction,
-            lamps: scene.lights.still().collect(),
+            lamps: lamps.then(|| scene.lights.still().collect()),
             daylight: super::lights::beside(scene.lights.settings.daylight),
             hurry: scene.unseen,
         });
         let tools = baked::Tools {
+            timer,
             sampler: &self.shadow_sampler,
             draw: &|pass, instances, calls| draw_calm(&self.shadows, pass, instances, calls),
             view: &|view| {
@@ -1861,6 +1884,16 @@ mod tests {
         assert_eq!(calls, [6, 6, 6, 8], "the last cascade is not always drawn");
         scene.shadow_quality.reuse = false;
         assert_eq!(record(&scene, false).shadows, all);
+        // Far away the cubes are in the map of the place.
+        let around = [(cube.clone(), Mat4::IDENTITY, Color::WHITE)];
+        scene.surroundings = Some(Surroundings::new(-Vec3::ONE * 8.0, Vec3::ONE * 8.0, around));
+        for turned in [0.0, 0.002, 0.004, 0.6, 0.0] {
+            scene.light.direction = Vec3::new(turned, -1.0, 0.0);
+            let shadows = record(&scene, false).shadows;
+            assert_eq!(shadows.triangles, 3 * 2 + 2 * 36, "{turned}");
+        }
+        scene.surroundings = None;
+        scene.light = Light::default();
 
         scene.calculated_sky = Some(Default::default());
         assert_eq!(record(&scene, false).scene, seen, "with a sky");

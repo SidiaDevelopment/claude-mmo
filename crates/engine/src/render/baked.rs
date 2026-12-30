@@ -1,9 +1,12 @@
-//! Light and shadows that are worked out once for a place instead of in every frame, for
-//! [`ShadowQuality::still`](crate::ShadowQuality::still):
+//! Light and shadows that are worked out once for a place instead of in every frame. Each of
+//! the two can be had without the other:
 //!
 //! 1. Everything that stands still ([`Surroundings`]) is drawn into one shadow map of the
-//!    whole place, as the sun or the moon sees it. Again only when that has moved.
-//! 2. Around each lamp that stands still ([`PointLight::still`]) the same things are drawn
+//!    whole place, as the sun or the moon sees it. Again only when that has moved: at once for
+//!    [`ShadowQuality::still`](crate::ShadowQuality::still); in pieces into a second map,
+//!    which then fades in, for [`ShadowQuality::live`](crate::ShadowQuality::live).
+//! 2. For [`LocalLighting::still`](crate::LocalLighting::still):
+//!    around each lamp that stands still ([`PointLight::still`]) the same things are drawn
 //!    into six small maps. Each cell of the place then adds up what arrives from all lamps
 //!    (`baked.wgsl`): how much, and from where. The maps are not needed after that.
 //!    Lamps that are turned up together have cells of their own, so that nothing is
@@ -23,6 +26,7 @@ use glam::{Mat4, UVec3, Vec3};
 use wgpu::util::DeviceExt;
 
 use super::batch::{sphere_of, Call, Frustum, Instance};
+use super::gpu_timer::{GpuTimer, Pass};
 use super::mesh::Mesh;
 use super::stats::texture_bytes;
 use super::targets::DEPTH_FORMAT;
@@ -33,6 +37,18 @@ use crate::{PointLight, Surroundings};
 const RESOLUTION: u32 = 4096;
 /// Cosine of how far the sun moves before that is drawn again (0.25 degrees).
 const TURN: f32 = 0.999_990_5;
+/// The same for a map that is drawn in pieces (0.1 degrees)...
+const SMALL_TURN: f32 = 0.999_998_5;
+/// ...in so many frames...
+const PIECES: usize = 24;
+/// ...and fades in during so many.
+const FADE: f32 = 30.0;
+/// A light that turned farther than this (2 degrees) is another one, such as a flash of
+/// lightning: its map is needed at once.
+const JUMP: f32 = 0.999_39;
+/// Metres around the place that a map for what is far away covers too: one sees trees
+/// there.
+const AROUND: f32 = 24.0;
 /// Of the picture of the place from above.
 const TOPS: u32 = 2048;
 /// Metres above the place from which things still throw shadows into it.
@@ -60,9 +76,11 @@ const SIDES: [(Vec3, Vec3); 6] = [
 #[derive(Debug, Clone, Copy, Default, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub(super) struct Settings {
-    sun_view: Mat4,
-    /// Size of a texel in metres, 1 / depth range, 1 / texels per side, 1 if there is one.
-    sun: [f32; 4],
+    sun_view: [Mat4; 2],
+    /// Size of a texel in metres, 1 / depth range, 1 / texels per side.
+    sun: [[f32; 4]; 2],
+    /// See `still_sun_now` in `common.wgsl`.
+    sun_now: [f32; 4],
     /// From above.
     tops_view: Mat4,
     /// Lowest corner of the cells, how many groups have some; 0 without any.
@@ -75,6 +93,7 @@ pub(super) struct Settings {
 
 /// What draws only the shape of meshes.
 pub(super) struct Tools<'a> {
+    pub timer: &'a GpuTimer,
     pub sampler: &'a wgpu::Sampler,
     /// Draws calls of these instances.
     pub draw: &'a dyn Fn(&mut wgpu::RenderPass<'_>, &wgpu::Buffer, &[Call<'_>]),
@@ -152,12 +171,78 @@ impl Things {
     }
 }
 
+/// How the map of the sun is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SunMaps {
+    /// One, for everything; see [`ShadowQuality::still`](crate::ShadowQuality::still).
+    Single,
+    /// Two, for what is far away; see [`ShadowQuality::live`](crate::ShadowQuality::live).
+    Smooth,
+}
+
+/// What has to be done with the two maps in a frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Work {
+    Nothing,
+    /// This map, for the light as it is now.
+    Whole(usize),
+    /// This map, for this light; one of the [`PIECES`].
+    Piece(usize, Vec3, usize),
+}
+
+/// Which light the two maps were drawn for, and which of them counts.
+#[derive(Debug, Clone, Copy, Default)]
+struct Turns {
+    drawn: [Option<Vec3>; 2],
+    now: usize,
+    /// How much the other one still counts.
+    old: f32,
+    /// The other one is being drawn for this light; pieces that are finished.
+    next: Option<(Vec3, usize)>,
+}
+
+impl Turns {
+    fn step(&mut self, light: Vec3) -> Work {
+        let is_near = |of: Option<Vec3>, most: f32| of.is_some_and(|of| of.dot(light) > most);
+        let other = 1 - self.now;
+        if !is_near(self.drawn[self.now], JUMP) {
+            (self.old, self.next) = (0.0, None);
+            self.now = other;
+            // After a flash the one from before it is still there.
+            if is_near(self.drawn[other], JUMP) {
+                return Work::Nothing;
+            }
+            self.drawn[other] = Some(light);
+            return Work::Whole(other);
+        }
+        if self.old > 0.0 {
+            self.old = (self.old - 1.0 / FADE).max(0.0);
+            return Work::Nothing;
+        }
+        if self.next.is_none() && is_near(self.drawn[self.now], SMALL_TURN) {
+            return Work::Nothing;
+        }
+        self.drawn[other] = None;
+        let (of, piece) = self.next.unwrap_or((light, 0));
+        self.next = Some((of, piece + 1));
+        if piece + 1 == PIECES {
+            self.next = None;
+            self.drawn[other] = Some(of);
+            (self.now, self.old) = (other, 1.0);
+        }
+        Work::Piece(other, of, piece)
+    }
+}
+
 struct SunMap {
+    /// All, for reading.
     view: wgpu::TextureView,
+    /// One or two.
+    layers: Vec<wgpu::TextureView>,
     resolution: u32,
     bytes: u64,
-    /// The light and the place it was drawn for.
-    drawn: Option<(Vec3, u64)>,
+    place: u64,
+    turns: Turns,
 }
 
 struct LampLight {
@@ -200,16 +285,18 @@ pub(super) struct Baked {
     pipeline: Option<wgpu::ComputePipeline>,
     /// While there is nothing.
     no_sun: wgpu::TextureView,
+    no_tops: wgpu::TextureView,
     no_lamps: wgpu::TextureView,
 }
 
 /// What a frame asks for.
 pub(super) struct Wanted<'a> {
     pub place: &'a Surroundings,
+    pub sun: Option<SunMaps>,
     /// In which the light of the sun or moon travels; `None` if it throws no shadows.
     pub direction: Option<Vec3>,
-    /// Fully on, and which part of that they are.
-    pub lamps: Vec<(PointLight, f32)>,
+    /// Fully on, and which part of that they are. `None` if they shine as all others.
+    pub lamps: Option<Vec<(PointLight, f32)>>,
     /// How much daylight counts beside a lamp.
     pub daylight: f32,
     /// Nobody sees this frame.
@@ -227,7 +314,8 @@ impl Baked {
             lamps: None,
             baking: None,
             pipeline: None,
-            no_sun: flat(&map, 0),
+            no_sun: all_layers(&map),
+            no_tops: flat(&map, 0),
             no_lamps: cells.create_view(&Default::default()),
         }
     }
@@ -243,7 +331,7 @@ impl Baked {
 
     pub fn tops(&self) -> &wgpu::TextureView {
         let lamps = self.lamps.as_ref();
-        lamps.map_or(&self.no_sun, |lamps| &lamps.tops)
+        lamps.map_or(&self.no_tops, |lamps| &lamps.tops)
     }
 
     /// Number and bytes.
@@ -293,7 +381,7 @@ impl Baked {
             self.things = Some(Things::new(device, wanted.place));
         }
         let new_sun = self.prepare_sun(device, encoder, tools, &wanted);
-        self.prepare_lamps(device, encoder, tools, wanted) | new_sun
+        self.prepare_lamps(device, encoder, tools, &wanted) | new_sun
     }
 
     fn prepare_sun(
@@ -303,43 +391,88 @@ impl Baked {
         tools: &Tools<'_>,
         wanted: &Wanted<'_>,
     ) -> bool {
+        let Some(kind) = wanted.sun else {
+            self.settings.sun_now = [0.0; 4];
+            return self.sun.take().is_some();
+        };
         let (Some(direction), Some(things)) = (wanted.direction, &self.things) else {
             // It is kept for when the light comes back.
-            self.settings.sun = [0.0; 4];
+            self.settings.sun_now = [0.0; 4];
             return false;
         };
+        let count = match kind {
+            SunMaps::Single => 1,
+            SunMaps::Smooth => 2,
+        };
+        self.sun = self.sun.take().filter(|sun| sun.layers.len() == count);
         let new = self.sun.is_none();
         let sun = self.sun.get_or_insert_with(|| {
             let resolution = RESOLUTION.min(device.limits().max_texture_dimension_2d);
-            let map = depth_maps(device, resolution, 1);
+            let map = depth_maps(device, resolution, count as u32);
             SunMap {
-                view: flat(&map, 0),
+                view: all_layers(&map),
+                layers: (0..count as u32).map(|layer| flat(&map, layer)).collect(),
                 resolution,
                 bytes: texture_bytes(&map),
-                drawn: None,
+                place: things.place,
+                turns: Turns::default(),
             }
         });
-        let right = |(old, place): (Vec3, u64)| place == things.place && old.dot(direction) > TURN;
-        let (view, texel, depth) = match sun.drawn.filter(|drawn| right(*drawn)) {
-            Some((old, _)) => sun_view(wanted.place.corners(), old, sun.resolution),
-            None => {
-                let found = sun_view(wanted.place.corners(), direction, sun.resolution);
-                let seen = Frustum::new(found.0);
-                let calls = things.calls(|middle, radius| seen.touches(middle, radius));
-                draw(
-                    encoder,
-                    &sun.view,
-                    tools,
-                    &things.instances,
-                    found.0,
-                    &calls,
-                );
-                sun.drawn = Some((direction, things.place));
-                found
+        if sun.place != things.place {
+            (sun.place, sun.turns) = (things.place, Turns::default());
+        }
+        let turns = &mut sun.turns;
+        let work = match kind {
+            SunMaps::Smooth => turns.step(direction),
+            SunMaps::Single if turns.drawn[0].is_some_and(|old| old.dot(direction) > TURN) => {
+                Work::Nothing
+            }
+            SunMaps::Single => {
+                turns.drawn[0] = Some(direction);
+                Work::Whole(0)
             }
         };
-        self.settings.sun_view = view;
-        self.settings.sun = [texel, 1.0 / depth, 1.0 / sun.resolution as f32, 1.0];
+        let (low, high) = wanted.place.corners();
+        let around = match kind {
+            SunMaps::Single => Vec3::ZERO,
+            SunMaps::Smooth => Vec3::new(AROUND, 0.0, AROUND),
+        };
+        let see = |light| sun_view((low - around, high + around), light, sun.resolution);
+        let work = match work {
+            Work::Nothing => None,
+            Work::Whole(map) => Some((map, direction, 0, 1)),
+            Work::Piece(map, light, piece) => Some((map, light, piece, PIECES)),
+        };
+        if let Some((map, light, piece, pieces)) = work {
+            let view = see(light).0;
+            let seen = Frustum::new(view);
+            let calls = things.calls(|middle, radius| seen.touches(middle, radius));
+            let load = match piece {
+                0 => wgpu::LoadOp::Clear(1.0),
+                _ => wgpu::LoadOp::Load,
+            };
+            let target = Target {
+                view: &sun.layers[map],
+                load,
+                times: tools.timer.writes(Pass::Shadows),
+            };
+            let calls = part_of(calls, piece, pieces);
+            draw(encoder, target, tools, &things.instances, view, &calls);
+        }
+        for (map, drawn) in sun.turns.drawn.into_iter().enumerate() {
+            if let Some(light) = drawn {
+                let (view, texel, depth) = see(light);
+                self.settings.sun_view[map] = view;
+                self.settings.sun[map] = [texel, 1.0 / depth, 1.0 / sun.resolution as f32, 0.0];
+            }
+        }
+        let now = sun.turns.now;
+        self.settings.sun_now = [
+            now as f32,
+            (1 - now) as f32,
+            1.0 - sun.turns.old,
+            count as f32,
+        ];
         new
     }
 
@@ -348,18 +481,25 @@ impl Baked {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         tools: &Tools<'_>,
-        wanted: Wanted<'_>,
+        wanted: &Wanted<'_>,
     ) -> bool {
+        let Some(wanted_lamps) = &wanted.lamps else {
+            let had = self.lamps.take().is_some();
+            self.baking = None;
+            self.settings.colors = Default::default();
+            self.set_lamps();
+            return had;
+        };
         for (group, color) in self.settings.colors.iter_mut().enumerate() {
             let of_group = |(lamp, _): &&(PointLight, f32)| group_of(lamp) == group;
-            *color = wanted.lamps.iter().find(of_group).map_or([0.0; 4], {
+            *color = wanted_lamps.iter().find(of_group).map_or([0.0; 4], {
                 |(lamp, part)| {
                     let [r, g, b, _] = lamp.color.scaled(*part).to_array();
                     [r, g, b, wanted.daylight]
                 }
             });
         }
-        let mut lamps: Vec<PointLight> = wanted.lamps.iter().map(|(lamp, _)| *lamp).collect();
+        let mut lamps: Vec<PointLight> = wanted_lamps.iter().map(|(lamp, _)| *lamp).collect();
         // As the shader has them.
         lamps.sort_by_key(group_of);
         let id = wanted.place.id();
@@ -468,10 +608,7 @@ impl Baking {
             contents: bytemuck::cast_slice(&numbers),
             usage: wgpu::BufferUsages::STORAGE,
         });
-        let all_maps = maps.create_view(&wgpu::TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
-        });
+        let all_maps = all_layers(&maps);
         let resources = [
             settings.as_entire_binding(),
             numbers.as_entire_binding(),
@@ -529,6 +666,7 @@ impl Baking {
         if !std::mem::replace(&mut self.has_tops, true) {
             let (view, calls) = (self.result.tops_view, things.calls(|_, _| true));
             let target = &self.result.tops;
+            let target = Target::empty(target);
             draw(encoder, target, tools, &things.instances, view, &calls);
         }
         let [x, all_rows, z, lamps] = self.cells.count;
@@ -556,6 +694,20 @@ impl Baking {
     }
 }
 
+/// One of so many parts with about as many triangles each.
+fn part_of(calls: Vec<Call<'_>>, piece: usize, pieces: usize) -> Vec<Call<'_>> {
+    let size = |call: &Call| call.mesh.triangles_at(0) * call.instances.len() as u64;
+    let all = calls.iter().map(size).sum::<u64>().max(1);
+    let mut before = 0;
+    let mut found = calls;
+    found.retain(|call| {
+        let part = before * pieces as u64 / all;
+        before += size(call);
+        part == piece as u64
+    });
+    found
+}
+
 /// The six maps of a lamp.
 fn draw_around(
     encoder: &mut wgpu::CommandEncoder,
@@ -575,7 +727,8 @@ fn draw_around(
             middle.distance_squared(lamp.position) < most * most && seen.touches(middle, radius)
         });
         let layer = flat(maps, (number * 6 + side) as u32);
-        draw(encoder, &layer, tools, &things.instances, view, &calls);
+        let target = Target::empty(&layer);
+        draw(encoder, target, tools, &things.instances, view, &calls);
     }
 }
 
@@ -654,9 +807,25 @@ fn sun_view((low, high): (Vec3, Vec3), direction: Vec3, resolution: u32) -> (Mat
     (projection * view, texel, far - near)
 }
 
+struct Target<'a> {
+    view: &'a wgpu::TextureView,
+    load: wgpu::LoadOp<f32>,
+    times: Option<wgpu::RenderPassTimestampWrites<'a>>,
+}
+
+impl<'a> Target<'a> {
+    fn empty(view: &'a wgpu::TextureView) -> Self {
+        Self {
+            view,
+            load: wgpu::LoadOp::Clear(1.0),
+            times: None,
+        }
+    }
+}
+
 fn draw(
     encoder: &mut wgpu::CommandEncoder,
-    target: &wgpu::TextureView,
+    target: Target<'_>,
     tools: &Tools<'_>,
     instances: &wgpu::Buffer,
     view: Mat4,
@@ -665,13 +834,14 @@ fn draw(
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("still shadows"),
         depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-            view: target,
+            view: target.view,
             depth_ops: Some(wgpu::Operations {
-                load: wgpu::LoadOp::Clear(1.0),
+                load: target.load,
                 store: wgpu::StoreOp::Store,
             }),
             stencil_ops: None,
         }),
+        timestamp_writes: target.times,
         ..Default::default()
     });
     if !calls.is_empty() {
@@ -702,6 +872,13 @@ fn flat(texture: &wgpu::Texture, layer: u32) -> wgpu::TextureView {
         dimension: Some(wgpu::TextureViewDimension::D2),
         base_array_layer: layer,
         array_layer_count: Some(1),
+        ..Default::default()
+    })
+}
+
+fn all_layers(texture: &wgpu::Texture) -> wgpu::TextureView {
+    texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
         ..Default::default()
     })
 }
@@ -741,6 +918,48 @@ fn pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn at(degrees: f32) -> Vec3 {
+        let (sin, cos) = (degrees + 40.0).to_radians().sin_cos();
+        Vec3::new(cos, -sin, 0.0)
+    }
+
+    #[test]
+    fn the_map_follows_the_sun_in_pieces() {
+        let mut turns = Turns::default();
+        assert_eq!(turns.step(at(0.0)), Work::Whole(1));
+        assert_eq!(turns.step(at(0.05)), Work::Nothing);
+        // As fast as with a day of 20 minutes.
+        let (mut drawn, mut most) = (0, 0.0_f32);
+        for frame in 0..600 {
+            let light = at(frame as f32 * 0.005);
+            drawn += u32::from(turns.step(light) != Work::Nothing);
+            let shown = turns.drawn[turns.now].unwrap();
+            most = most.max(shown.angle_between(light).to_degrees());
+            if turns.old > 0.0 {
+                assert!(turns.drawn[1 - turns.now].is_some(), "both are seen");
+            }
+        }
+        assert!(drawn > 100 && drawn < 400, "{drawn}");
+        assert!(most < 0.5, "{most}");
+    }
+
+    #[test]
+    fn a_flash_does_not_cost_the_map_of_the_sun() {
+        let mut turns = Turns::default();
+        turns.step(at(0.0));
+        assert_eq!(turns.step(at(70.0)), Work::Whole(0));
+        assert_eq!(turns.step(at(70.0)), Work::Nothing);
+        assert_eq!(turns.step(at(0.01)), Work::Nothing);
+        assert_eq!((turns.now, turns.old), (1, 0.0));
+        // In the middle of a piece.
+        for _ in 0..3 {
+            assert!(matches!(turns.step(at(0.5)), Work::Piece(0, ..)));
+        }
+        assert_eq!(turns.step(at(70.0)), Work::Whole(0));
+        assert_eq!(turns.step(at(0.5)), Work::Nothing);
+        assert!(matches!(turns.step(at(0.5)), Work::Piece(0, _, 0)));
+    }
 
     const PLACE: (Vec3, Vec3) = (Vec3::new(-70.0, -2.0, -110.0), Vec3::new(70.0, 15.0, 80.0));
 

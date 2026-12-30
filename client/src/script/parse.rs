@@ -49,6 +49,7 @@ pub enum Effect {
     Particles(bool),
     SmokeLights(bool),
     LightShadows(u32),
+    BakedLanterns,
     Clouds(CloudQuality),
     Lighting(Lighting),
     Water(WaterQuality),
@@ -83,7 +84,11 @@ impl Effect {
             Self::Lighting(lighting) => graphics.scene.lighting = lighting,
             Self::Water(quality) => graphics.scene.water = quality,
             Self::Clouds(quality) => graphics.scene.clouds = quality,
-            Self::LightShadows(count) => graphics.scene.light_shadows = count,
+            Self::LightShadows(count) => {
+                graphics.scene.light_shadows = count;
+                graphics.scene.baked_lanterns = false;
+            }
+            Self::BakedLanterns => graphics.scene.baked_lanterns = true,
             Self::ToneMapping(on) => effects.tone_mapping = on,
             Self::Fog(on) => effects.fog = on,
             Self::Lightning(flashes) => graphics.scene.lightning = flashes,
@@ -173,10 +178,14 @@ fn effect(name: &str, value: &str) -> Result<Effect> {
         let percent = percent.with_context(|| format!("{value:?} is not from 50 to 100"))?;
         return Ok(Effect::RenderScale(percent));
     }
+    if name == "light_shadows" && value == "baked" {
+        return Ok(Effect::BakedLanterns);
+    }
     if name == "light_shadows" {
         let count = value.parse().ok();
         let count = count.filter(|n| SceneOptions::LIGHT_SHADOWS.contains(n));
-        let count = count.with_context(|| format!("{value:?} is not 0, 2, 4, 8, 16 or 32"))?;
+        let count =
+            count.with_context(|| format!("{value:?} is not baked, 0, 2, 4, 8, 16 or 32"))?;
         return Ok(Effect::LightShadows(count));
     }
     let on = match value {
@@ -1586,7 +1595,7 @@ mod tests {
             ("weather_change now", "instant or slow"),
             ("lightning -5 0", "no strike"),
             ("lightning 500", "expected a direction"),
-            ("effect light_shadows 3", "0, 2, 4, 8, 16 or 32"),
+            ("effect light_shadows 3", "baked, 0, 2, 4, 8, 16 or 32"),
             ("effect shadows off", "old, low, medium or"),
             ("effect textures low", "full, half or quarter"),
             ("friend eat Bob", "cannot friend"),

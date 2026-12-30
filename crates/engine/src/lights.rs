@@ -316,6 +316,11 @@ pub struct LocalLighting {
     /// so it is the lights that get weaker. 0 for a map where that is wrong, such
     /// as rooms with a bright sky.
     pub daylight: f32,
+    /// The light of the lamps that stand still ([`PointLight::still`]) is worked out once
+    /// for the [`Surroundings`](crate::Surroundings) and only read after that, which costs
+    /// far less than to add up every lamp for every pixel. They do not flicker then, nothing
+    /// shines in their light, and who moves throws no shadow in it.
+    pub still: bool,
 }
 
 impl Default for LocalLighting {
@@ -325,6 +330,7 @@ impl Default for LocalLighting {
             shadow_resolution: 512,
             shadow_updates: 8,
             daylight: 1.0,
+            still: false,
         }
     }
 }
@@ -340,6 +346,7 @@ impl LocalLighting {
             } else {
                 1.0
             },
+            still: self.still,
         }
     }
 }

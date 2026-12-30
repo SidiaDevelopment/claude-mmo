@@ -5,7 +5,7 @@
 @group(2) @binding(1) var shadow_sampler: sampler_comparison;
 
 // Of everything that stands still in a place; see `baked.rs`.
-@group(2) @binding(9) var still_sun_map: texture_depth_2d;
+@group(2) @binding(9) var still_sun_map: texture_depth_2d_array;
 
 fn lit_at(map: i32, uv: vec2<f32>, depth: f32) -> f32 {
     return textureSampleCompareLevel(shadow_map, shadow_sampler, uv, map, depth);
@@ -74,7 +74,9 @@ const MINOR: f32 = 0.35;
 
 fn sun_in_cascades(world: vec3<f32>, offset: vec3<f32>, lift: f32, soft: bool) -> f32 {
     let distance = distance(world, globals.camera_position.xyz);
-    let count = i32(globals.cascades.numbers.x);
+    // The last one is not one of these if there is a map of the whole place.
+    let far = globals.cascades.numbers.w != 0.0;
+    let count = i32(globals.cascades.numbers.x) - select(0, 1, far);
     var light = 0.0;
     // Not decided by the cascades so far.
     var open = 1.0;
@@ -98,34 +100,76 @@ fn sun_in_cascades(world: vec3<f32>, offset: vec3<f32>, lift: f32, soft: bool) -
             break;
         }
     }
+    if far && open > 0.0 {
+        return light + open * sun_far_away(count, world, offset, lift, soft && open > MINOR);
+    }
     return light + open;
 }
 
-fn past_still_things(world: vec3<f32>, offset: vec3<f32>, lift: f32, soft: bool) -> f32 {
-    let numbers = globals.still_sun;
-    let clip = globals.still_sun_view * vec4<f32>(world + offset * numbers.x, 1.0);
+fn past_still_things_of(
+    map: i32,
+    world: vec3<f32>,
+    offset: vec3<f32>,
+    lift: f32,
+    soft: bool,
+) -> f32 {
+    let numbers = globals.still_sun[map];
+    let clip = globals.still_sun_view[map] * vec4<f32>(world + offset * numbers.x, 1.0);
     if max(abs(clip.x), abs(clip.y)) >= 1.0 || clip.z >= 1.0 {
         return 1.0;
     }
     let depth = clip.z - lift * numbers.x * numbers.y;
     let uv = clip.xy * vec2<f32>(0.5, -0.5) + 0.5;
     if !soft {
-        return textureSampleCompareLevel(still_sun_map, shadow_sampler, uv, depth);
+        return textureSampleCompareLevel(still_sun_map, shadow_sampler, uv, map, depth);
     }
     let step = 0.75 * numbers.z;
     var sum = 0.0;
-    sum += textureSampleCompareLevel(still_sun_map, shadow_sampler, uv + vec2<f32>(-step, -step), depth);
-    sum += textureSampleCompareLevel(still_sun_map, shadow_sampler, uv + vec2<f32>(step, -step), depth);
-    sum += textureSampleCompareLevel(still_sun_map, shadow_sampler, uv + vec2<f32>(-step, step), depth);
-    sum += textureSampleCompareLevel(still_sun_map, shadow_sampler, uv + vec2<f32>(step, step), depth);
+    sum += textureSampleCompareLevel(still_sun_map, shadow_sampler, uv + vec2<f32>(-step, -step), map, depth);
+    sum += textureSampleCompareLevel(still_sun_map, shadow_sampler, uv + vec2<f32>(step, -step), map, depth);
+    sum += textureSampleCompareLevel(still_sun_map, shadow_sampler, uv + vec2<f32>(-step, step), map, depth);
+    sum += textureSampleCompareLevel(still_sun_map, shadow_sampler, uv + vec2<f32>(step, step), map, depth);
     return 0.25 * sum;
+}
+
+fn past_still_things(world: vec3<f32>, offset: vec3<f32>, lift: f32, soft: bool) -> f32 {
+    let now = globals.still_sun_now;
+    let light = past_still_things_of(i32(now.x), world, offset, lift, soft);
+    if now.z >= 1.0 {
+        return light;
+    }
+    // The sun has moved on: one comes gradually in place of the other.
+    return mix(past_still_things_of(i32(now.y), world, offset, lift, soft), light, now.z);
+}
+
+// `moving`: the cascade of who moves.
+fn sun_far_away(
+    moving: i32,
+    world: vec3<f32>,
+    offset: vec3<f32>,
+    lift: f32,
+    soft: bool,
+) -> f32 {
+    let still = past_still_things(world, offset, lift, soft);
+    let next = beyond(moving, distance(world, globals.camera_position.xyz));
+    if still <= 0.0 || next >= 1.0 {
+        return still;
+    }
+    let size = globals.cascades.maps[moving].size;
+    let clip = globals.cascades.maps[moving].view_projection
+        * vec4<f32>(world + offset * size.x, 1.0);
+    if max(abs(clip.x), abs(clip.y)) >= 1.0 || clip.z >= 1.0 {
+        return still;
+    }
+    let light = filtered(moving, clip.xy, clip.z - lift * size.x * size.y, false);
+    return min(still, mix(light, 1.0, next));
 }
 
 // How much of the light arrives at a place: 0 in full shadow, 1 without any.
 // `offset`: where to look it up instead, and `lift`: how much closer to the
 // light, both in texels of the map.
 fn sun_at(world: vec3<f32>, offset: vec3<f32>, lift: f32, soft: bool) -> f32 {
-    if globals.still_sun.w != 0.0 {
+    if globals.still_sun_now.w == 1.0 {
         let still = past_still_things(world, offset, lift, soft);
         if still <= 0.0 {
             return 0.0;

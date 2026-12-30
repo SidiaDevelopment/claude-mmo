@@ -73,8 +73,8 @@ impl Sample {
     }
 }
 
-/// Two lines: the mean of the fastest tenth, which another program on the card
-/// disturbs least, and the median.
+/// Three lines: the mean of the fastest tenth, which another program on the card
+/// disturbs least, the median, and what one frame in twenty takes longer than.
 pub fn table(name: &str, samples: &[Sample]) -> String {
     let samples = samples.get(SKIPPED..).unwrap_or_default();
     if samples.is_empty() {
@@ -97,7 +97,9 @@ pub fn table(name: &str, samples: &[Sample]) -> String {
         line
     };
     let median = line("median", &|c| c[c.len() / 2]);
-    format!("{}\n{median} frames {}", line("best", &best), samples.len())
+    let slow = line("slow", &|c| c[c.len() * 19 / 20]);
+    let best = line("best", &best);
+    format!("{best}\n{slow}\n{median} frames {}", samples.len())
 }
 
 #[cfg(test)]
@@ -112,6 +114,7 @@ mod tests {
         let text = table("town", &samples);
         assert!(text.contains("best   total 0.500 "), "{text}");
         assert!(text.contains("median total 10.000 "), "{text}");
+        assert!(text.contains("slow   total 19.000 "), "{text}");
         assert!(text.ends_with("frames 20"), "{text}");
         assert_eq!(table("town", &samples[..5]), "measure town: no times");
     }

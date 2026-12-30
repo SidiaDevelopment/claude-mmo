@@ -30,6 +30,16 @@ build step, no light maps, and nothing can be out of date. Code:
   every other level: that one takes up to 0.03 s on the RTX 4070 and 0.3 s on the Iris (more
   in scripts, see "The slow first frame" in `docs/notes/engine.md`).
 
+## Only the lamps
+
+Options, Light shadows, "Baked" (`effect light_shadows baked`, `LocalLighting::still`): the
+lamps as above, the sun with any other level. The level "Baked" of the shadows always has both.
+Portals and spells still shine live, with shadows for up to 4.
+
+Town at night, shadows Medium, median ms: RTX 4070 at 2560x1440 **5.4 -> 3.5**, with the far
+sun map of [sun-shadows-next.md](sun-shadows-next.md) 3.2. Iris at 1920x1080 21.8, with that
+map 19.4 (40.5 was measured with live lamps earlier the same day). About 100 MB more textures.
+
 ## Measured
 
 Median time of the graphics card in ms, town.

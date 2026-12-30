@@ -26,6 +26,14 @@ while the light has no colour: below thick clouds, or between sun and moon.
 `BAKED` (`still: true`) is a trial for weak graphics cards: see
 [baked-light.md](../../docs/plans/baked-light.md).
 
+`MEDIUM` and `HIGH` draw only their first two maps all the time where there are
+`Surroundings` (`ShadowQuality::live`). Farther away, things that stand still are read from a
+map of the whole place (4096, `render/baked.rs`); a third map is for who moves there. When the
+light has turned by 0.1 degrees, the next map of the place is drawn in 24 pieces and fades in
+during 30 frames. That map is there twice for this: 128 MB, less the fourth cascade. After a
+flash of lightning the one of the moon is still there. Far away leaves do not sway in their
+shadows. Numbers: [sun-shadows-next.md](../../docs/plans/sun-shadows-next.md).
+
 Own values: `cascades` (1 to 4), `resolution`, `first` (metres from the camera
 to which the sharpest map reaches: it should include the player, so a little
 more than the usual distance of the camera), `distance`, `reuse`.

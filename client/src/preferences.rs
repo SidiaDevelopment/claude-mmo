@@ -398,6 +398,7 @@ impl Preferences {
                 day_minutes: reader.day_minutes(scene.day_minutes),
                 night_brightness: reader.night_brightness(scene.night_brightness),
                 light_shadows: reader.light_shadows(SceneOptions::lamp_shadows(lighting)),
+                baked_lanterns: reader.flag("graphics", "baked_lanterns", false),
                 samples: reader.samples(scene.samples),
                 render_scale: reader.whole(
                     "render_scale",
@@ -496,6 +497,7 @@ impl Preferences {
                 scene.night_brightness.into(),
             ),
             ("graphics", "light_shadows", scene.light_shadows.into()),
+            ("graphics", "baked_lanterns", scene.baked_lanterns.into()),
             ("graphics", "samples", scene.samples.into()),
             ("graphics", "render_scale", scene.render_scale.into()),
             ("graphics", LAMPS_BY_LIGHTING, true.into()),
@@ -1006,6 +1008,7 @@ mod tests {
                     day_minutes: 45,
                     night_brightness: 80,
                     light_shadows: 4,
+                    baked_lanterns: true,
                     weather: Choice::Always(State::HeavyRain),
                     lightning: Flashes::Soft,
                     rain: RainQuality::High,

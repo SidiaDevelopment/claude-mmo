@@ -663,7 +663,7 @@ impl Context {
     }
 
     /// Whether the light of all that stands still was finished with the previous frame;
-    /// see [`ShadowQuality::still`]. Always without that.
+    /// see [`LocalLighting::still`]. Always without that.
     pub fn is_still_light_finished(&self) -> bool {
         self.renderer.is_still_light_finished()
     }

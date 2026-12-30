@@ -98,3 +98,11 @@ cannot get a public certificate there. `docker stats` shows 0 B in it; use `ps`.
 Every skill is blocked for its full cooldown after a portal or `cue story_go`.
 Use `wait_until skill_ready N`, or wait that long for the secret one (`skill 0`),
 and check with `expect not refused ready`.
+
+### What one of several passes costs
+
+`measure` gives the sun's shadow maps as one number. To split it, let an environment
+variable stop one map from being drawn after some hundred frames (`draw: false` in
+`Cascades::update`; the picture stays), run the same script once for each and compare the
+medians. What only happens in every fourth frame does not show in a median: look at the
+draw calls. Take the switch out again.

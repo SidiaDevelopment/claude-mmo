@@ -308,7 +308,7 @@ the card there (not looked into). Nobody sees more of it than the loading screen
 
 ## Pictures with baked lamps need a wait
 
-After `effect shadows baked` the lamps are worked out for 3 to 6 seconds while the old ones
+After `effect shadows baked` or `effect light_shadows baked` the lamps are worked out for 3 to 6 seconds while the old ones
 still shine: `wait 7` before a picture or a `measure`, or choose it before `enter`.
 
 ## `measure` says "no times" when frames are very slow

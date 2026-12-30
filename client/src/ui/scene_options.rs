@@ -153,21 +153,26 @@ pub fn show(ui: &mut Ui, options: &mut SceneOptions) {
     theme::caption(ui, "Light shadows");
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().button_padding.x = 13.0;
+        let baked = options.has_baked_lanterns();
+        if ui.add(Button::new("Baked").selected(baked)).clicked() {
+            options.baked_lanterns = true;
+        }
         for count in SceneOptions::LIGHT_SHADOWS {
             let name = if count == 0 {
                 "Off".into()
             } else {
                 count.to_string()
             };
-            let button = Button::new(name).selected(count == options.light_shadows);
+            let button = Button::new(name).selected(!baked && count == options.light_shadows);
             if ui.add(button).clicked() {
                 options.light_shadows = count;
+                options.baked_lanterns = false;
             }
         }
     });
     theme::note(
         ui,
-        "How many of the nearest lanterns throw shadows at night. The light of the others passes through walls.",
+        "How many of the nearest lanterns throw shadows at night. The light of the others passes through walls. Baked is much faster: lantern light is worked out once for a map, so it does not flicker, nothing shines in it and people throw no shadow in it. Shadows on Baked always do that.",
     );
     theme::caption(ui, "Textures");
     ui.horizontal_wrapped(|ui| {

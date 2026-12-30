@@ -148,7 +148,8 @@ impl Cascades {
         self.held.clear();
     }
 
-    /// The cascades of the next frame. `radius` is for a single one.
+    /// The cascades of the next frame. `radius` is for a single one. `far`: the last one is
+    /// only for who moves, see [`ShadowQuality::live`].
     pub fn update(
         &mut self,
         camera: &Camera,
@@ -156,9 +157,10 @@ impl Cascades {
         direction: Vec3,
         radius: f32,
         quality: &ShadowQuality,
+        far: bool,
     ) -> &[Cascade] {
         self.frame = self.frame.wrapping_add(1);
-        let count = quality.cascades as usize;
+        let count = quality.maps(far) as usize;
         if count <= 1 {
             self.held = vec![Cascade {
                 view: ShadowView::fit(camera, direction, radius, quality.resolution),
@@ -187,7 +189,8 @@ impl Cascades {
             // Only the last one is not drawn in every frame: of four every fourth
             // time, of three every second. Closer by one sees that a shadow lags
             // behind who throws it.
-            let due = i + 1 < count || self.frame.is_multiple_of(1 << count.saturating_sub(2));
+            let due =
+                far || i + 1 < count || self.frame.is_multiple_of(1 << count.saturating_sub(2));
             let cascade = match usable {
                 Some(old) if quality.reuse && !due => Cascade { draw: false, ..old },
                 _ => Cascade {
@@ -245,13 +248,13 @@ pub(super) struct ShadowSettings {
 }
 
 impl ShadowSettings {
-    pub fn new(cascades: &[Cascade], resolution: u32, show: bool) -> Self {
+    pub fn new(cascades: &[Cascade], resolution: u32, show: bool, far: bool) -> Self {
         let mut settings = Self {
             numbers: [
                 cascades.len() as f32,
                 resolution as f32,
                 f32::from(u8::from(show)),
-                0.0,
+                f32::from(u8::from(far)),
             ],
             ..Self::default()
         };
@@ -289,14 +292,13 @@ pub(super) struct ShadowMap {
 }
 
 impl ShadowMap {
-    /// Whether it is what this quality needs.
-    pub fn fits(&self, device: &wgpu::Device, quality: &ShadowQuality) -> bool {
+    /// Whether it is what this quality needs, with that many `maps`.
+    pub fn fits(&self, device: &wgpu::Device, quality: &ShadowQuality, maps: u32) -> bool {
         let limit = device.limits().max_texture_dimension_2d;
-        self.layers.len() == quality.cascades as usize
-            && self.resolution == quality.resolution.min(limit)
+        self.layers.len() == maps as usize && self.resolution == quality.resolution.min(limit)
     }
 
-    pub fn new(device: &wgpu::Device, quality: &ShadowQuality) -> Self {
+    pub fn new(device: &wgpu::Device, quality: &ShadowQuality, maps: u32) -> Self {
         let resolution = quality
             .resolution
             .min(device.limits().max_texture_dimension_2d);
@@ -305,7 +307,7 @@ impl ShadowMap {
             size: wgpu::Extent3d {
                 width: resolution,
                 height: resolution,
-                depth_or_array_layers: quality.cascades,
+                depth_or_array_layers: maps,
             },
             mip_level_count: 1,
             sample_count: 1,
@@ -329,7 +331,7 @@ impl ShadowMap {
                 dimension: Some(wgpu::TextureViewDimension::D2Array),
                 ..Default::default()
             }),
-            layers: (0..quality.cascades).map(layer).collect(),
+            layers: (0..maps).map(layer).collect(),
             resolution,
             bytes: texture_bytes(&texture),
         }
@@ -433,7 +435,7 @@ mod tests {
             let at = Vec3::new(step * 0.1, 3.0, step * 0.05);
             let angle = step * step * 0.0002;
             let camera = Camera::look_at(at, at + Vec3::new(angle.sin(), -0.3, angle.cos()));
-            let found = cascades.update(&camera, WIDE, SUN.normalize(), RADIUS, &quality);
+            let found = cascades.update(&camera, WIDE, SUN.normalize(), RADIUS, &quality, false);
             assert_eq!(found.len(), 4);
             assert!(found[..3].iter().all(|c| c.draw));
             skipped += found.iter().filter(|c| !c.draw).count();
@@ -465,7 +467,7 @@ mod tests {
             let angle = step * 0.01;
             let camera = Camera::look_at(at, at + Vec3::new(angle.sin(), -0.3, angle.cos()));
             let now: Vec<_> = cascades
-                .update(&camera, WIDE, SUN.normalize(), RADIUS, &quality)
+                .update(&camera, WIDE, SUN.normalize(), RADIUS, &quality, false)
                 .iter()
                 .map(|c| {
                     let p = c.view.view_projection.project_point3(point);
@@ -490,7 +492,7 @@ mod tests {
         // The first one is sharper than the single map.
         let mut cascades = Cascades::default();
         let camera = camera(Vec3::ZERO);
-        let first = cascades.update(&camera, WIDE, SUN.normalize(), RADIUS, &quality)[0];
+        let first = cascades.update(&camera, WIDE, SUN.normalize(), RADIUS, &quality, false)[0];
         assert!(first.view.texel < fit(&camera).texel);
     }
 
@@ -500,7 +502,8 @@ mod tests {
             let mut cascades = Cascades::default();
             let mut drawn = [0; 4];
             for _ in 0..9 {
-                let found = cascades.update(&camera(Vec3::ZERO), WIDE, SUN, RADIUS, &quality);
+                let found =
+                    cascades.update(&camera(Vec3::ZERO), WIDE, SUN, RADIUS, &quality, false);
                 for (count, cascade) in drawn.iter_mut().zip(found) {
                     *count += i32::from(cascade.draw);
                 }
@@ -520,12 +523,12 @@ mod tests {
         let camera = camera(Vec3::ZERO);
         for i in 0..8 {
             let sun = Vec3::new(i as f32 * 0.1, -1.0, 0.3).normalize();
-            let found = cascades.update(&camera, WIDE, sun, RADIUS, &ShadowQuality::HIGH);
+            let found = cascades.update(&camera, WIDE, sun, RADIUS, &ShadowQuality::HIGH, false);
             assert!(found.iter().all(|c| c.draw));
         }
         cascades.forget();
         let sun = Vec3::new(0.7, -1.0, 0.3).normalize();
-        let found = cascades.update(&camera, WIDE, sun, RADIUS, &ShadowQuality::HIGH);
+        let found = cascades.update(&camera, WIDE, sun, RADIUS, &ShadowQuality::HIGH, false);
         assert!(found.iter().all(|c| c.draw), "nothing to use again");
     }
 
@@ -537,8 +540,8 @@ mod tests {
             ShadowQuality::HIGH,
         ] {
             let mut cascades = Cascades::default();
-            let found = cascades.update(&camera(Vec3::ZERO), WIDE, SUN, RADIUS, &quality);
-            let settings = ShadowSettings::new(found, quality.resolution, false);
+            let found = cascades.update(&camera(Vec3::ZERO), WIDE, SUN, RADIUS, &quality, false);
+            let settings = ShadowSettings::new(found, quality.resolution, false, false);
             for (map, cascade) in settings.maps.iter().zip(found) {
                 let ([.., begin, per_metre], end) = (map.size, cascade.end.unwrap());
                 assert!((begin + 1.0 / per_metre - end).abs() < 1e-2);
@@ -555,7 +558,7 @@ mod tests {
             let (sin, cos) = degrees.to_radians().sin_cos();
             let sun = Vec3::new(-cos, -sin, 0.0);
             let mut cascades = Cascades::default();
-            let first = cascades.update(&camera, WIDE, sun, RADIUS, &ShadowQuality::HIGH)[0];
+            let first = cascades.update(&camera, WIDE, sun, RADIUS, &ShadowQuality::HIGH, false)[0];
             // The top of something whose shadow ends at the feet of the player.
             let top = -sun * 20.0 / sin;
             let at = first.view.view_projection.project_point3(top);
@@ -572,7 +575,7 @@ mod tests {
         // Looks along +Z.
         let camera = camera(Vec3::ZERO);
         let sun = Vec3::new(0.0, -1.0, 1.0).normalize();
-        let last = cascades.update(&camera, WIDE, sun, RADIUS, &ShadowQuality::MEDIUM)[3];
+        let last = cascades.update(&camera, WIDE, sun, RADIUS, &ShadowQuality::MEDIUM, false)[3];
         let seen = Frustum::new(camera.view_projection(WIDE));
         let light = Frustum::new(last.view.view_projection);
         let wants = |at: Vec3| last.wants(&seen, &light, at, 2.0);
@@ -582,7 +585,7 @@ mod tests {
         assert!(last.too_small(0.1) && !last.too_small(1.0));
         // Away from the view.
         let sun = Vec3::new(-1.0, -1.0, 0.0).normalize();
-        let last = cascades.update(&camera, WIDE, sun, RADIUS, &ShadowQuality::MEDIUM)[3];
+        let last = cascades.update(&camera, WIDE, sun, RADIUS, &ShadowQuality::MEDIUM, false)[3];
         let light = Frustum::new(last.view.view_projection);
         assert!(!last.wants(&seen, &light, Vec3::new(-90.0, 0.0, 0.0), 2.0));
         assert!(last.wants(&seen, &light, Vec3::new(90.0, 0.0, 0.0), 2.0));
