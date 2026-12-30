@@ -18,6 +18,10 @@ build step, no light maps, and nothing can be out of date. Code:
 - **Two groups of lamps**, lanterns and fires, have a grid each (above each other in one
   texture). At dusk only two numbers change; nothing is baked. The lanterns are therefore
   also created by day, with an intensity of 0.
+- **Roofs** are thinner than a cell, so a cell above one has light from below it, which was
+  seen on the lower edges of the tiles. A picture of the place from above (2048, 16 MB) says
+  what has nothing above it. There, light from below only counts if it is also there one
+  metre higher (`from_still_group` in `lights.wgsl`): pennants keep it, roofs do not.
 - **In pieces**: first the maps of some lamps in each frame, then some rows of the grid.
   Behind the loading screen 8 lamps or 1/8 of the grid, otherwise 1 lamp or 1/64. Until all is
   finished the lamps shine live, or the old grid of the same map stays.
@@ -45,6 +49,7 @@ Median time of the graphics card in ms, town.
 - Textures: 50 to 63 MB more than Medium in the town; 214 MB more than the lowest setting.
 - With two grids: Iris at night, "Lighting" low, 14.6 (13.6 to 14.1 with one). The textures
   of the town became 59 to 69 MB more.
+- With the check for roofs: Iris at night, "Lighting" low, 14.7.
 - Behind the loading screen: 22 frames in the town, 0.8 to 1.7 s on the RTX 4070 and 1.9 to
   2.2 s on the Iris, of which the first frame alone is 0.4 to 1.3 s.
 - From 17 to 21 o'clock in 40 steps: no lamp is baked. Frames in which the sun's map is
@@ -56,16 +61,17 @@ Median time of the graphics card in ms, town.
 ## Known gaps
 
 - A lamp on a wall lights the wall in a smaller patch, and its shadows are softer.
-- A little light comes through thin roofs: a cell is 0.4 m. Seen on the ridge of the
-  market hall.
-- Lamps that are stored: no flicker, no shine on wet stone or metal, one colour for each
+- A trace of light still comes through a roof that has something above it: below the turret of
+  the market hall.
+- Lamps that are stored: no flicker, no shine on wet stone or metal (the
+  railing at the harbour is dark), one colour for each
   group, no cones, no light on smoke and rain; people throw no shadow in their light.
 - Grass throws no shadow in the sun.
 - Not tried: DX12, AMD, other maps than town and meadow.
 
 ## Next, if it is kept
 
-1. No light through thin roofs.
+1. Shine on metal and wet stone.
 2. Editor: preview of level and time of day. "Bake now" is not needed.
 3. Fixed times of day are not needed for the lamps any more, only for this: light of the sky and soft corners; bounced light only if it looks too flat.
 

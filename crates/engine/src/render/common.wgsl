@@ -54,6 +54,8 @@ struct Globals {
     // What is worked out once for a place; see `Settings` in `baked.rs`.
     still_sun_view: mat4x4<f32>,
     still_sun: vec4<f32>,
+    // How the place is seen from above.
+    still_tops_view: mat4x4<f32>,
     still_lamps_low: vec4<f32>,
     still_lamps_scale: vec4<f32>,
     still_lamps_colors: array<vec4<f32>, 2>,

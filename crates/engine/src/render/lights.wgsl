@@ -386,9 +386,26 @@ fn local_light_soft(
 
 // How much arrives in each cell of the place, and from where, times that.
 @group(2) @binding(10) var still_lamps: texture_3d<f32>;
+// The place seen from above.
+@group(2) @binding(11) var still_tops: texture_depth_2d;
+
+// 0 if nothing is more than a bit above a place. That bit is the thing itself.
+fn is_below_top(world: vec3<f32>) -> f32 {
+    let higher = world + vec3<f32>(0.0, 0.25, 0.0);
+    let seen = (globals.still_tops_view * vec4<f32>(higher, 1.0)).xyz;
+    let at = seen.xy * vec2<f32>(0.5, -0.5) + 0.5;
+    return 1.0 - textureSampleCompareLevel(still_tops, shadow_sampler, at, seen.z);
+}
+
+// 0 on the outside of a roof, also on the lower edges of its tiles. A wall has its roof
+// above it behind its surface, the underside of a roof in front of it.
+fn is_below_something(world: vec3<f32>, normal: vec3<f32>) -> f32 {
+    return max(is_below_top(world - normal * 0.15), is_below_top(world + normal * 0.2));
+}
 
 // From the lamps that are turned up together, with an intensity of 1. `at`: 0 to 1.
 fn from_still_group(
+    world: vec3<f32>,
     at: vec3<f32>,
     group: f32,
     smooth_normal: vec3<f32>,
@@ -398,15 +415,35 @@ fn from_still_group(
     let groups = globals.still_lamps_low.w;
     let edge = 0.5 * groups / f32(textureDimensions(still_lamps).z);
     let up = (clamp(at.z, edge, 1.0 - edge) + group) / groups;
-    let sum = textureSampleLevel(still_lamps, surroundings_sampler, vec3<f32>(at.xy, up), 0.0);
+    let there = vec3<f32>(at.xy, up);
+    let sum = textureSampleLevel(still_lamps, surroundings_sampler, there, 0.0);
     let strong = length(sum.xyz);
     let from_lamps = sum.xyz / max(strong, 1e-5);
     // A cell has light on both sides of a roof. What shines on its back must not be seen
     // on the bumps of its front.
     let facing = dot(smooth_normal, from_lamps);
     // Right for a single lamp, and for light from everywhere.
-    return strong * clamp(dot(normal, from_lamps), 0.0, max(facing * 2.0, 0.0))
+    let amount = strong * clamp(dot(normal, from_lamps), 0.0, max(facing * 2.0, 0.0))
         + 0.25 * max(sum.w - strong, 0.0) * saturate(1.0 + 2.0 * facing);
+    // The lower edges of tiles look at the lamps below the roof, and a cell is larger than
+    // the roof is thick.
+    let from_below = saturate(-from_lamps.y * 4.0);
+    if amount * from_below > 0.0 {
+        let below = is_below_something(world, smooth_normal);
+        if below < 1.0 {
+            // Above a roof it is dark, while around a pennant the light goes on.
+            let higher = min(at.z + globals.still_lamps_scale.z, 1.0 - edge);
+            let above = textureSampleLevel(
+                still_lamps,
+                surroundings_sampler,
+                vec3<f32>(at.xy, (higher + group) / groups),
+                0.0,
+            );
+            let open = saturate(1.5 * above.w / max(sum.w, 1e-5));
+            return amount * mix(1.0, max(below, open), from_below);
+        }
+    }
+    return amount;
 }
 
 // On a matte surface; `normal` may have bumps. Nothing without such lamps.
@@ -430,7 +467,7 @@ fn still_lamp_light(
         let color = globals.still_lamps_colors[group].rgb;
         // Lanterns by day.
         if color.r + color.g + color.b > 0.0 {
-            light += color * from_still_group(at, f32(group), smooth_normal, normal);
+            light += color * from_still_group(world, at, f32(group), smooth_normal, normal);
         }
     }
     // As `beside_daylight`.

@@ -33,6 +33,8 @@ use crate::{PointLight, Surroundings};
 const RESOLUTION: u32 = 4096;
 /// Cosine of how far the sun moves before that is drawn again (0.25 degrees).
 const TURN: f32 = 0.999_990_5;
+/// Of the picture of the place from above.
+const TOPS: u32 = 2048;
 /// Metres above the place from which things still throw shadows into it.
 const ABOVE: f32 = 40.0;
 /// Side of a cell in metres, unless the place is too large for it.
@@ -61,6 +63,8 @@ pub(super) struct Settings {
     sun_view: Mat4,
     /// Size of a texel in metres, 1 / depth range, 1 / texels per side, 1 if there is one.
     sun: [f32; 4],
+    /// From above.
+    tops_view: Mat4,
     /// Lowest corner of the cells, how many groups have some; 0 without any.
     low: [f32; 4],
     /// 1 / their size in metres along x, z and y, side of a cell.
@@ -162,7 +166,10 @@ struct LampLight {
     /// Of the place.
     id: u64,
     lamps: Vec<PointLight>,
+    /// What is highest at each spot: no light gets through that from below.
+    tops: wgpu::TextureView,
     /// As in the [`Settings`].
+    tops_view: Mat4,
     low: [f32; 4],
     scale: [f32; 4],
 }
@@ -232,6 +239,11 @@ impl Baked {
     pub fn lamp_light(&self) -> &wgpu::TextureView {
         let lamps = self.lamps.as_ref();
         lamps.map_or(&self.no_lamps, |lamps| &lamps.view)
+    }
+
+    pub fn tops(&self) -> &wgpu::TextureView {
+        let lamps = self.lamps.as_ref();
+        lamps.map_or(&self.no_sun, |lamps| &lamps.tops)
     }
 
     /// Number and bytes.
@@ -385,6 +397,7 @@ impl Baked {
         let lamps = self.lamps.as_ref();
         (self.settings.low, self.settings.scale) =
             lamps.map_or(([0.0; 4], [0.0; 4]), |lamps| (lamps.low, lamps.scale));
+        self.settings.tops_view = lamps.map_or(Mat4::ZERO, |lamps| lamps.tops_view);
     }
 }
 
@@ -408,6 +421,8 @@ const HURRY: Pace = Pace { lamps: 8, parts: 8 };
 struct Baking {
     result: LampLight,
     maps: wgpu::Texture,
+    /// Whether that from above is drawn.
+    has_tops: bool,
     cells: Cells,
     settings: wgpu::Buffer,
     group: wgpu::BindGroup,
@@ -474,16 +489,21 @@ impl Baking {
             entries: &entries,
         });
         let size = count.as_vec3() * cell;
+        let tops = depth_maps(device, TOPS, 1);
         Self {
             result: LampLight {
                 view,
-                bytes: count.as_u64vec3().element_product() * u64::from(groups) * 8,
+                bytes: count.as_u64vec3().element_product() * u64::from(groups) * 8
+                    + texture_bytes(&tops),
+                tops: flat(&tops, 0),
+                tops_view: sun_view(place.corners(), Vec3::NEG_Y, TOPS).0,
                 id: place.id(),
                 lamps: all,
                 low: low.extend(groups as f32).to_array(),
                 scale: [1.0 / size.x, 1.0 / size.y, 1.0 / size.z, cell],
             },
             maps,
+            has_tops: false,
             cells,
             settings,
             group,
@@ -506,6 +526,11 @@ impl Baking {
         pipeline: &wgpu::ComputePipeline,
         pace: Pace,
     ) {
+        if !std::mem::replace(&mut self.has_tops, true) {
+            let (view, calls) = (self.result.tops_view, things.calls(|_, _| true));
+            let target = &self.result.tops;
+            draw(encoder, target, tools, &things.instances, view, &calls);
+        }
         let [x, all_rows, z, lamps] = self.cells.count;
         let left = self.drawn..(self.drawn + pace.lamps).min(lamps as usize);
         if !left.is_empty() {
