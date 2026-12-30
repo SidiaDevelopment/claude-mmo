@@ -466,7 +466,7 @@ fn what_cannot_be_written_did_not_happen() {
 /// disappears and starts again: they always end up with what they were told.
 #[test]
 fn told_and_written_never_part() {
-    for round in 0..6 {
+    for round in 0..12 {
         let monsters = (0..20u8).map(|n| {
             let x = 170.0 + f32::from(n % 10) * 6.0;
             let z = if n < 10 { 99.0 } else { 101.0 };
@@ -475,6 +475,8 @@ fn told_and_written_never_part() {
         let mut data = loot_world([0.0; 2]);
         let map = data.maps.by_key_mut("world").unwrap();
         map.spawner = monsters.collect();
+        // One blow is enough, so that there is a lot to pick up.
+        data.monsters.by_key_mut("wolf").unwrap().max_hp = 1;
         data.game.player.max_hp = 1_000_000;
         let mut realm = Realm::new(data, &[0, 1]);
         let mut swords = Vec::new();
@@ -483,7 +485,7 @@ fn told_and_written_never_part() {
             assert_eq!(client, usize::from(n));
             swords.push(sword);
         }
-        realm.keeper_delay = round;
+        realm.keeper_delay = round % 6;
         for n in 0..3600u32 {
             // They fight for a while, and then all go to the other side: nobody is handed over in
             // a fight.
@@ -520,6 +522,10 @@ fn told_and_written_never_part() {
                     1 if !travels => realm.walk(client, [0.0; 2]),
                     2..5 if !travels => {
                         if let Some(target) = target {
+                            let to = of.seen[&target].1;
+                            let me = of.position;
+                            let far = collision::distance(to, me).max(0.1);
+                            realm.walk(client, [(to.x - me.x) / far, (to.z - me.z) / far]);
                             realm.game(client, GameRequest::StartAttack { target });
                         }
                     }
@@ -556,7 +562,7 @@ fn told_and_written_never_part() {
         let crossed = realm.shared.lock().unwrap().hand_overs;
         println!("{gold} gold, {items} items, {crossed} hand-overs");
         assert!(
-            gold > 600 && items > 6 && crossed > 10,
+            gold > 900 && items > 15 && crossed > 5,
             "something happened"
         );
         realm.assert_told();
