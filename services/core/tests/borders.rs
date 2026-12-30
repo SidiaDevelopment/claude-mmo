@@ -463,7 +463,7 @@ fn a_character_waits_for_the_line_and_is_let_go_of_without_one() {
         realm.run(30);
         let client = &realm.clients[walker];
         if arrives {
-            assert_eq!((client.dropped, client.acked), (None, client.seq - 0));
+            assert_eq!((client.dropped, client.acked), (None, client.seq));
             assert_eq!(client.hand_overs, 1);
         } else {
             assert_eq!(client.dropped, Some(DropReason::TransferFailed));
