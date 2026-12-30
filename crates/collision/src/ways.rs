@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use gamedata::map::problem::{At, Problem};
-use gamedata::map::ways::{fingerprint, Doorstep, Line, Step, Ways};
+use gamedata::map::ways::{around_people, fingerprint, Doorstep, Line, Step, Ways};
 use gamedata::{sin_cos_degrees, MapDef, People, Person, Pose, Stay};
 
 use field::Field;
@@ -44,6 +44,7 @@ type Stop = Option<Cell>;
 /// that mean that the game would refuse the map. `people`: as they were resolved, without
 /// steps.
 pub fn find(map: &MapDef, people: &People) -> (Ways, Vec<Problem>) {
+    let map = &*around_people(map, people);
     let field = Field::new(map, people);
     let cells = Cells::new(&field, map);
     let mut problems = Vec::new();

@@ -426,6 +426,7 @@ mod tests {
             key: "yard".into(),
             name: "the yard".into(),
             shape: Shape::Polygon(corners),
+            safe: false,
         })
     }
 

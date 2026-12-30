@@ -17,6 +17,14 @@ impl Folder {
         let name = format!("mmo-{test}-{}", std::process::id());
         let folder = std::env::temp_dir().join(name);
         copy(&repository_data(), &folder);
+        // Not the large map: it repeats much of the others, and takes long to load.
+        for ending in ["map", "ways", "height.png", "ground.png", "surface.png"] {
+            std::fs::remove_file(folder.join(format!("maps/world.{ending}"))).unwrap();
+        }
+        let game = folder.join("game.toml");
+        let text = std::fs::read_to_string(&game).unwrap();
+        let text = text.replace("start_map = \"world\"", "start_map = \"town\"");
+        std::fs::write(&game, text).unwrap();
         Self(folder)
     }
 

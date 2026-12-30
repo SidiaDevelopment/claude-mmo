@@ -47,6 +47,8 @@ const OUTER: &str = "beach_outer";
 const OUTER_FROM: f32 = 90.0;
 const OUTER_LENGTH: f32 = 60.0;
 const OUTER_PIECES: u32 = 5;
+/// Beyond the map it goes on this far, in metres.
+const OUTER_BEYOND: f32 = 240.0;
 /// What the sea looks like without waves: water of some depth.
 const FLAT: Color = Color::linear(0.035, 0.14, 0.17);
 /// Pieces of a rope, and its thickness in metres.
@@ -178,7 +180,7 @@ impl ShoreScene {
             None => boardwalk(coast, &load("pier")?),
         };
         drawn.push((gpu.create_mesh(&walk)?, vec![Mat4::IDENTITY]));
-        let edge = Mat4::from_translation(Vec3::Z * coast.edge);
+        let edge = Mat4::from_translation(Vec3::new(coast.middle, 0.0, coast.edge));
         drawn.push((gpu.create_mesh(&sea_floor())?, vec![edge]));
         for name in BEACH {
             let mut piece = load(name)?;
@@ -187,7 +189,9 @@ impl ShoreScene {
             }
             drawn.push((gpu.create_mesh(&piece)?, vec![edge]));
         }
-        let outer = (0..OUTER_PIECES).flat_map(|i| {
+        let beyond = coast.sides + OUTER_BEYOND - OUTER_FROM;
+        let pieces = OUTER_PIECES.max((beyond / OUTER_LENGTH).ceil() as u32);
+        let outer = (0..pieces).flat_map(|i| {
             let out = OUTER_FROM + OUTER_LENGTH * i as f32;
             [-out, out].map(|x| edge * Mat4::from_translation(Vec3::X * x))
         });
@@ -253,7 +257,7 @@ impl ShoreScene {
             adrift: RefCell::new(Adrift::new(floating, still)),
             rope: gpu.create_mesh(&rope_piece())?,
             water,
-            flat: gpu.create_mesh(&flat_sea(level))?,
+            flat: gpu.create_mesh(&flat_sea(level, coast.middle))?,
             flat_inland: None,
             time: Cell::new(None),
             made_of: things.iter().filter(|t| belongs(t)).cloned().collect(),
@@ -401,8 +405,8 @@ fn within_reach(coast: &Coast) -> (Vec2, Vec2) {
     const SIDE: f32 = 100.0;
     const OUT: f32 = 60.0;
     (
-        Vec2::new(-SIDE, coast.edge),
-        Vec2::new(SIDE, coast.edge + OUT),
+        Vec2::new(coast.middle - SIDE, coast.edge),
+        Vec2::new(coast.middle + SIDE, coast.edge + OUT),
     )
 }
 
@@ -414,7 +418,7 @@ fn pier_line(at: Mat4) -> (Vec2, Vec2) {
 }
 
 fn sea(coast: &Coast, heights: &HeightFile, picture: &[u8]) -> Result<Water, ModelError> {
-    let edge = Vec2::new(0.0, coast.edge);
+    let edge = Vec2::new(coast.middle, coast.edge);
     let rectangle = (
         Vec2::from(heights.min) + edge,
         Vec2::from(heights.max) + edge,
@@ -513,14 +517,14 @@ fn sea_floor() -> MeshData {
     floor.colored(Color::linear(0.42, 0.33, 0.21))
 }
 
-fn flat_sea(level: f32) -> MeshData {
+fn flat_sea(level: f32, middle: f32) -> MeshData {
     let mut material = Material::new(TextureData::white());
     material.detail = Detail {
         roughness: 0.25,
         ..Detail::default()
     };
     let sea = MeshData::plane(3000.0).colored(FLAT).textured(material);
-    sea.transformed(Mat4::from_translation(Vec3::Y * level))
+    sea.transformed(Mat4::from_translation(Vec3::new(middle, level, 0.0)))
 }
 
 /// Lowers sand and grass a little under the [`boardwalk`], or blades stand out
@@ -530,9 +534,10 @@ fn make_way(beach: &mut MeshData, coast: &Coast) {
     /// Metres over which it goes back to its height at the sides.
     const SIDE: f32 = 0.8;
     let (half, length) = coast.way;
+    let gate = coast.gate.x - coast.middle;
     for v in &mut beach.vertices {
         let [x, y, z] = &mut v.position;
-        let off = ((*x - coast.gate.x).abs() - half).max(*z - length);
+        let off = ((*x - gate).abs() - half).max(*z - length);
         // Not below the water: only the first metres are that high.
         *y -= DEPTH * (1.0 - off / SIDE).clamp(0.0, 1.0);
     }

@@ -12,6 +12,9 @@ pub struct Area {
     /// As it stands in a sentence: "the old mill".
     pub name: String,
     pub shape: Shape,
+    /// No fighting in it, as on a map that is safe as a whole.
+    #[serde(default)]
+    pub safe: bool,
 }
 
 /// `{ "circle": { "center": [x, z], "radius": 6 } }` or

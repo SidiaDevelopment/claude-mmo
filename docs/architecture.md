@@ -83,6 +83,7 @@ client              the game: states, prediction, UI, scripted mode
 tools/bots          headless bots, scenarios, load test, network simulator,
                     integration tests
 tools/maptool       checks the maps, finds the ways of the townsfolk
+tools/worldgen      makes the large test map (data/maps/world.map)
 tools/migrate       one-off schema migration step                    (lead)
 tools/devcert       development certificate generator                (lead)
 proto/              gRPC definitions                                 (lead)

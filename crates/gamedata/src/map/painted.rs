@@ -129,6 +129,18 @@ impl Painted {
         Ok(Self { ground, surface })
     }
 
+    /// Only what is needed for this rectangle, on the same places of the grid.
+    pub(crate) fn part(&self, min: [f32; 2], max: [f32; 2]) -> Self {
+        let columns = self.surface.size[0];
+        let (ground, [first, last]) = self.ground.part(min, max);
+        let rows = (first[1]..=last[1]).flat_map(|j| {
+            let row = j * columns;
+            self.surface.pixels[row + first[0]..=row + last[0]].iter()
+        });
+        let surface = Surface::of(ground.size(), rows.copied().collect());
+        Self { ground, surface }
+    }
+
     /// Metres inside the cobbles and inside bare earth, below 0 outside of them; not
     /// more than about 4 either way.
     pub fn depths(&self, at: [f32; 2]) -> (f32, f32) {
