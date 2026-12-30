@@ -314,6 +314,7 @@ impl Maps {
         let on_ground = std::mem::replace(&mut lines, Lines::new(lens, rect));
         on_ground.paint(painter);
         let hover = self.hover.icon;
+        view.core_numbers(painter, &lines);
         view.signs(painter, &lines, &icons, hover);
         let one = self.single().filter(|_| self.brushes.mode.is_none());
         if let Some((_, entry)) = &one {
@@ -362,10 +363,10 @@ impl Maps {
             return Err("");
         };
         match mode {
-            Mode::Paint if doc.ground.painted.is_none() => {
+            Mode::Paint if !doc.ground.is_painted() => {
                 Err("The ground of this map is not painted yet.")
             }
-            Mode::Shape if doc.ground.terrain.is_none() => Err("This map has no heights."),
+            Mode::Shape if !doc.ground.has_heights() => Err("This map has no heights."),
             Mode::Paint => Ok(Work::Paint(self.brushes.paint)),
             Mode::Shape => {
                 let shape = self.brushes.shape;
@@ -398,7 +399,8 @@ impl Maps {
         if let Some(Drag::Brush(stroke)) = &self.drag {
             let at = mouse.and_then(|mouse| {
                 let ray = lens.ray(mouse);
-                let far = scenery::raycast::ground(&ray, 1500.0, |x, z| stroke.height(x, z))?;
+                let far =
+                    scenery::raycast::ground(&ray, super::camera::FAR, |x, z| stroke.height(x, z))?;
                 Some(ray.at(far))
             });
             if let Some(at) = at.filter(|at| at.is_finite()) {
@@ -458,10 +460,9 @@ impl Maps {
 
     /// Of the ground as it is drawn.
     fn seen_height(&self, x: f32, z: f32) -> f32 {
-        let painted = self.doc().and_then(|doc| doc.ground.painted.as_ref());
-        match painted {
-            Some(painted) => painted.ground.height_at(x, z),
-            None => self.stage().map_or(0.0, |stage| stage.height(x, z)),
+        match self.doc() {
+            Some(doc) => doc.ground.drawn_at(x, z),
+            None => 0.0,
         }
     }
 

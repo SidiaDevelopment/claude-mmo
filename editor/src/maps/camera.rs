@@ -5,7 +5,9 @@ use engine::{Camera, Ray, Vec2, Vec3};
 use crate::effects::{distance_to_fit, Room};
 
 /// Metres between the eye and what it looks at.
-const DISTANCES: (f32, f32) = (1.0, 900.0);
+const DISTANCES: (f32, f32) = (1.0, 3000.0);
+/// How far a ray is followed over the ground.
+pub const FAR: f32 = 6000.0;
 /// Metres in a second for each metre of distance, and at least.
 const FLYING: f32 = 0.55;
 const SLOWEST: f32 = 7.0;
@@ -132,7 +134,7 @@ impl View {
 
     /// Keeps the eye above the ground.
     pub fn stay_above(&mut self, ground: impl Fn(f32, f32) -> f32) {
-        let most = Vec3::new(2000.0, 600.0, 2000.0);
+        let most = Vec3::new(4000.0, 600.0, 4000.0);
         self.look_at = self.look_at.clamp(-most, most);
         let eye = self.eye();
         let lowest = ground(eye.x, eye.z) + FEET;
@@ -159,7 +161,7 @@ impl View {
         Camera {
             up: if self.pitch > 80.0 { up } else { Vec3::Y },
             near: (self.distance * 0.01).clamp(0.1, 1.0),
-            far: 3000.0,
+            far: (self.distance * 3.0).max(3000.0),
             ..Camera::look_at(position, position + aim * self.distance)
         }
     }

@@ -3,17 +3,18 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use gamedata::map::bare;
 use gamedata::map::component::{Components, MarkKind, Solid};
 use gamedata::map::edit::{self, tidy, tidy_degrees, Entry, MapEdit, Unfit};
 use gamedata::map::file::{
     Area, Bridge, Home, Hour, MapFile, Npc, Object, Person, Portal, Spawner, Spot, Thing, Water,
 };
 use gamedata::map::groups::{Copies, Group};
-use gamedata::map::painted::Painted;
+use gamedata::map::pictures::Pictures;
 use gamedata::map::place::{place, Placed};
 use gamedata::map::problem::At;
 use gamedata::{PersonKind, Pose, Shape};
-use ids::{AreaId, Id, ObjectId, PersonId, SpotId};
+use ids::{AreaId, AssetId, Id, ObjectId, PersonId, SpotId};
 
 use super::days;
 use super::doc::Item;
@@ -586,24 +587,86 @@ pub fn all_in(map: &MapFile, group: u32) -> Vec<Item> {
     things.chain(spots).map(Item::Of).collect()
 }
 
-/// The painted ground after some of the things of a map were changed. None: it is the same.
+/// The things that differ in two states of a map, as they were and as they are. `same`: which
+/// of them count as equal.
+pub fn others<'a>(
+    was: &'a MapFile,
+    is: &'a MapFile,
+    same: impl Fn(&Thing, &Thing) -> bool,
+) -> (Vec<&'a Thing>, Vec<&'a Thing>) {
+    let (mut old, mut new) = (&was.things[..], &is.things[..]);
+    // Mostly one of them was changed, or some came at the end.
+    if old.len() == new.len() && old.iter().zip(new).all(|(a, b)| a.n == b.n) {
+        let others = old.iter().zip(new).filter(|(a, b)| !same(a, b));
+        return others.unzip();
+    }
+    let first = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    (old, new) = (&old[first..], &new[first..]);
+    let last = old.iter().rev().zip(new.iter().rev());
+    let last = last.take_while(|(a, b)| a == b).count();
+    (old, new) = (&old[..old.len() - last], &new[..new.len() - last]);
+    fn without<'a>(
+        list: &'a [Thing],
+        than: &[Thing],
+        same: impl Fn(&Thing, &Thing) -> bool,
+    ) -> Vec<&'a Thing> {
+        let than: HashMap<u32, &Thing> = than.iter().map(|t| (t.n, t)).collect();
+        let is_there = |t: &Thing| than.get(&t.n).is_some_and(|other| same(other, t));
+        list.iter().filter(|t| !is_there(t)).collect()
+    }
+    (without(old, new, &same), without(new, old, &same))
+}
+
+/// The ground after some of the things of a map were changed. None: it is the same.
 pub fn grass_after(
-    painted: &Painted,
+    ground: &Pictures,
     was: &MapFile,
     is: &MapFile,
     components: &Components,
-) -> Option<Painted> {
+) -> Option<Pictures> {
+    let grid = ground.grid()?;
+    let (old, new) = others(was, is, Thing::stands_like);
+    if old.is_empty() && new.is_empty() {
+        return None;
+    }
     let placed = |things: &[&Thing]| -> Vec<Placed> {
         let things = things.iter();
         things.flat_map(|t| place(t, components, None)).collect()
     };
-    fn changed<'a>(of: &'a MapFile, than: &MapFile) -> Vec<&'a Thing> {
-        let others: HashMap<u32, &Thing> = than.things.iter().map(|t| (t.n, t)).collect();
-        let things = of.things.iter();
-        let same = |t: &Thing| others.get(&t.n).is_some_and(|other| other.stands_like(t));
-        things.filter(|t| !same(t)).collect()
+    // Only those that reach to where something stood can have to do with it.
+    let mut known: HashMap<AssetId, f32> = HashMap::new();
+    let mut reach = |thing: &Thing| {
+        let usual = *known.entry(thing.is).or_insert_with(|| {
+            let alone = Thing::new(thing.n, thing.is, "", [0.0; 2]);
+            bare::reach(&place(&alone, components, None))
+        });
+        if thing.set.solid.is_some() {
+            return bare::reach(&place(thing, components, None));
+        }
+        usual * thing.scale.max(1.0) * thing.stretch.max(1.0)
+    };
+    let gone: Vec<(Place, f32)> = old.iter().map(|t| (t.at, reach(t))).collect();
+    let near = is.things.iter().filter(|thing| {
+        let far = reach(thing);
+        gone.iter().any(|(at, reach)| {
+            let away = [0, 1].map(|i| (at[i] - thing.at[i]).abs());
+            away[0].max(away[1]) <= far + reach
+        })
+    });
+    let near = placed(&near.collect::<Vec<_>>());
+    let columns = grid.size()[0];
+    let at = |index: usize| [index % columns, index / columns];
+    let free = |index: usize| ground.pixel(at(index)).map_or(0, |pixel| pixel[2]);
+    let (old, new) = (placed(&old), placed(&new));
+    let changes = bare::changes(grid, free, &old, &new, &near, &is.waters);
+    if changes.is_empty() {
+        return None;
     }
-    let (old, new) = (placed(&changed(was, is)), placed(&changed(is, was)));
-    let all = placed(&is.things.iter().collect::<Vec<_>>());
-    gamedata::map::bare::follow(painted, &old, &new, &all, &is.waters)
+    let mut after = ground.clone();
+    for (index, free) in changes {
+        if let Some([cobbles, earth, _]) = ground.pixel(at(index)) {
+            after.set_pixel(at(index), [cobbles, earth, free]);
+        }
+    }
+    Some(after)
 }

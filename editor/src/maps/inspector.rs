@@ -513,7 +513,7 @@ impl Maps {
     fn brush_card(&mut self, ui: &mut Ui, mode: Mode) {
         let Some((is_painted, has_heights)) = self
             .doc()
-            .map(|doc| (doc.ground.painted.is_some(), doc.ground.terrain.is_some()))
+            .map(|doc| (doc.ground.is_painted(), doc.ground.has_heights()))
         else {
             return;
         };

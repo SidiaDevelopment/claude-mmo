@@ -21,10 +21,13 @@ use gamedata::{GameData, MapDef, People, Registry};
 use ids::{AreaId, Id, MapId, ObjectId, PersonId, SpotId};
 
 use super::bench::{self, Bench};
-use super::doc::{Doc, Item};
+use super::doc::{Doc, Item, State};
+use super::fresh::{self, Wish};
 
 /// How long nothing must have changed before all is checked again.
 pub const CALM: Duration = Duration::from_millis(250);
+/// The same where a check takes long.
+const LONG: Duration = Duration::from_secs(4);
 /// How often the files are looked at.
 const LOOK: Duration = Duration::from_millis(1000);
 
@@ -65,7 +68,7 @@ type AllSearched = HashMap<String, Arc<Searched>>;
 /// All maps as they are at a moment.
 pub struct Subject {
     base: Arc<Base>,
-    drafts: Vec<Draft>,
+    maps: Vec<State>,
     searched: AllSearched,
     /// The sum of the revisions, to know which changes were looked at.
     revision: u64,
@@ -74,6 +77,8 @@ pub struct Subject {
 #[derive(Clone)]
 pub struct Checked {
     pub revision: u64,
+    /// How long it took.
+    took: Duration,
     pub problems: Vec<Found>,
     /// The maps whose people have ways that were found for another state of it.
     pub stale: BTreeSet<String>,
@@ -142,25 +147,23 @@ impl Checked {
 }
 
 impl Subject {
-    pub fn of(base: Arc<Base>, drafts: Vec<Draft>) -> Self {
+    pub fn of(base: Arc<Base>, maps: Vec<State>) -> Self {
         Self {
             base,
-            drafts,
+            maps,
             searched: AllSearched::new(),
             revision: 0,
         }
     }
 
-    fn files(&self) -> MapFiles {
-        MapFiles {
-            components: self.base.components.clone(),
-            drafts: self.drafts.clone(),
-        }
-    }
-
     pub fn check(&self) -> Checked {
+        let start = Instant::now();
         let base = &self.base;
-        let resolved = base.data.check_maps(&self.files(), &base.retired);
+        let files = MapFiles {
+            components: base.components.clone(),
+            drafts: self.maps.iter().map(State::draft).collect(),
+        };
+        let resolved = base.data.check_maps(&files, &base.retired);
         let mut problems: Vec<Found> = resolved.problems.into_iter().map(found_in).collect();
         let data = GameData {
             maps: resolved.maps,
@@ -179,7 +182,7 @@ impl Subject {
         }));
         let mut stale = BTreeSet::new();
         let mut unknown = BTreeMap::new();
-        for draft in &self.drafts {
+        for draft in &files.drafts {
             let key = &draft.file.key;
             let Some((map, people)) = data.maps.by_key(key).zip(data.people.by_key(key)) else {
                 continue;
@@ -211,6 +214,7 @@ impl Subject {
         }
         Checked {
             revision: self.revision,
+            took: start.elapsed(),
             problems,
             stale,
             unknown,
@@ -220,40 +224,32 @@ impl Subject {
     }
 }
 
-/// One map without the others, on any thread.
-pub struct Alone {
-    base: Arc<Base>,
-    draft: Draft,
-}
-
-impl Alone {
-    /// The map as the game would have it, and its people. Takes some hundredths of a second.
-    pub fn define(self) -> Option<(MapDef, Option<People>)> {
-        let key = self.draft.file.key.clone();
-        let files = MapFiles {
-            components: self.base.components.clone(),
-            drafts: vec![self.draft],
-        };
-        let resolved = self.base.data.check_maps(&files, &self.base.retired);
-        let people = resolved.people.by_key(&key).cloned();
-        let map = resolved.maps.by_key(&key).cloned()?;
-        Some((map, people))
-    }
-}
-
-/// A map that may be written.
-pub struct Ready {
-    pub map: Arc<MapFile>,
-    pub ways: Option<Ways>,
-    pub ground: Pictures,
+/// One map without the others, on any thread: as the game would have it, and its people.
+pub fn define(base: &Base, draft: Draft) -> Option<(MapDef, Option<People>)> {
+    let key = draft.file.key.clone();
+    let files = MapFiles {
+        components: base.components.clone(),
+        drafts: vec![draft],
+    };
+    let resolved = base.data.check_maps(&files, &base.retired);
+    let people = resolved.people.by_key(&key).cloned();
+    let map = resolved.maps.by_key(&key).cloned()?;
+    Some((map, people))
 }
 
 /// What saving came to.
+#[derive(Default)]
 pub struct Outcome {
-    /// Err: why nothing may be written.
-    pub ready: Result<Vec<Ready>, Vec<Found>>,
+    /// What is in the files now.
+    written: Vec<State>,
+    /// Numbers that nothing may have any more, which are in their file now.
+    areas: Vec<AreaId>,
+    objects: Vec<ObjectId>,
+    /// Why nothing was written, or not all.
+    wrong: Vec<Found>,
     /// How long the ways took, if some had to be found.
-    pub took: Option<Duration>,
+    took: Option<Duration>,
+    stamps: Stamps,
 }
 
 /// What is to be saved.
@@ -262,51 +258,57 @@ pub struct Order {
     after: Subject,
     /// And as they are there now.
     before: Subject,
-    /// The keys of those that are written.
-    keys: Vec<String>,
+    /// Those that are written, and their files.
+    files: BTreeMap<String, PathBuf>,
+    folder: PathBuf,
 }
 
 impl Order {
-    /// Checks all maps and finds the ways that are needed. `tell`: what is being done.
+    /// Checks all maps, finds the ways that are needed, and writes what may be written.
+    /// `tell`: what is being done.
     pub fn run(mut self, tell: impl Fn(String)) -> Outcome {
-        for draft in &mut self.after.drafts {
-            if self.keys.contains(&draft.file.key) {
-                draft.file.refresh_labels(&self.after.base.components);
+        let is_written = |key: &String| self.files.contains_key(key);
+        for state in &mut self.after.maps {
+            if is_written(&state.map.key) {
+                Arc::make_mut(&mut state.map).refresh_labels(&self.after.base.components);
             }
         }
         tell("Checking all maps…".to_owned());
         let checked = self.after.check();
-        // What was wrong elsewhere before is no reason not to save this map.
-        let known = self.before.check().problems;
-        let wrong = checked.problems.iter().filter(|found| {
-            found.error && (self.keys.contains(&found.map) || !known.contains(found))
-        });
-        let mut wrong: Vec<Found> = wrong.cloned().collect();
+        let mut wrong: Vec<Found> = checked
+            .problems
+            .iter()
+            .filter(|p| p.error)
+            .cloned()
+            .collect();
+        if wrong.iter().any(|found| !is_written(&found.map)) {
+            // What was wrong elsewhere before is no reason not to save this map.
+            let known = self.before.check().problems;
+            wrong.retain(|found| is_written(&found.map) || !known.contains(found));
+        }
+        let mut outcome = Outcome::default();
         let mut ready = Vec::new();
-        let mut took = None;
-        let after = std::mem::take(&mut self.after.drafts);
-        for draft in after
-            .into_iter()
-            .filter(|d| self.keys.contains(&d.file.key))
-        {
-            let key = draft.file.key.clone();
-            let mut ways = draft.ways;
-            let lives = checked.maps.by_key(&key).zip(checked.people.by_key(&key));
+        for state in &self.after.maps {
+            let key = &state.map.key;
+            if !is_written(key) {
+                continue;
+            }
+            let mut state = state.clone();
+            let lives = checked.maps.by_key(key).zip(checked.people.by_key(key));
             if let Some((map, people)) = lives.filter(|_| wrong.is_empty()) {
-                if checked.stale.contains(&key) {
+                if checked.stale.contains(key) {
                     // Mostly they were already searched while the map was changed.
-                    let known = self.after.searched.get(&key);
-                    let known = known.filter(|_| !checked.unknown.contains_key(&key));
+                    let known = self.after.searched.get(key);
+                    let known = known.filter(|_| !checked.unknown.contains_key(key));
                     let searched = known.cloned().unwrap_or_else(|| {
                         tell(format!("Finding the ways of the people of {}…", map.name));
                         Arc::new(search(map, people))
                     });
-                    took = Some(took.unwrap_or_default() + searched.took);
+                    outcome.took = Some(outcome.took.unwrap_or_default() + searched.took);
                     let errors = searched.problems.iter().filter(|p| p.error);
                     wrong.extend(errors.cloned());
-                    let found = searched.ways.clone();
                     // The game must be able to read what is written.
-                    if let Err(reason) = people.clone().walk(map, &found) {
+                    if let Err(reason) = people.clone().walk(map, &searched.ways) {
                         wrong.push(Found {
                             map: key.clone(),
                             item: Some(Item::Of(At::Map)),
@@ -314,26 +316,69 @@ impl Order {
                             error: true,
                         });
                     }
-                    ways = Some(found);
+                    state.ways = Some(Arc::new(searched.ways.clone()));
                 }
             }
-            ready.push(Ready {
-                ground: Pictures {
-                    terrain: draft.terrain,
-                    painted: draft.painted,
-                },
-                map: Arc::new(draft.file),
-                ways,
-            });
+            ready.push(state);
         }
-        Outcome {
-            ready: if wrong.is_empty() {
-                Ok(ready)
-            } else {
-                Err(wrong)
-            },
-            took,
+        outcome.wrong = wrong;
+        if !outcome.wrong.is_empty() {
+            return outcome;
         }
+        for state in ready {
+            tell(format!("Writing {}…", state.map.name));
+            if let Err(reason) = self.write(&state, &mut outcome) {
+                outcome.wrong = vec![failed(reason)];
+                break;
+            }
+            outcome.written.push(state);
+        }
+        outcome.stamps = stamps(&self.folder);
+        outcome
+    }
+
+    fn write(&self, state: &State, outcome: &mut Outcome) -> Result<(), String> {
+        let State { map, ways, ground } = state;
+        let was = self.before.maps.iter().find(|was| was.map.key == map.key);
+        let (Some(was), Some(path)) = (was, self.files.get(&map.key)) else {
+            return Err(format!("{} is not there any more", map.key));
+        };
+        let failed = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
+        // The numbers of what is gone come first: a file with a number too many there is
+        // refused, one with a number too few is not.
+        let gone = |old: Vec<u16>, new: Vec<u16>| -> Vec<u16> {
+            old.into_iter().filter(|id| !new.contains(id)).collect()
+        };
+        let areas = |map: &MapFile| map.areas.iter().map(|a| a.id.0).collect();
+        let objects = |map: &MapFile| map.objects.iter().map(|o| o.id.0).collect();
+        let areas = gone(areas(&was.map), areas(map));
+        let objects = gone(objects(&was.map), objects(map));
+        if !areas.is_empty() || !objects.is_empty() {
+            let list = self.folder.join("retired.toml");
+            let mut text = std::fs::read_to_string(&list).map_err(|e| failed(&list, e))?;
+            for (kind, numbers) in [(AreaId::KIND, &areas), (ObjectId::KIND, &objects)] {
+                for number in numbers {
+                    text = crate::files::retire(&text, kind, *number)
+                        .map_err(|e| format!("{}: {e}", list.display()))?;
+                }
+            }
+            std::fs::write(&list, text).map_err(|e| failed(&list, e))?;
+            outcome.areas.extend(areas.into_iter().map(AreaId));
+            outcome.objects.extend(objects.into_iter().map(ObjectId));
+        }
+        if !was.ground.changes(ground).is_empty() {
+            let folder = path.parent().unwrap_or(&self.folder);
+            ground.write(&was.ground, folder, &map.key, map.terrain.as_ref())?;
+        }
+        std::fs::write(path, map.to_text()).map_err(|e| failed(path, e))?;
+        if let Some(ways) = ways {
+            let path = path.with_extension("ways");
+            let text = ways.to_text();
+            if std::fs::read_to_string(&path).ok().as_ref() != Some(&text) {
+                std::fs::write(&path, text).map_err(|e| failed(&path, e))?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -348,8 +393,22 @@ struct Saving {
     doing: String,
 }
 
+type Sources = (Base, Vec<Draft>);
+
+/// What reading the files again came to: the maps, each with whether it is as it was known
+/// here.
+type Read = Result<(Base, Vec<(Draft, bool)>), String>;
+
+/// The files are read again beside the window.
+struct Reading {
+    read: Receiver<Read>,
+    /// A new map that is made before.
+    made: Option<Wish>,
+    outside: Outside,
+}
+
 /// What somebody else has changed besides maps and tables.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Outside {
     pub components: bool,
     /// The ground of a map.
@@ -377,9 +436,10 @@ pub struct Store {
     changed: (Instant, u64),
     stamps: Stamps,
     looked: Instant,
+    reading: Option<Reading>,
 }
 
-fn sources(folder: &Path) -> Result<(Base, Vec<Draft>), String> {
+fn sources(folder: &Path) -> Result<Sources, String> {
     let sources = GameData::load_maps_to_repair(folder).map_err(|e| e.to_string())?;
     let base = Base {
         data: sources.data,
@@ -407,6 +467,7 @@ impl Store {
             changed: (Instant::now(), 0),
             stamps: Stamps::new(),
             looked: Instant::now(),
+            reading: None,
         };
         let docs = drafts.into_iter().map(|draft| store.doc(draft));
         store.docs = docs.collect();
@@ -430,8 +491,9 @@ impl Store {
             changed: (Instant::now(), 0),
             stamps: self.stamps.clone(),
             looked: Instant::now(),
+            reading: None,
         };
-        let docs = self.docs.iter().map(|doc| store.doc(doc.in_file()));
+        let docs = (self.docs.iter()).map(|doc| Doc::of(doc.path.clone(), doc.in_file()));
         store.docs = docs.collect();
         store
     }
@@ -461,17 +523,9 @@ impl Store {
     fn now(&self) -> Subject {
         Subject {
             base: self.base.clone(),
-            drafts: self.docs.iter().map(Doc::as_draft).collect(),
+            maps: self.docs.iter().map(Doc::state).collect(),
             searched: self.searched.clone(),
             revision: self.revision(),
-        }
-    }
-
-    /// What it takes to have one map alone as the game would have it.
-    pub fn alone(&self, doc: &Doc, map: &MapFile) -> Alone {
-        Alone {
-            base: self.base.clone(),
-            draft: doc.draft_with(map),
         }
     }
 
@@ -517,7 +571,10 @@ impl Store {
         if known == Some(revision) && !self.look_again {
             return self.search_ways();
         }
-        if known.is_some() && self.changed.0.elapsed() < CALM {
+        // Checking large maps takes a while: not after each of many changes.
+        let took = self.checked.as_ref().map(|checked| checked.took);
+        let calm = took.map(|took| (took * 2).clamp(CALM, LONG));
+        if calm.is_some_and(|calm| self.changed.0.elapsed() < calm) {
             return true;
         }
         self.look_again = false;
@@ -543,6 +600,11 @@ impl Store {
         let Some((key, map, people)) = checked.strangers().into_iter().next() else {
             return false;
         };
+        // Where that takes long it waits until one has stopped for a while.
+        let took = self.searched.get(&key).map(|searched| searched.took);
+        if took.is_some_and(|took| self.changed.0.elapsed() < took.min(LONG)) {
+            return true;
+        }
         let (give, take) = channel();
         std::thread::spawn(move || {
             let _ = give.send(search(&map, &people));
@@ -561,7 +623,7 @@ impl Store {
     pub fn walkers(&self, key: &str) -> Option<(&People, &Ways)> {
         let checked = self.checked.as_ref()?;
         let people = checked.people.by_key(key)?;
-        let own = self.docs.get(self.by_key(key)?)?.draft.ways.as_ref();
+        let own = self.docs.get(self.by_key(key)?)?.ways.as_deref();
         let searched = self.searched.get(key).map(|searched| &searched.ways);
         let ways = if checked.stale.contains(key) {
             searched.or(own)
@@ -591,31 +653,36 @@ impl Store {
     }
 
     fn order(&self, keys: Vec<String>) -> Order {
-        let files = |after: bool| {
-            let drafts = self.docs.iter().map(|doc| {
+        let maps = |after: bool| {
+            let maps = self.docs.iter().map(|doc| {
                 if after && keys.iter().any(|key| key == doc.key()) {
-                    doc.as_draft()
+                    doc.state()
                 } else {
                     doc.in_file()
                 }
             });
             Subject {
                 base: self.base.clone(),
-                drafts: drafts.collect(),
+                maps: maps.collect(),
                 searched: self.searched.clone(),
                 revision: 0,
             }
         };
+        let docs = self.docs.iter();
+        let written = docs.filter(|doc| keys.iter().any(|key| key == doc.key()));
         Order {
-            after: files(true),
-            before: files(false),
-            keys,
+            after: maps(true),
+            before: maps(false),
+            files: written
+                .map(|doc| (doc.key().to_owned(), doc.path.clone()))
+                .collect(),
+            folder: self.folder.clone(),
         }
     }
 
     /// Begins to save these maps. False if that is going on already.
     pub fn save(&mut self, keys: Vec<String>) -> bool {
-        if self.saving.is_some() || keys.is_empty() || self.bench.is_some() {
+        if self.doing().is_some() || keys.is_empty() || self.bench.is_some() {
             return false;
         }
         let order = self.order(keys);
@@ -645,15 +712,19 @@ impl Store {
         }
         self.saving = None;
         let outcome = self.order(keys).run(|_| {});
-        self.write(outcome)
+        self.wrote(outcome)
     }
 
     /// What is being done for saving.
     pub fn doing(&self) -> Option<&str> {
-        self.saving.as_ref().map(|saving| saving.doing.as_str())
+        let saving = self.saving.as_ref().map(|saving| saving.doing.as_str());
+        saving.or(self.reading.as_ref().map(|reading| match reading.made {
+            Some(_) => "Making the map…",
+            None => "Reading the maps…",
+        }))
     }
 
-    /// Writes what is ready. Some: saving has ended, with what is to be said about it, or
+    /// Goes on with saving. Some: it has ended, with what is to be said about it, or
     /// with why nothing was written.
     pub fn keep_saving(&mut self) -> Option<Result<String, Vec<Found>>> {
         let saving = self.saving.as_mut()?;
@@ -662,7 +733,7 @@ impl Store {
                 Ok(Report::Doing(doing)) => saving.doing = doing,
                 Ok(Report::Done(outcome)) => {
                     self.saving = None;
-                    return Some(self.write(*outcome));
+                    return Some(self.wrote(*outcome));
                 }
                 Err(TryRecvError::Empty) => return None,
                 Err(TryRecvError::Disconnected) => {
@@ -673,19 +744,26 @@ impl Store {
         }
     }
 
-    fn write(&mut self, outcome: Outcome) -> Result<String, Vec<Found>> {
-        let ready = outcome.ready?;
+    /// The files are written: the maps go on from there.
+    fn wrote(&mut self, outcome: Outcome) -> Result<String, Vec<Found>> {
         let mut names = Vec::new();
-        for Ready { map, ways, ground } in ready {
-            let Some(index) = self.by_key(&map.key) else {
-                continue;
-            };
-            self.write_one(index, &map, ways.as_ref(), &ground)
-                .map_err(|e| vec![failed(e)])?;
-            names.push(map.name.clone());
-            self.docs[index].mark_saved(map, ways, ground);
+        for state in outcome.written {
+            if let Some(index) = self.by_key(&state.map.key) {
+                names.push(state.map.name.clone());
+                self.docs[index].mark_saved(state);
+            }
         }
-        self.stamps = stamps(&self.folder);
+        if !outcome.areas.is_empty() || !outcome.objects.is_empty() {
+            let retired = &mut Arc::make_mut(&mut self.base).retired;
+            retired.areas.extend(outcome.areas);
+            retired.objects.extend(outcome.objects);
+        }
+        if !outcome.stamps.is_empty() {
+            self.stamps = outcome.stamps;
+        }
+        if !outcome.wrong.is_empty() {
+            return Err(outcome.wrong);
+        }
         // What stories can name is another now, also for what is checked next.
         self.checked = None;
         let ways = outcome.took.map(|took| {
@@ -697,55 +775,6 @@ impl Store {
             names.join(", "),
             ways.unwrap_or_default()
         ))
-    }
-
-    fn write_one(
-        &mut self,
-        index: usize,
-        map: &MapFile,
-        ways: Option<&Ways>,
-        ground: &Pictures,
-    ) -> Result<(), String> {
-        let doc = &self.docs[index];
-        let path = doc.path.clone();
-        let failed = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
-        // The numbers of what is gone come first: a file with a number too many there is
-        // refused, one with a number too few is not.
-        let gone = |old: Vec<u16>, new: Vec<u16>| -> Vec<u16> {
-            old.into_iter().filter(|id| !new.contains(id)).collect()
-        };
-        let areas = |map: &MapFile| map.areas.iter().map(|a| a.id.0).collect();
-        let objects = |map: &MapFile| map.objects.iter().map(|o| o.id.0).collect();
-        let saved = doc.saved().clone();
-        let areas = gone(areas(&saved), areas(map));
-        let objects = gone(objects(&saved), objects(map));
-        if !areas.is_empty() || !objects.is_empty() {
-            let list = self.folder.join("retired.toml");
-            let mut text = std::fs::read_to_string(&list).map_err(|e| failed(&list, e))?;
-            for (kind, numbers) in [(AreaId::KIND, &areas), (ObjectId::KIND, &objects)] {
-                for number in numbers {
-                    text = crate::files::retire(&text, kind, *number)
-                        .map_err(|e| format!("{}: {e}", list.display()))?;
-                }
-            }
-            std::fs::write(&list, text).map_err(|e| failed(&list, e))?;
-            let retired = &mut Arc::make_mut(&mut self.base).retired;
-            retired.areas.extend(areas.into_iter().map(AreaId));
-            retired.objects.extend(objects.into_iter().map(ObjectId));
-        }
-        let there = Pictures::of(&doc.draft);
-        if !there.changes(ground).is_empty() {
-            ground.write(&there, &self.maps(), &map.key, map.terrain.as_ref())?;
-        }
-        std::fs::write(&path, map.to_text()).map_err(|e| failed(&path, e))?;
-        if let Some(ways) = ways {
-            let path = path.with_extension("ways");
-            let text = ways.to_text();
-            if std::fs::read_to_string(&path).ok().as_ref() != Some(&text) {
-                std::fs::write(&path, text).map_err(|e| failed(&path, e))?;
-            }
-        }
-        Ok(())
     }
 
     /// The files are looked at in the next picture.
@@ -760,7 +789,7 @@ impl Store {
     /// Whether files of the maps were changed by somebody else, and what kind. Looks now
     /// and then.
     pub fn changed_outside(&mut self) -> Option<Outside> {
-        if self.saving.is_some() || self.looked.elapsed() < LOOK {
+        if self.doing().is_some() || self.looked.elapsed() < LOOK {
             return None;
         }
         self.looked = Instant::now();
@@ -788,18 +817,79 @@ impl Store {
         if self.bench.is_some() {
             return self.reload_bench();
         }
+        self.reading = None;
         let (base, drafts) = sources(&self.folder)?;
+        let drafts = drafts.into_iter().map(|draft| {
+            let known = self.by_key(&draft.file.key).map(|i| self.docs[i].in_file());
+            let same = known.is_some_and(|known| is_same(&known, &draft));
+            (draft, same)
+        });
+        let drafts = drafts.collect();
+        Ok(self.take_read(base, drafts, all))
+    }
+
+    /// The same beside the window, see [`Self::keep_reading`]. `made`: a map that is made
+    /// before. At the bench it is waited for.
+    pub fn read_again(&mut self, made: Option<(MapId, Wish)>, outside: Outside) {
+        let known: Vec<State> = self.docs.iter().map(Doc::in_file).collect();
+        let folder = self.folder.clone();
+        let maps = self.maps();
+        let (give, read) = channel();
+        let wish = made.as_ref().map(|(_, wish)| wish.clone());
+        std::thread::spawn(move || {
+            let made = made.map_or(Ok(()), |(id, wish)| fresh::make(&maps, id, &wish));
+            let read = made.and_then(|()| sources(&folder)).map(|(base, drafts)| {
+                let drafts = drafts.into_iter().map(|draft| {
+                    let known = known.iter().find(|known| known.map.key == draft.file.key);
+                    let same = known.is_some_and(|known| is_same(known, &draft));
+                    (draft, same)
+                });
+                (base, drafts.collect())
+            });
+            let _ = give.send(read);
+        });
+        self.reading = Some(Reading {
+            read,
+            made: wish,
+            outside,
+        });
+    }
+
+    /// Some: the files were read, with what was made or changed outside, and the keys as of
+    /// [`Self::reload`]. `wait`: until then.
+    #[allow(clippy::type_complexity)]
+    pub fn keep_reading(
+        &mut self,
+        wait: bool,
+    ) -> Option<(Option<Wish>, Outside, Result<Vec<String>, String>)> {
+        let reading = self.reading.as_ref()?;
+        let read = if wait {
+            reading.read.recv().map_err(|_| TryRecvError::Disconnected)
+        } else {
+            reading.read.try_recv()
+        };
+        let read = match read {
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => Err("Reading the maps failed.".to_owned()),
+            Ok(read) => read,
+        };
+        let Reading { made, outside, .. } = self.reading.take()?;
+        let kept = read.map(|(base, drafts)| self.take_read(base, drafts, false));
+        Some((made, outside, kept))
+    }
+
+    fn take_read(&mut self, base: Base, drafts: Vec<(Draft, bool)>, all: bool) -> Vec<String> {
         self.base = Arc::new(base);
         let mut before = std::mem::take(&mut self.docs);
         let mut kept = Vec::new();
-        for draft in drafts {
+        for (draft, is_same) in drafts {
             let index = before.iter().position(|doc| doc.key() == draft.file.key);
             let old = index.map(|index| before.swap_remove(index));
             let doc = match old {
                 None => self.doc(draft),
-                Some(mut old) if is_saved(&old, &draft) => {
+                Some(mut old) if is_same => {
                     // Its ways may be others.
-                    old.draft.ways = draft.ways;
+                    old.ways = draft.ways.map(Arc::new);
                     old.revision += 1;
                     old
                 }
@@ -821,7 +911,7 @@ impl Store {
         self.checked = None;
         // That is known now, also what was written by the editor itself.
         self.stamps = stamps(&self.folder);
-        Ok(kept)
+        kept
     }
 
     /// All states of all maps that somebody can still come back to.
@@ -942,9 +1032,8 @@ impl Store {
 }
 
 /// Whether a map is on the disk as it was read or written here.
-fn is_saved(doc: &Doc, disk: &Draft) -> bool {
-    let ground = Pictures::of(&doc.draft).changes(&Pictures::of(disk));
-    **doc.saved() == disk.file && ground.is_empty()
+fn is_same(known: &State, disk: &Draft) -> bool {
+    *known.map == disk.file && known.ground.changes(&Pictures::of(disk)).is_empty()
 }
 
 /// The stories among problems, each once, as people call them.

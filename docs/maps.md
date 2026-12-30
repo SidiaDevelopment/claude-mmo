@@ -222,7 +222,8 @@ Stage 1 (view and place):
   them as lines), refuses to save what the server would refuse, and says
   why in plain words. Renaming or deleting what stories use follows or is
   refused as in the Stories workspace; removed numbers are retired.
-* A new map from nothing: size, flat ground, a spawn; it loads in the game.
+* A new map from nothing: size, how fine its ground is, flat ground, a spawn; it
+  loads in the game.
 
 Stage 1 is built (see "Maps" in `editor/README.md`). The scene comes from
 `crates/scenery`, which the client uses too; people, monsters, effects,

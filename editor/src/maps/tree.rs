@@ -353,8 +353,10 @@ impl Maps {
             tree.by_category,
             open,
         ));
+        // What is dragged stays in its row.
+        let is_new = of != self.tree.of && self.drag.is_none();
         // A list that has just grown can be scrolled in the next picture only.
-        let grown = of != self.tree.of || self.tree.rows.is_empty();
+        let grown = is_new || self.tree.rows.is_empty();
         if grown {
             self.tree.rows = self.tree.list(&self.store, &map);
             self.tree.of = of;
