@@ -25,6 +25,9 @@ use protocol::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::offers::Offer;
+use super::talk::{Listener, Told};
+use super::townsfolk::abroad::PersonState;
 use super::view::{Audience, Broadcast};
 use travel::{DropState, Traveller};
 
@@ -66,7 +69,11 @@ pub(super) enum Vital {
         /// Whom it is after.
         prey: Option<EntityId>,
     },
-    Doing(ActivityId),
+    Person {
+        doing: ActivityId,
+        /// They were kept for so long that they do not listen to anybody.
+        hurried: bool,
+    },
     Still,
 }
 
@@ -154,6 +161,37 @@ pub(super) enum Message {
     Drop(DropState),
     /// The receiver owns this character now, in the database already.
     Handover(Box<Traveller>),
+    /// A player speaks to somebody of the receiver, who listens. With whom, and when the player
+    /// last said something; None: not any more.
+    Speaks {
+        player: EntityId,
+        talk: Option<(EntityId, u32)>,
+    },
+    /// A quest of a player needs somebody of the receiver to follow it.
+    WantPerson {
+        player: EntityId,
+        person: PersonId,
+    },
+    PersonBusy {
+        player: EntityId,
+        person: PersonId,
+    },
+    /// The sender does not have them any more.
+    Person(Box<PersonState>),
+    /// Somebody who lives on the receiver is on the sender.
+    PersonHere {
+        person: PersonId,
+    },
+    /// And the answer if they cannot be: the receiver has them itself.
+    PersonGone {
+        person: PersonId,
+    },
+    /// Somebody has begun a quest that a member of its party can join.
+    Offer {
+        character: Uuid,
+        offer: Offer,
+        from: String,
+    },
     /// From a client whose gateway did not know yet.
     Client {
         character: Uuid,
@@ -200,6 +238,11 @@ impl Ghost {
             Shape::Person(person) => Some(person),
             _ => None,
         }
+    }
+
+    /// See [`Vital::Person`].
+    pub fn is_hurried(&self) -> bool {
+        matches!(self.vital, Vital::Person { hurried: true, .. })
     }
 
     pub fn fixture(&self) -> Option<(&EntityKind, Vec3)> {
@@ -261,6 +304,10 @@ pub(super) struct Area {
     passed: HashMap<EntityId, (u8, u32)>,
     /// Drops that were asked for.
     wanted: HashMap<EntityId, Wanted>,
+    /// What other cores were told about players of ours who speak to somebody of theirs.
+    pub spoken_to: HashMap<EntityId, Told>,
+    /// Players of other cores who speak to somebody of ours.
+    pub listeners: HashMap<EntityId, Listener>,
 }
 
 impl Area {
@@ -278,6 +325,8 @@ impl Area {
             recent: VecDeque::new(),
             passed: HashMap::new(),
             wanted: HashMap::new(),
+            spoken_to: HashMap::new(),
+            listeners: HashMap::new(),
         }
     }
 

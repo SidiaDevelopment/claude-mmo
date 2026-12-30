@@ -1,6 +1,7 @@
 //! Everything that is known about a player, on its way to another core.
 //!
-//! What cannot travel is ended: a trade, a conversation, somebody who follows. Nothing is being
+//! Conversations go on, and whoever follows the player comes along. What cannot travel is ended:
+//! only a trade. Nothing is being
 //! written for the character at that moment, see [`super::crossing`]; what waits to be written
 //! travels.
 
@@ -15,7 +16,6 @@ use serde::{Deserialize, Serialize};
 use story::NodeId;
 use uuid::Uuid;
 
-use super::copies::PATIENCE;
 use super::{Ghost, Shape, Vital};
 use crate::persistence::PickedDrop;
 use crate::sim::belongings::{Assets, Belongings, Kind, Request};
@@ -28,6 +28,8 @@ use crate::sim::map::{Character, MapState, Player};
 use crate::sim::offers::Offer;
 use crate::sim::outbox::Session;
 use crate::sim::story_state::{Order, StoryState};
+use crate::sim::talk::Conversation;
+use crate::sim::townsfolk::abroad::PersonState;
 use crate::sim::wire;
 use crate::store::Possessions;
 
@@ -262,6 +264,9 @@ pub(in crate::sim) struct Traveller {
     areas: Vec<AreaId>,
     use_ready: u32,
     offers: Vec<Offer>,
+    talk: Option<Conversation>,
+    /// Who follows it.
+    followers: Vec<PersonState>,
     hints: Hints,
     portal_ready: u32,
     stats_changed: bool,
@@ -354,8 +359,8 @@ impl MapState {
         // What cannot travel.
         let closed = [TradeClosed::PartnerLeft, TradeClosed::Cancelled];
         self.leave_deal(id, closed[0], Some(closed[1]));
-        self.end_talk(id, None);
-        self.lose_followers(id);
+        let followers = self.send_followers_off(id, to);
+        self.keep_listening(id);
 
         let vital = self.vital_of(self.player(id)?);
         let area = self.area.as_mut()?;
@@ -370,8 +375,6 @@ impl MapState {
         });
         let heard = heard.collect();
         let player = self.players.remove(&id)?;
-        // The copy gets an entry of its own.
-        self.grid.remove(id, player.character.position);
         let character = player.character;
         let hop = player.hop.saturating_add(1);
         let waiting = character.belongings.waiting.iter();
@@ -414,28 +417,19 @@ impl MapState {
             areas: player.areas,
             use_ready: player.use_ready,
             offers: player.offers,
+            talk: player.talk,
+            followers,
             hints: player.hints,
             portal_ready: player.portal_ready,
             stats_changed: player.stats_changed,
             view: player.view,
         };
-        let ghost = Ghost {
-            area: to,
-            hop,
-            position: traveller.position,
-            yaw: traveller.yaw,
-            shape: Shape::Player {
-                character: traveller.character,
-                name: traveller.name.clone(),
-            },
-            vital,
-            // Should it never arrive.
-            confirm_by: Some(self.tick.saturating_add(PATIENCE)),
+        let shape = Shape::Player {
+            character: traveller.character,
+            name: traveller.name.clone(),
         };
-        self.put_ghost(id, ghost);
-        if let Some(area) = &mut self.area {
-            area.passed.insert(id, (to, hop));
-        }
+        let spot = (traveller.position, traveller.yaw);
+        self.pass_on(id, to, hop, spot, shape, vital);
         Some((traveller, player.session))
     }
 
@@ -490,7 +484,7 @@ impl MapState {
             deal: None,
             frozen: false,
             logout: traveller.logout,
-            talk: None,
+            talk: traveller.talk,
             places: traveller.places,
             areas: traveller.areas,
             use_ready: traveller.use_ready,
@@ -525,6 +519,7 @@ impl MapState {
             None => self.grid.insert(entry),
         }
         self.players.insert(id, player);
+        self.receive_followers(id, traveller.followers);
         true
     }
 }

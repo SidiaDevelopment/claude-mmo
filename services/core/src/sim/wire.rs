@@ -26,6 +26,19 @@ pub(super) mod entry {
     }
 }
 
+pub(super) mod entry_list {
+    use super::*;
+
+    pub fn serialize<S: Serializer>(all: &[Entry], to: S) -> Result<S::Ok, S::Error> {
+        to.collect_seq(all.iter().map(parts))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Entry>, D::Error> {
+        let all = Vec::<EntryParts>::deserialize(from)?;
+        Ok(all.into_iter().map(whole).collect())
+    }
+}
+
 pub(super) mod entries {
     use std::collections::VecDeque;
 

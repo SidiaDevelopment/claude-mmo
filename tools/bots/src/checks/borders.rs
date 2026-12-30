@@ -94,7 +94,9 @@ async fn walk(backend: &'static Backend, map: &MapDef, grid: &AreaGrid) -> Resul
     let watching = tokio::spawn(async move {
         watcher.view.counters.longest_silence = Duration::ZERO;
         let appeared = watcher.view.counters.players_appeared;
-        watcher.idle(Duration::from_secs(WALKS as u64 * 10 + 30)).await?;
+        watcher
+            .idle(Duration::from_secs(WALKS as u64 * 10 + 30))
+            .await?;
         let counters = &watcher.view.counters;
         ensure!(
             counters.players_appeared == appeared && watcher.view.player(&name).is_some(),
@@ -160,21 +162,30 @@ async fn circle(backend: &'static Backend, map: &MapDef, grid: &AreaGrid) -> Res
     let (step_x, step_z) = (max_x - min_x, max_z - min_z);
     let corners = [(1.0, 1.0), (2.0, 1.0), (1.0, 2.0), (2.0, 2.0)];
     let corners = corners.map(|(x, z)| ground([min_x + step_x * x, min_z + step_z * z]));
-    let quiet = |at: &Vec3| {
-        let away = map.spawner.iter().map(|s| distance(*at, ground(s.center)));
-        away.fold(f32::MAX, f32::min)
+    let around = |corner: Vec3, far: f32| {
+        [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, z)| {
+            let at = Vec3::new(corner.x + x * far, 0.0, corner.z + z * far);
+            let at = solids.nearest_free(at, 0.6).unwrap_or(at);
+            solids.ground_at([at.x, at.z])
+        })
+    };
+    // Nothing in the way of the wide circle, and no camp near it.
+    let rank = |corner: &Vec3| {
+        let wide = around(*corner, WIDE_CORNER);
+        let ways = wide.iter().zip(wide.iter().cycle().skip(1));
+        let free = ways.filter(|(a, b)| solids.is_path_free(**a, **b, 0.8));
+        let camps = map.spawner.iter().map(|s| (s.radius, ground(s.center)));
+        let away =
+            camps.flat_map(|(r, camp)| wide.map(|at| distance(ground([at.x, at.z]), camp) - r));
+        (free.count(), away.fold(f32::MAX, f32::min))
     };
     let corner = corners
         .into_iter()
-        .max_by(|a, b| quiet(a).total_cmp(&quiet(b)));
-    let corner = corner.context("no corners")?;
-    let around = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
-    let [around, wide] = [CORNER, WIDE_CORNER].map(|far| {
-        around.map(|(x, z)| {
-            let at = Vec3::new(corner.x + x * far, 0.0, corner.z + z * far);
-            solids.nearest_free(at, 0.6).unwrap_or(at)
-        })
-    });
+        .map(|corner| (rank(&corner), corner))
+        .max_by(|(a, _), (b, _)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let ((free, camp), corner) = corner.context("no corners")?;
+    println!("round {corner:?}: {free} of 4 ways are free, the next camp is {camp:.0} m away");
+    let [around, wide] = [CORNER, WIDE_CORNER].map(|far| around(corner, far));
     let seed = Seed {
         place: Some((MAP, around[0])),
         ..Seed::default()

@@ -4,7 +4,9 @@ use collision::distance;
 use protocol::{EntityId, GameEvent, StoryId, TICK_HZ};
 use serde::{Deserialize, Serialize};
 use story::Entry;
+use uuid::Uuid;
 
+use super::border::Message;
 use super::map::MapState;
 use super::wire;
 use crate::social::Parties;
@@ -16,7 +18,7 @@ const OFFER_SECONDS: u8 = 30;
 const MAX_OFFERS: usize = 8;
 
 /// A quest that a player can join.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub(super) struct Offer {
     #[serde(with = "wire::entry")]
     entry: Entry,
@@ -44,25 +46,71 @@ impl MapState {
                     && distance(at, player.character.position) <= NEAR
             });
             let members: Vec<EntityId> = members.map(|(id, _)| *id).collect();
+            // Their own cores know whether they can.
+            let abroad = self.ghosts.values().filter_map(|ghost| {
+                let character = ghost.character().filter(|_| ghost.is_prey())?;
+                let is_member = parties.get(&character) == Some(party);
+                (is_member && distance(at, ghost.position) <= NEAR)
+                    .then_some((ghost.area, character))
+            });
+            let abroad: Vec<(u8, Uuid)> = abroad.collect();
+            let offer = Offer { entry, until };
             for id in members {
-                let can = self.ask_stories(id, |stories, view, _| stories.is_due(entry, view));
-                let Some(player) = self.players.get_mut(&id).filter(|_| can == Some(true)) else {
-                    continue;
-                };
-                let tick = self.tick;
-                let offers = &mut player.offers;
-                offers.retain(|o| o.until > tick && o.entry.story != entry.story);
-                if offers.len() >= MAX_OFFERS {
-                    continue;
-                }
-                offers.push(Offer { entry, until });
-                let event = GameEvent::QuestOffered {
-                    story: entry.story,
-                    from: name.clone(),
-                    seconds: OFFER_SECONDS,
-                };
-                self.send(id, event);
+                self.offer_quest(id, offer, &name);
             }
+            for (area, character) in abroad {
+                let from = name.clone();
+                let offer = Message::Offer {
+                    character,
+                    offer,
+                    from,
+                };
+                self.post(area, offer);
+            }
+        }
+    }
+
+    /// Asks a player whether it joins, if it can.
+    fn offer_quest(&mut self, id: EntityId, offer: Offer, from: &str) {
+        let entry = offer.entry;
+        let can = self.ask_stories(id, |stories, view, _| stories.is_due(entry, view));
+        let Some(player) = self.players.get_mut(&id).filter(|_| can == Some(true)) else {
+            return;
+        };
+        let tick = self.tick;
+        let offers = &mut player.offers;
+        offers.retain(|o| o.until > tick && o.entry.story != entry.story);
+        if offers.len() >= MAX_OFFERS {
+            return;
+        }
+        offers.push(offer);
+        let event = GameEvent::QuestOffered {
+            story: entry.story,
+            from: from.to_owned(),
+            seconds: OFFER_SECONDS,
+        };
+        self.send(id, event);
+    }
+
+    /// Somebody on another core has begun a quest and asks a member of the party here.
+    pub(super) fn offer_from_abroad(&mut self, character: Uuid, offer: Offer, from: String) {
+        let mut players = self.players.iter();
+        if let Some((id, player)) = players.find(|(_, p)| p.character.id == character) {
+            if player.is_active() && player.session.is_some() {
+                self.offer_quest(*id, offer, &from);
+            }
+            return;
+        }
+        // It has gone on meanwhile.
+        let mut ghosts = self.ghosts.values();
+        let owner = ghosts.find(|g| g.character() == Some(character));
+        if let Some(area) = owner.map(|g| g.area) {
+            let offer = Message::Offer {
+                character,
+                offer,
+                from,
+            };
+            self.post(area, offer);
         }
     }
 

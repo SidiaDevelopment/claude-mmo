@@ -17,6 +17,7 @@
 //! checked when it was written, so there is no path search. Beside a way they go only to
 //! let others pass ([`manners`]), and only where there is ground.
 
+pub(super) mod abroad;
 mod escort;
 mod manners;
 mod track;
@@ -80,6 +81,10 @@ pub(super) struct Townsperson {
     entity: Option<EntityId>,
     /// The core of another area takes care of them.
     elsewhere: bool,
+    /// If they live here nevertheless: when they are taken for lost without a sign of them.
+    away_until: u32,
+    /// How often they were handed to another core.
+    hop: u32,
     id: PersonId,
     position: [f32; 2],
     yaw: f32,
@@ -321,14 +326,7 @@ impl MapState {
         };
         let moment = self.moment();
         for (index, person) in people.persons.iter().enumerate() {
-            let ways = Ways {
-                people,
-                person,
-                config: &data.game.townsfolk,
-                collision: &self.collision,
-            };
-            let taken = self.townsfolk.taken(index);
-            let mut settled = Townsperson::settled(&ways, &moment, &taken);
+            let mut settled = self.settled(index, people, person, &moment);
             let area = self.area.as_ref();
             if area.is_some_and(|area| !area.is_home(residence(people, person))) {
                 settled.elsewhere = true;
@@ -337,6 +335,23 @@ impl MapState {
             self.townsfolk.persons.push(settled);
             self.show_or_hide(index, [0.0; 2]);
         }
+    }
+
+    /// Somebody where the hour and the weather say.
+    fn settled(
+        &self,
+        index: usize,
+        people: &People,
+        person: &Person,
+        moment: &Moment,
+    ) -> Townsperson {
+        let ways = Ways {
+            people,
+            person,
+            config: &self.data.game.townsfolk,
+            collision: &self.collision,
+        };
+        Townsperson::settled(&ways, moment, &self.townsfolk.taken(index))
     }
 
     pub(super) fn move_townsfolk(&mut self) {
@@ -360,6 +375,13 @@ impl MapState {
                 .get(index)
                 .is_none_or(|p| p.elsewhere)
             {
+                if self.is_missing(index) {
+                    let back = self.settled(index, people, person, &moment);
+                    if let Some(one) = self.townsfolk.persons.get_mut(index) {
+                        *one = back;
+                    }
+                    self.show_or_hide(index, [0.0; 2]);
+                }
                 continue;
             }
             let ways = Ways {
@@ -446,6 +468,8 @@ impl Townsperson {
         let mut one = Self {
             entity: None,
             elsewhere: false,
+            away_until: u32::MAX,
+            hop: 0,
             id: ways.person.id,
             position: [0.0; 2],
             yaw: 0.0,

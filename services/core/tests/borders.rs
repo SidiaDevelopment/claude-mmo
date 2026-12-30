@@ -3,15 +3,17 @@
 mod common;
 
 use common::realm::*;
+use common::tale::{real_data, stay_put, story};
 use common::{item, skill};
 use core_service::sim::FromLink;
-use gamedata::GameData;
+use gamedata::{GameData, MapDef};
 use protocol::{
-    ActionError, ActionKind, GameEvent, GameRequest, ItemRequest, TradeClosed, TradeError,
-    TradeEvent, TradeRequest,
+    ActionError, ActionKind, EntityId, EntityKind, GameEvent, GameRequest, ItemRequest,
+    TradeClosed, TradeError, TradeEvent, TradeRequest,
 };
 use rpc::core::DropReason;
 use rules::Place;
+use story::{NodeId, Phase, Quest};
 
 /// Areas of 200 m. The border between areas 0 and 1 is at x = 200, between 0 and 3 at z = 200.
 const SIDE: f32 = 600.0;
@@ -931,4 +933,348 @@ fn nine_cores_and_wanderers() {
         let told: i64 = told.sum();
         assert_eq!(realm.db.get(character).possessions.gold, told);
     }
+}
+
+// ------------------------------------------------- people and their stories ---
+
+/// The people of the town whom stories need, with the real stories, on an empty map of nine
+/// areas. The quay is in area 1, from x = 250.
+fn town_world(places: &[(&str, [f32; 2])]) -> GameData {
+    let mut data = real_data();
+    stay_put(&mut data);
+    data.game.world.view_distance = 48.0;
+    let town = data.maps["town"].clone();
+    let quay = town.area.iter().find(|area| area.key == "quay").unwrap();
+    let mut quay = serde_json::to_value(quay).unwrap();
+    quay["shape"] =
+        serde_json::json!({ "polygon": [[250, 80], [280, 80], [280, 120], [250, 120]] });
+    let empty = world(SIDE, vec![]).maps["world"].clone();
+    let map = MapDef {
+        id: town.id,
+        area: vec![serde_json::from_value(quay).unwrap()],
+        ..empty
+    };
+    let people = data.people.get_mut(town.id).unwrap();
+    people
+        .persons
+        .retain(|p| places.iter().any(|(key, _)| p.key == *key));
+    for (key, at) in places {
+        let person = people.persons.by_key(key).unwrap();
+        let spot = person.day[0].spot.spot().unwrap();
+        let spot = people.spots.get_mut(spot).unwrap();
+        (spot.step, spot.places) = (*at, vec![*at]);
+    }
+    data.maps.retain(|map| map.key != "town");
+    data.maps.insert(map);
+    data
+}
+
+fn in_stage(stage: u16) -> Quest {
+    Quest {
+        phase: Phase::Active,
+        stage: Some(NodeId(stage)),
+        counts: vec![0],
+        deadline: None,
+    }
+}
+
+/// Somebody who has to bring the clerk to the quay.
+fn enter_with_escort(realm: &mut Realm, x: f32, z: f32) -> usize {
+    let character = uuid::Uuid::new_v4();
+    let position = protocol::Vec3::new(x, 0.0, z);
+    realm.db.insert(character, "meadow", position, 100);
+    let row = realm.db.get(character);
+    row.map = realm.data.maps["world"].id;
+    row.stories.quests = vec![(story("men"), in_stage(67))];
+    realm.join(character)
+}
+
+fn stage(realm: &mut Realm, client: usize) -> u16 {
+    let (character, (area, _)) = (realm.clients[client].character, realm.owner(client));
+    let quest = realm.node(area).sim.quest(character, story("men"));
+    quest.unwrap().stage.unwrap().0
+}
+
+/// The only person that a player sees.
+fn person(realm: &Realm, client: usize) -> EntityId {
+    let is_person = |kind: &EntityKind| matches!(kind, EntityKind::Townsperson { .. });
+    realm.clients[client].sees(is_person).unwrap()
+}
+
+fn place(realm: &Realm, client: usize, id: EntityId) -> protocol::Vec3 {
+    realm.clients[client].seen[&id].1
+}
+
+fn go_to(realm: &mut Realm, client: usize, x: f32) {
+    let step = realm.data.game.player.move_speed / 20.0;
+    loop {
+        let left = x - realm.clients[client].position.x;
+        if left.abs() < step {
+            break;
+        }
+        realm.walk(client, [left.signum(), 0.0]);
+        realm.run(1);
+    }
+    realm.walk(client, [0.0; 2]);
+    realm.run(8);
+}
+
+fn notices(realm: &Realm, client: usize) -> Vec<&str> {
+    let events = realm.clients[client].events.iter();
+    let texts = events.filter_map(|e| match e {
+        GameEvent::Notice { text } => Some(text.as_str()),
+        _ => None,
+    });
+    texts.collect()
+}
+
+/// What somebody was seen to begin, in order.
+fn doings(realm: &Realm, client: usize, who: EntityId) -> Vec<protocol::ActivityId> {
+    let events = realm.clients[client].events.iter();
+    let doings = events.filter_map(|e| match e {
+        GameEvent::Doing { id, doing } if *id == who => Some(*doing),
+        _ => None,
+    });
+    doings.collect()
+}
+
+const LOST: &str = "You have lost Emmerich Quill. He goes back to the town hall.";
+
+#[test]
+fn a_conversation_goes_on_behind_the_border() {
+    // The first one is on the core that the guest is handed over to, the second one stays
+    // somebody of another core.
+    for baker in [[221.5, 100.0], [199.0, 100.0]] {
+        let stays = baker[0] < 200.0;
+        let mut realm = Realm::new(town_world(&[("baker", baker)]), &[0, 1]);
+        let talking = realm.data.game.townsfolk.talking;
+        let guest = realm.enter(if stays { 201.0 } else { 195.0 }, 100.0);
+        if !stays {
+            go_to(&mut realm, guest, 219.0);
+        }
+        realm.run(5);
+        let target = person(&realm, guest);
+        assert_eq!(realm.owner(guest).0, u8::from(stays));
+        let is_line = |e: &GameEvent| matches!(e, GameEvent::TalkLine { .. });
+        let is_choice = |e: &GameEvent| matches!(e, GameEvent::TalkOptions { .. });
+        let is_end = |e: &GameEvent| matches!(e, GameEvent::TalkEnded { .. });
+
+        realm.game(guest, GameRequest::Talk { target });
+        realm.run(20);
+        let client = &realm.clients[guest];
+        assert_eq!((client.count(is_choice), client.count(is_end)), (1, 0));
+        assert_eq!(
+            doings(&realm, guest, target),
+            [talking],
+            "stops and listens"
+        );
+        realm.run(60);
+        assert_eq!(
+            doings(&realm, guest, target),
+            [talking],
+            "goes on listening"
+        );
+
+        if !stays {
+            go_to(&mut realm, guest, 220.7);
+            assert_eq!(realm.owner(guest), (1, 2));
+        }
+        realm.run(60);
+        assert_eq!(realm.clients[guest].count(is_end), 0);
+        assert_eq!(doings(&realm, guest, target), [talking]);
+        let lines = realm.clients[guest].count(is_line);
+        realm.game(guest, GameRequest::TalkChoose { option: 0 });
+        realm.run(5);
+        assert!(
+            realm.clients[guest].count(is_line) > lines,
+            "it was understood"
+        );
+
+        // By walking away it ends, as always, and the baker goes back to work.
+        let away = if stays { 206.0 } else { 228.0 };
+        go_to(&mut realm, guest, away);
+        realm.run(10);
+        assert_eq!(realm.clients[guest].count(is_end), 1);
+        assert_eq!(doings(&realm, guest, target).len(), 2);
+        assert_ne!(doings(&realm, guest, target)[1], talking);
+    }
+}
+
+#[test]
+fn whoever_follows_comes_along() {
+    let hall = [195.0, 100.0];
+    let mut realm = Realm::new(town_world(&[("clerk", hall)]), &[0, 1]);
+    let guide = enter_with_escort(&mut realm, 197.0, 100.0);
+    let watcher = realm.enter(215.0, 112.0);
+    realm.run(5);
+    let clerk = person(&realm, guide);
+    realm.game(guide, GameRequest::Talk { target: clerk });
+    realm.run(5);
+    go_to(&mut realm, guide, 247.0);
+    assert_eq!(realm.owner(guide), (1, 2));
+    realm.run(60);
+    let apart = |realm: &Realm| {
+        collision::distance(place(realm, guide, clerk), realm.clients[guide].position)
+    };
+    assert!(apart(&realm) < 4.0, "{} m apart", apart(&realm));
+    assert_eq!(stage(&mut realm, guide), 67);
+    go_to(&mut realm, guide, 255.0);
+    realm.run(100);
+    assert_eq!(stage(&mut realm, guide), 21);
+    let safe = "Emmerich Quill is safe at the quay, and so are the purses.";
+    assert_eq!(notices(&realm, guide), [safe]);
+    // To whoever saw it nothing jumped, and there was only ever one of them.
+    for client in [guide, watcher] {
+        let client = &realm.clients[client];
+        assert!(client.despawns.is_empty(), "{:?}", client.despawns);
+        assert_eq!(client.spawns[&clerk], 1);
+    }
+
+    // He walks back to the town hall, on the core where he lives.
+    realm.run(1600);
+    let back = place(&realm, watcher, clerk);
+    let left = collision::distance(back, protocol::Vec3::new(hall[0], 0.0, hall[1]));
+    assert!(left < 0.5, "{left} m from the town hall");
+    assert_eq!(person(&realm, watcher), clerk);
+}
+
+#[test]
+fn somebody_of_another_core_begins_to_follow_and_is_with_one_only() {
+    let hall = [203.0, 100.0];
+    let mut realm = Realm::new(town_world(&[("clerk", hall)]), &[0, 1]);
+    let first = enter_with_escort(&mut realm, 199.0, 100.0);
+    let second = enter_with_escort(&mut realm, 204.0, 102.0);
+    realm.run(5);
+    let clerk = person(&realm, first);
+    realm.game(first, GameRequest::Talk { target: clerk });
+    realm.run(10);
+    realm.game(second, GameRequest::Talk { target: clerk });
+    realm.run(10);
+    let busy = "Emmerich Quill is out with somebody else. Ask him again when he is back.";
+    assert_eq!(notices(&realm, second), [busy]);
+    go_to(&mut realm, first, 180.0);
+    realm.run(60);
+    let left = collision::distance(place(&realm, first, clerk), realm.clients[first].position);
+    assert!(left < 4.0, "{left} m apart");
+    assert_eq!(
+        (stage(&mut realm, first), stage(&mut realm, second)),
+        (67, 67)
+    );
+
+    // Whoever leaves the game loses him; he goes home over the border.
+    realm.link(first, |character, session| FromLink::Detach {
+        character,
+        session,
+    });
+    realm.run(900);
+    let back = place(&realm, second, clerk);
+    let left = collision::distance(back, protocol::Vec3::new(hall[0], 0.0, hall[1]));
+    assert!(left < 0.5, "{left} m from the town hall");
+    // And can be asked again.
+    realm.game(second, GameRequest::Talk { target: clerk });
+    realm.run(5);
+    go_to(&mut realm, second, 215.0);
+    realm.run(60);
+    let left = collision::distance(place(&realm, second, clerk), realm.clients[second].position);
+    assert!(left < 4.0, "{left} m apart");
+}
+
+#[test]
+fn nobody_is_gone_for_good_with_a_core() {
+    let hall = [195.0, 100.0];
+    let mut realm = Realm::new(town_world(&[("clerk", hall)]), &[0, 1]);
+    let guide = enter_with_escort(&mut realm, 197.0, 100.0);
+    let watcher = realm.enter(190.0, 105.0);
+    realm.run(5);
+    let clerk = person(&realm, guide);
+    realm.game(guide, GameRequest::Talk { target: clerk });
+    realm.run(5);
+    go_to(&mut realm, guide, 235.0);
+    realm.run(60);
+    assert_eq!(realm.owner(guide).0, 1);
+    realm.clients.remove(guide);
+    realm.kill(1);
+    let watcher = watcher - 1;
+    realm.run(200);
+    let again = person(&realm, watcher);
+    let left = collision::distance(
+        place(&realm, watcher, again),
+        protocol::Vec3::new(hall[0], 0.0, hall[1]),
+    );
+    assert!(left < 0.5, "{left} m from the town hall");
+}
+
+#[test]
+fn if_the_home_core_dies_he_goes_on_following_and_vanishes_afterwards() {
+    let mut realm = Realm::new(town_world(&[("clerk", [195.0, 100.0])]), &[0, 1]);
+    let guide = enter_with_escort(&mut realm, 197.0, 100.0);
+    realm.run(5);
+    let clerk = person(&realm, guide);
+    realm.game(guide, GameRequest::Talk { target: clerk });
+    realm.run(5);
+    go_to(&mut realm, guide, 240.0);
+    realm.run(60);
+    realm.kill(0);
+    realm.run(200);
+    go_to(&mut realm, guide, 255.0);
+    realm.run(100);
+    assert_eq!(stage(&mut realm, guide), 21);
+    assert!(!notices(&realm, guide).contains(&LOST));
+    assert!(!realm.clients[guide].seen.contains_key(&clerk));
+}
+
+#[test]
+fn the_party_is_asked_behind_the_border_too() {
+    let mut realm = Realm::new(town_world(&[("captain", [198.0, 100.0])]), &[0, 1]);
+    let done = Quest {
+        phase: Phase::Done,
+        ..Quest::default()
+    };
+    let mut clients = Vec::new();
+    // The last one is too far away.
+    for x in [196.0, 204.0, 240.0] {
+        let character = uuid::Uuid::new_v4();
+        let position = protocol::Vec3::new(x, 0.0, 100.0);
+        realm.db.insert(character, "meadow", position, 100);
+        let row = realm.db.get(character);
+        row.map = realm.data.maps["world"].id;
+        row.xp = 1_000_000;
+        row.stories.quests = vec![(story("pelt"), done.clone())];
+        clients.push(realm.join(character));
+    }
+    let [one, friend, far] = clients[..] else {
+        unreachable!()
+    };
+    realm.party(&clients);
+    realm.run(5);
+    let quest = |realm: &mut Realm, client: usize| {
+        let (character, (area, _)) = (realm.clients[client].character, realm.owner(client));
+        let sim = &realm.node(area).sim;
+        sim.quest(character, story("men")).and_then(|q| q.stage)
+    };
+    let captain = person(&realm, one);
+    realm.game(one, GameRequest::Talk { target: captain });
+    realm.run(1);
+    for _ in 0..12 {
+        if quest(&mut realm, one).is_some() {
+            break;
+        }
+        realm.game(one, GameRequest::TalkChoose { option: 0 });
+        realm.game(one, GameRequest::TalkContinue);
+        realm.run(1);
+    }
+    let begun = quest(&mut realm, one);
+    assert!(begun.is_some());
+    realm.run(5);
+    assert_eq!(realm.owner(friend).0, 1);
+    let is_offer = |e: &GameEvent| matches!(e, GameEvent::QuestOffered { .. });
+    let offers = [one, friend, far].map(|c| realm.clients[c].count(is_offer));
+    assert_eq!(offers, [0, 1, 0]);
+    let answer = GameRequest::AnswerQuest {
+        story: story("men"),
+        accept: true,
+    };
+    realm.game(friend, answer);
+    realm.run(2);
+    assert_eq!(quest(&mut realm, friend), begun);
 }
