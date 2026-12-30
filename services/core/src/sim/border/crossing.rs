@@ -449,6 +449,17 @@ impl Sim {
                 character,
                 reason,
             } => state.tell_picker(drop, player, None, character, reason),
+            Message::Speaks { player, talk } => state.hear_from_abroad(from, player, talk),
+            Message::WantPerson { player, person } => state.lend_person(from, player, person),
+            Message::PersonBusy { player, person } => state.person_is_busy(player, person),
+            Message::Person(person) => state.receive_person(*person),
+            Message::PersonHere { person } => state.person_is_at(from, person),
+            Message::PersonGone { person } => state.person_is_gone(person),
+            Message::Offer {
+                character,
+                offer,
+                from,
+            } => state.offer_from_abroad(character, offer, from),
             Message::Handover(traveller) => self.take_over(map, *traveller, now),
             Message::Client {
                 character,

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # One Dockerfile for every backend service. Build one with `--target <name>`:
-# login, gateway, world, core, social, chat, migrate. Compose does this for you.
+# login, gateway, world, keeper, core, social, chat, migrate. Compose does this for you.
 
 FROM rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c AS build
 RUN apt-get update \
@@ -13,10 +13,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked \
-        -p login-service -p gateway-service -p world-service -p core-service \
+        -p login-service -p gateway-service -p world-service -p keeper-service -p core-service \
         -p social-service -p chat-service -p migrate \
  && mkdir -p /out \
- && cp target/release/login target/release/gateway target/release/world target/release/core \
+ && cp target/release/login target/release/gateway target/release/world target/release/keeper target/release/core \
        target/release/social target/release/chat target/release/migrate /out/ \
  && strip /out/*
 
@@ -40,6 +40,12 @@ FROM runtime AS world
 COPY --from=build /out/world /app/world
 HEALTHCHECK --interval=5s --timeout=4s --start-period=5s --retries=6 CMD ["/app/world", "healthcheck"]
 ENTRYPOINT ["/app/world"]
+
+FROM runtime AS keeper
+COPY --from=build /out/keeper /app/keeper
+HEALTHCHECK --interval=5s --timeout=4s --start-period=5s --retries=6 CMD ["/app/keeper", "healthcheck"]
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/app/keeper"]
 
 FROM runtime AS core
 COPY --from=build /out/core /app/core

@@ -125,6 +125,14 @@ impl Monster {
         matches!(self.state, State::Return { .. })
     }
 
+    /// Whom it is after.
+    pub fn prey(&self) -> Option<EntityId> {
+        match self.state {
+            State::Chase { target } => Some(target),
+            _ => None,
+        }
+    }
+
     pub fn chase(&mut self, target: EntityId) {
         self.state = State::Chase { target };
         self.route = Route::default();

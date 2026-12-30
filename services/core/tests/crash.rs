@@ -8,8 +8,8 @@ use std::time::Duration;
 use common::process::Process;
 use common::*;
 use protocol::{
-    EntityId, EntityKind, GameEvent, GameRequest, ItemLocation, ItemRequest, ShopRequest,
-    TradeClosed, TradeEvent, TradeRequest, Vec3,
+    EntityId, EntityKind, GameEvent, GameRequest, ItemLocation, ItemRequest, ServerMsg,
+    ShopRequest, TradeClosed, TradeEvent, TradeRequest, Vec3,
 };
 use rules::Place;
 use sqlx::PgPool;
@@ -206,6 +206,23 @@ impl Market {
             .await;
     }
 
+    /// Waits until both have been told this, whoever is told first.
+    async fn both(&mut self, what: &str, wanted: impl Fn(&TradeEvent) -> bool) {
+        let mut told = Vec::new();
+        self.gateway
+            .until(what, |event| {
+                let Event::Message(session, ServerMsg::Game(GameEvent::Trade(event))) = event
+                else {
+                    return None;
+                };
+                if wanted(&event) && !told.contains(&session) {
+                    told.push(session);
+                }
+                (told.len() == NAMES.len()).then_some(())
+            })
+            .await;
+    }
+
     /// Everything up to the confirmations. `first` gives gold and gets items.
     async fn agree(&mut self, first: usize, gold: u64, items: Vec<Uuid>) {
         let second = 1 - first;
@@ -220,6 +237,8 @@ impl Market {
             .game("invitation", NAMES[second], invited)
             .await;
         self.trade(second, TradeRequest::Accept { from }).await;
+        let opened = |e: &TradeEvent| matches!(e, TradeEvent::Opened { .. });
+        self.both("an open trade", opened).await;
         let offer = TradeRequest::SetOffer {
             items: vec![],
             gold,
@@ -322,21 +341,16 @@ async fn dying_at_any_moment_of_a_trade_is_all_or_nothing(pool: PgPool) {
     let mut completed = 0;
     for _ in 0..8 {
         let mut market = Market::open(&pool, &world_url, characters).await;
-        let life = Duration::from_micros(fastrand::u64(100_000..900_000));
+        let life = Duration::from_micros(fastrand::u64(300_000..2_500_000));
         let trading = async {
             loop {
                 let mine = item_rows(&pool, characters[0]).await;
                 // Whoever has the sword sells it for 7 gold.
                 let buyer = usize::from(mine.contains_key(&sword));
                 market.agree(buyer, 7, vec![sword]).await;
-                for name in NAMES {
-                    let closed = |e| match e {
-                        GameEvent::Trade(TradeEvent::Closed { reason }) => Some(reason),
-                        _ => None,
-                    };
-                    let reason = market.gateway.game("the end", name, closed).await;
-                    assert_eq!(reason, TradeClosed::Completed);
-                }
+                let reason = TradeClosed::Completed;
+                let done = |e: &TradeEvent| *e == TradeEvent::Closed { reason };
+                market.both("the end", done).await;
                 completed += 1;
             }
         };

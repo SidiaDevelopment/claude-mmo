@@ -12,8 +12,7 @@ pub mod stories;
 
 use gamedata::{GameData, ItemDef};
 use protocol::{
-    ActionError, ItemError, ItemId, ItemRequest, ShopError, TradeClosed, TradeError,
-    TradeView,
+    ActionError, ItemError, ItemId, ItemRequest, ShopError, TradeClosed, TradeError, TradeView,
 };
 use rules::{Item, Layout, Place, TemplateRules};
 use serde::{Deserialize, Serialize};
@@ -140,17 +139,38 @@ pub enum Act {
     /// A drop becomes an item; the id of the request is that of the drop. The
     /// core that has the drop asks, whoever owns the character: that core alone
     /// can give it away, and only once.
-    Loot { item: ItemId },
-    Earn { gold: u32 },
-    Buy { item: ItemId, quantity: u16 },
-    Sell { item: Uuid, quantity: u16 },
+    Loot {
+        item: ItemId,
+    },
+    Earn {
+        gold: u32,
+    },
+    Buy {
+        item: ItemId,
+        quantity: u16,
+    },
+    Sell {
+        item: Uuid,
+        quantity: u16,
+    },
     Exchange(Box<Exchange>),
     /// To trade with somebody. The core has checked that they are close.
-    Invite { partner: Uuid },
-    Accept { deal: u64 },
-    Offer { deal: u64, items: Vec<Uuid>, gold: u64 },
+    Invite {
+        partner: Uuid,
+    },
+    Accept {
+        deal: u64,
+    },
+    Offer {
+        deal: u64,
+        items: Vec<Uuid>,
+        gold: u64,
+    },
     /// The second confirmation of a version swaps the offers.
-    Confirm { deal: u64, version: u32 },
+    Confirm {
+        deal: u64,
+        version: u32,
+    },
 }
 
 /// What a story takes and gives, with everything it remembers of it: written
@@ -204,8 +224,14 @@ pub enum FromKeeper {
     },
     /// Something else than a request of this core has changed what a character
     /// of this core has: loot from another area, or a trade.
-    Changed { character: Uuid, change: Change },
-    Trade { character: Uuid, news: TradeNews },
+    Changed {
+        character: Uuid,
+        change: Change,
+    },
+    Trade {
+        character: Uuid,
+        news: TradeNews,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

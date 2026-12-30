@@ -90,7 +90,8 @@ impl Line {
         })
         .await
         .unwrap();
-        let line = keeper.client(SECRET).line(ReceiverStream::new(frames));
+        let mut client = keeper.client(SECRET);
+        let line = client.line(ReceiverStream::new(frames));
         let replies = line.await.unwrap().into_inner();
         Self {
             out,
@@ -193,8 +194,8 @@ async fn strangers_and_nonsense_are_turned_away(pool: PgPool) {
     let keeper = Keeper::start(database_url(&pool).0).await;
     let c = create_character(&pool, "Alice", CORE, 0).await;
     let (_out, frames) = mpsc::channel(1);
-    let line = keeper.client("something-else-altogether-wrong");
-    let refused = { line }.line(ReceiverStream::new(frames)).await;
+    let mut stranger = keeper.client("something-else-altogether-wrong");
+    let refused = stranger.line(ReceiverStream::new(frames)).await;
     assert_eq!(refused.unwrap_err().code(), tonic::Code::Unauthenticated);
     // Before anybody has said who it is.
     let (out, frames) = mpsc::channel(1);

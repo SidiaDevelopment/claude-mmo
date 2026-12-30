@@ -19,7 +19,8 @@ use gamedata::{GameData, MapDef, Spawner};
 use keeper_service::write::Owner;
 use keeping::{FromKeeper, ToKeeper};
 use protocol::{
-    EntityId, EntityKind, GameEvent, GameRequest, MapId, MoveInput, MoveUpdate, ServerMsg, Vec3,
+    EntityId, EntityKind, GameEvent, GameRequest, ItemId, ItemView, MapId, MoveInput, MoveUpdate,
+    ServerMsg, Vec3,
 };
 use rpc::core::{core_to_gateway::Msg, CoreToGateway, DropReason};
 use tokio::sync::{mpsc, oneshot};
@@ -199,9 +200,14 @@ pub struct Client {
     pub despawns: HashMap<EntityId, u32>,
     pub dropped: Option<DropReason>,
     last_update: u32,
+    /// Metres that it can go in a tick.
+    step: f32,
     /// Most ticks between two movement updates.
     pub longest_gap: u32,
     pub hand_overs: u32,
+    /// What it believes to have: gold, and how much of which item.
+    pub gold: u64,
+    pub items: HashMap<Uuid, (ItemId, u16)>,
 }
 
 pub struct Realm {
@@ -222,6 +228,8 @@ pub struct Realm {
     pub keeper_delay: u32,
     /// Nobody can reach it.
     keeper_is_down: bool,
+    /// The keeper cannot write.
+    pub database_is_down: bool,
     to_keeper: VecDeque<(u32, u8, ToKeeper)>,
     from_keeper: VecDeque<(u32, u8, FromKeeper)>,
     /// Saves that were refused because the core was not the owner.
@@ -250,6 +258,7 @@ impl Realm {
             keeper: FakeKeeper::new(&data),
             keeper_delay: 0,
             keeper_is_down: false,
+            database_is_down: false,
             to_keeper: VecDeque::new(),
             from_keeper: VecDeque::new(),
             data,
@@ -403,8 +412,11 @@ impl Realm {
             despawns: HashMap::new(),
             dropped: None,
             last_update: self.tick,
+            step: self.data.game.player.move_speed / 20.0,
             longest_gap: 0,
             hand_overs: 0,
+            gold: 0,
+            items: HashMap::new(),
         });
         self.run(1);
         self.clients.len() - 1
@@ -446,6 +458,19 @@ impl Realm {
         let message = message(of.character, of.session.as_str().into());
         let (area, now) = (of.area, self.now);
         self.node(area).sim.handle_link(message, now);
+    }
+
+    /// What players are told is what is written.
+    pub fn assert_told(&mut self) {
+        for client in self.clients.iter().filter(|c| c.dropped.is_none()) {
+            let written = &self.db.get(client.character).possessions;
+            assert_eq!(client.gold, u64::try_from(written.gold).unwrap());
+            let items = written
+                .items
+                .iter()
+                .map(|i| (i.id, (i.template, i.quantity)));
+            assert_eq!(client.items, items.collect());
+        }
     }
 
     pub fn walk(&mut self, client: usize, dir: [f32; 2]) {
@@ -584,7 +609,8 @@ impl Realm {
         while let Some((_, area, message)) = self.to_keeper.pop_front_if(|(at, ..)| *at <= tick) {
             said.push((core_name(area), message));
         }
-        for (core, reply) in self.keeper.serve(&mut self.db, said, self.now, false) {
+        let fails = self.database_is_down;
+        for (core, reply) in self.keeper.serve(&mut self.db, said, self.now, fails) {
             let area = core.parse().unwrap();
             let due = tick + self.keeper_delay;
             self.from_keeper.push_back((due, area, reply));
@@ -655,6 +681,9 @@ impl Client {
             ServerMsg::EnteredWorld(world) => {
                 self.entered += 1;
                 (self.me, self.position) = (world.you, world.position);
+                self.gold = world.stats.gold;
+                self.items.clear();
+                self.has(&world.items);
                 return;
             }
             ServerMsg::Owners(owners) => return self.owners.extend(owners),
@@ -673,12 +702,22 @@ impl Client {
                 self.owners.remove(id);
                 *self.despawns.entry(*id).or_default() += 1;
             }
+            GameEvent::Stats(stats) => self.gold = stats.gold,
+            GameEvent::InventoryChanged { upserts, removed } => {
+                self.items.retain(|id, _| !removed.contains(id));
+                self.has(upserts);
+            }
             GameEvent::Respawned { id, position, .. } if *id == self.me => {
                 self.position = *position;
             }
             _ => {}
         }
         self.events.push(event);
+    }
+
+    fn has(&mut self, items: &[ItemView]) {
+        let items = items.iter().map(|i| (i.id, (i.template, i.quantity)));
+        self.items.extend(items);
     }
 
     fn update(&mut self, update: &MoveUpdate, tick: u32) {
@@ -694,7 +733,7 @@ impl Client {
         let steps = ack.input_seq - self.acked;
         let went = collision::distance(ack.position, self.position);
         assert!(
-            went <= steps as f32 * STEP + 0.01,
+            went <= steps as f32 * self.step + 0.01,
             "{went} m in {steps} steps"
         );
         self.acked = ack.input_seq;

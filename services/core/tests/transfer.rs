@@ -306,8 +306,8 @@ async fn one_core_with_both_maps(pool: PgPool) {
     assert_audit_clean(&pool).await;
 }
 
-/// The source goes on writing although the character has been moved: nothing
-/// of it arrives.
+/// The source goes on writing although the character has been moved and is
+/// somewhere else: nothing of it arrives.
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_source_that_lost_ownership_writes_nothing(pool: PgPool) {
     let two = Two::start(&pool, timings()).await;
@@ -318,6 +318,9 @@ async fn a_source_that_lost_ownership_writes_nothing(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
+    // Until then what it asks is still done: that is how whatever is on its way
+    // at a hand-over gets finished.
+    two.haven.admit(character, 2).await.unwrap();
     let items = item_rows(&pool, character).await;
     let potions = items.iter().find(|i| i.1 .0 == "health_potion").unwrap();
     let op = ItemRequest::Destroy { item: *potions.0 };

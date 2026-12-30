@@ -1,6 +1,9 @@
 //! Conversations with NPCs and townspeople: who may speak to whom, what ends
 //! it, and what the client is told. What is said comes from
 //! [`super::stories`].
+//!
+//! A conversation is where the player is, and goes to another core with it. If another core owns
+//! the one spoken to, it is told who speaks to them, so that they stop and listen.
 
 use std::collections::HashMap;
 
@@ -8,16 +11,23 @@ use collision::distance;
 use protocol::{
     EntityId, GameEvent, TalkSpeaker, Vec3, MAX_TALK_OPTIONS, TALK_BREAK_RANGE, TALK_RANGE, TICK_HZ,
 };
+use serde::{Deserialize, Serialize};
 use story::{Entry, Event, Happened, Run, Speaker, Talk, Waits, Who};
 
+use super::border::Message;
 use super::map::MapState;
 use super::stories::cut;
+use super::wire;
 
 /// A conversation ends after so long without an answer of the player.
 const PATIENCE: u32 = 60 * TICK_HZ;
+/// The core of whoever is spoken to is told so again after so many ticks, and forgets it after
+/// this many without.
+const REPEAT: u32 = TICK_HZ;
+const FORGET: u32 = 2 * TICK_HZ;
 
 /// Every player has at most one. Several can speak to the same person.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Conversation {
     /// The one spoken to.
     target: EntityId,
@@ -25,6 +35,7 @@ pub(super) struct Conversation {
     /// When the player last said something. Walking about does not count.
     heard: u32,
     /// What the player can choose to talk about, while that is open.
+    #[serde(with = "wire::entry_list")]
     topics: Vec<Entry>,
     /// Set while a line or a choice waits for the player.
     run: Option<Run>,
@@ -32,11 +43,30 @@ pub(super) struct Conversation {
     next: Option<Next>,
 }
 
+/// What the core of whoever is spoken to was told.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Told {
+    area: u8,
+    target: EntityId,
+    heard: u32,
+    at: u32,
+}
+
+/// A player of another core who speaks to somebody of ours.
 #[derive(Debug)]
+pub(super) struct Listener {
+    /// The core that said so.
+    from: u8,
+    target: EntityId,
+    heard: u32,
+    until: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 enum Next {
     /// Find out what they have to say.
     Greet,
-    Begin(Entry),
+    Begin(#[serde(with = "wire::entry")] Entry),
     Answer(Run, Happened),
 }
 
@@ -66,7 +96,7 @@ impl MapState {
             || !player.sees(target)
             || self.is_trading(id)
             || player.logout.is_some()
-            || self.townsfolk.is_in_a_hurry(target)
+            || self.is_in_a_hurry(target)
         {
             return;
         }
@@ -249,31 +279,132 @@ impl MapState {
                 .is_some_and(|(_, there)| distance(at, there) <= TALK_BREAK_RANGE);
             let writing = player.character.stories.pending.is_some();
             let silent = !writing && self.tick.saturating_sub(talk.heard) >= PATIENCE;
-            if !near || silent || self.townsfolk.is_in_a_hurry(talk.target) {
+            if !near || silent || self.is_in_a_hurry(talk.target) {
                 over.push(*id);
             }
         }
         for id in over {
             self.end_talk(id, None);
         }
+        self.speak_abroad();
+    }
+
+    fn is_in_a_hurry(&self, id: EntityId) -> bool {
+        self.townsfolk.is_in_a_hurry(id) || self.ghosts.get(&id).is_some_and(|g| g.is_hurried())
+    }
+
+    /// Tells other cores which of our players speak to somebody of theirs.
+    fn speak_abroad(&mut self) {
+        let tick = self.tick;
+        let Some(area) = &mut self.area else {
+            return;
+        };
+        area.listeners.retain(|_, one| tick < one.until);
+        let mut told = std::mem::take(&mut area.spoken_to);
+        let mut now = HashMap::new();
+        let mut news = Vec::new();
+        for (id, player) in &self.players {
+            let before = told.remove(id);
+            let talk = player.talk.as_ref();
+            let copy = talk.and_then(|talk| Some((talk, self.ghosts.get(&talk.target)?)));
+            let current = copy.filter(|(_, copy)| copy.person().is_some());
+            let current = current.map(|(talk, copy)| Told {
+                area: copy.area,
+                target: talk.target,
+                heard: talk.heard,
+                at: tick,
+            });
+            if let Some(before) = before {
+                let same = |now: &Told| {
+                    Told {
+                        at: before.at,
+                        ..*now
+                    } == before
+                };
+                if current.as_ref().is_some_and(same) && tick.saturating_sub(before.at) < REPEAT {
+                    now.insert(*id, before);
+                    continue;
+                }
+                if current.is_none_or(|now| now.area != before.area) {
+                    news.push((before.area, *id, None));
+                }
+            }
+            if let Some(current) = current {
+                news.push((current.area, *id, Some((current.target, current.heard))));
+                now.insert(*id, current);
+            }
+        }
+        // Those who are gone are forgotten by themselves: their next core may have spoken for
+        // them already.
+        area.spoken_to = now;
+        for (to, player, talk) in news {
+            area.post(to, Message::Speaks { player, talk });
+        }
+    }
+
+    /// A player of another core speaks to somebody of ours, or does not any more.
+    pub(super) fn hear_from_abroad(
+        &mut self,
+        from: u8,
+        player: EntityId,
+        talk: Option<(EntityId, u32)>,
+    ) {
+        let until = self.tick.saturating_add(FORGET);
+        let Some(area) = &mut self.area else {
+            return;
+        };
+        match talk {
+            Some((target, heard)) => {
+                let one = Listener {
+                    from,
+                    target,
+                    heard,
+                    until,
+                };
+                area.listeners.insert(player, one);
+            }
+            None => {
+                if area.listeners.get(&player).is_some_and(|l| l.from == from) {
+                    area.listeners.remove(&player);
+                }
+            }
+        }
+    }
+
+    /// A player goes to another core: whomever it speaks to goes on listening until that core
+    /// has said so too.
+    pub(super) fn keep_listening(&mut self, id: EntityId) {
+        let talk = self.player(id).and_then(|p| p.talk.as_ref());
+        let subject = talk.map(|talk| (talk.target, talk.heard));
+        let own = self.area.as_ref().map(|area| area.index);
+        if let (Some(subject), Some(own)) = (subject, own) {
+            self.hear_from_abroad(own, id, Some(subject));
+        }
     }
 
     /// Who is spoken to, and where the one stands who spoke last.
     pub(super) fn listeners(&self) -> HashMap<EntityId, [f32; 2]> {
         let mut last: HashMap<EntityId, ((u32, u32), [f32; 2])> = HashMap::new();
-        for (id, player) in &self.players {
+        let own = self.players.iter().filter_map(|(id, player)| {
+            let talk = player.talk.as_ref()?;
+            Some((*id, talk.target, talk.heard, player.character.position))
+        });
+        let area = self.area.as_ref();
+        let others = area.into_iter().flat_map(|area| &area.listeners);
+        let others = others.filter_map(|(id, one)| {
+            let copy = self.ghosts.get(id)?;
+            Some((*id, one.target, one.heard, copy.position))
+        });
+        for (id, target, heard, at) in own.chain(others) {
             // Whoever follows one player does not stop for another.
-            let is_free = |talk: &&Conversation| {
-                let leader = self.townsfolk.leader_of(talk.target);
-                leader.is_none_or(|leader| leader == *id)
-            };
-            if let Some(talk) = player.talk.as_ref().filter(is_free) {
-                let at = player.character.position;
-                let since = (talk.heard, id.0);
-                let known = last.entry(talk.target).or_insert((since, [at.x, at.z]));
-                if known.0 < since {
-                    *known = (since, [at.x, at.z]);
-                }
+            let leader = self.townsfolk.leader_of(target);
+            if leader.is_some_and(|leader| leader != id) {
+                continue;
+            }
+            let since = (heard, id.0);
+            let known = last.entry(target).or_insert((since, [at.x, at.z]));
+            if known.0 < since {
+                *known = (since, [at.x, at.z]);
             }
         }
         last.into_iter().map(|(id, (_, at))| (id, at)).collect()

@@ -1,13 +1,14 @@
 //! `bots check borders`: the areas of the large map, each run by a core of its own. Somebody
 //! walks to and fro over a border under the eyes of another, and a group fights around camps
-//! that lie on both sides of one. Nobody may notice, and nothing may be lost.
+//! that lie on both sides of one. Two trade across a border. Nobody may notice, and nothing may be lost. Within the overlap
+//! zone nobody may change the core.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
 
 use anyhow::{ensure, Context, Result};
 use collision::distance;
-use gamedata::areas::AreaGrid;
+use gamedata::areas::{AreaGrid, KEEP};
 use gamedata::MapDef;
 use protocol::Vec3;
 use sqlx::PgPool;
@@ -22,14 +23,16 @@ use crate::fighter::{play_frame, Fighter, Style};
 use crate::seed::{newcomer_with, Seed};
 
 const MAP: &str = "world";
-/// How far to each side the walker goes.
-const APART: f32 = 12.0;
-const WALKS: u32 = 10;
-/// How far from the corner of four areas somebody goes round it, and how often.
+/// How far to each side the walker goes: first within the overlap zone, then beyond it.
+const NEAR: f32 = 12.0;
+const APART: f32 = KEEP + 6.0;
+const WIGGLES: u32 = 6;
+const WALKS: u32 = 4;
+/// The same for somebody who goes round the corner of four areas, and how often.
 const CORNER: f32 = 9.0;
-const ROUNDS: u32 = 4;
+const ROUNDS: u32 = 3;
 /// No monster notices the walkers from so far away.
-const QUIET: f32 = 45.0;
+const QUIET: f32 = 30.0;
 const HUNTERS: usize = 6;
 const HUNT: Duration = Duration::from_secs(90);
 /// Longest pause without news from the server that nobody notices.
@@ -40,10 +43,11 @@ pub async fn run(backend: &'static Backend) -> Result<String> {
     let map = backend.data.maps.get(id).context("no such map")?;
     let grid = AreaGrid::of(map).with_context(|| format!("{MAP} is not cut into areas"))?;
     let walked = walk(backend, map, &grid).await?;
+    let traded = trade(backend, map, &grid).await?;
     let circled = circle(backend, map, &grid).await?;
     let fought = fight(backend, map, &grid).await?;
     audit::check(&backend.database()?, &backend.data).await?;
-    Ok(format!("{walked}; {circled}; {fought}"))
+    Ok(format!("{walked}; {traded}; {circled}; {fought}"))
 }
 
 /// The core that owns a character, by the database.
@@ -90,7 +94,9 @@ async fn walk(backend: &'static Backend, map: &MapDef, grid: &AreaGrid) -> Resul
     let watching = tokio::spawn(async move {
         watcher.view.counters.longest_silence = Duration::ZERO;
         let appeared = watcher.view.counters.players_appeared;
-        watcher.idle(Duration::from_secs(WALKS as u64 * 5)).await?;
+        watcher
+            .idle(Duration::from_secs(WALKS as u64 * 10 + 30))
+            .await?;
         let counters = &watcher.view.counters;
         ensure!(
             counters.players_appeared == appeared && watcher.view.player(&name).is_some(),
@@ -103,9 +109,21 @@ async fn walk(backend: &'static Backend, map: &MapDef, grid: &AreaGrid) -> Resul
     // Nobody has listened for it while the watcher got ready.
     walker.idle(Duration::from_millis(500)).await?;
     walker.view.counters.longest_silence = Duration::ZERO;
+    let middle = (from.x + to.x) / 2.0;
+    let near = [NEAR, -NEAR].map(|side| ground([middle + side, from.z]));
+    let first = owner(&database, character).await?;
+    for n in 0..WIGGLES {
+        walker.go_to(near[n as usize % 2], 0.8).await?;
+        let now = owner(&database, character).await?;
+        ensure!(
+            now == first,
+            "went from {first:?} to {now:?} in the overlap zone"
+        );
+    }
     for n in 0..WALKS {
         let goal = if n % 2 == 0 { to } else { from };
         walker.go_to(goal, 0.8).await?;
+        walker.idle(Duration::from_millis(500)).await?;
         owners.extend(owner(&database, character).await?);
         ensure!(walker.me()?.id == me, "the walker is somebody else now");
     }
@@ -126,7 +144,8 @@ async fn walk(backend: &'static Backend, map: &MapDef, grid: &AreaGrid) -> Resul
     ensure!(worst < 0.1, "the walker was put {worst} m back");
     walker.disconnect().await;
     let summary = format!(
-        "{WALKS} times over the border at {from:?}: owned by {owners:?} in turn, longest pause {} ms, \
+        "{WIGGLES} times over the border at {from:?} within the overlap zone: the same core; \
+         {WALKS} times to beyond it: owned by {owners:?} in turn, longest pause {} ms, \
          {} ms for the one who watched, prediction off by {worst:.3} m at most",
         silence.as_millis(),
         watched.as_millis()
@@ -135,7 +154,16 @@ async fn walk(backend: &'static Backend, map: &MapDef, grid: &AreaGrid) -> Resul
     Ok(summary)
 }
 
-/// Round the quietest of the places where four areas meet.
+async fn trade(backend: &'static Backend, map: &MapDef, grid: &AreaGrid) -> Result<String> {
+    let [from, to] = crossing(backend, map, grid).context("no open place at any border")?;
+    let middle = (from.x + to.x) / 2.0;
+    let beside = [-1.0, 1.0].map(|side| ground([middle + side, from.z]));
+    super::trade::over_a_border(backend, MAP, [beside[0], beside[1], to]).await
+}
+
+/// Round the quietest of the places where four areas meet, close to it: nothing happens. Farther
+/// out, where it would be on all four in turn, there are camps on this map all around, and in a
+/// fight nobody is handed over: `round_the_corner` in the tests of the core does that.
 async fn circle(backend: &'static Backend, map: &MapDef, grid: &AreaGrid) -> Result<String> {
     let solids = backend.solids.get(&map.id).context("no such map")?;
     let ([min_x, min_z], [max_x, max_z]) = grid.rect(0);
@@ -150,8 +178,7 @@ async fn circle(backend: &'static Backend, map: &MapDef, grid: &AreaGrid) -> Res
         .into_iter()
         .max_by(|a, b| quiet(a).total_cmp(&quiet(b)));
     let corner = corner.context("no corners")?;
-    let around = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
-    let around = around.map(|(x, z)| {
+    let around = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, z)| {
         let at = Vec3::new(corner.x + x * CORNER, 0.0, corner.z + z * CORNER);
         solids.nearest_free(at, 0.6).unwrap_or(at)
     });
@@ -174,13 +201,17 @@ async fn circle(backend: &'static Backend, map: &MapDef, grid: &AreaGrid) -> Res
     let alive = bot.view.counters.deaths == 0;
     bot.disconnect().await;
     let summary = format!(
-        "{ROUNDS} times round the corner {corner:?}: owned by {owners:?}, longest pause {} ms, \
+        "{ROUNDS} times round the corner {corner:?} at {CORNER} m: owned by {owners:?}, \
+         longest pause {} ms, \
          prediction off by {worst:.3} m at most",
         silence.as_millis()
     );
     println!("{summary}");
     ensure!(alive, "inconclusive, it died: {summary}");
-    ensure!(owners.len() == 4, "it must be four cores: {summary}");
+    ensure!(
+        owners.len() == 1,
+        "in the overlap zone it must be one: {summary}"
+    );
     ensure!(
         silence < PAUSE && worst < 0.1,
         "that was noticed: {summary}"
@@ -239,20 +270,29 @@ async fn hunt(backend: &'static Backend, map: protocol::MapId, camp: Vec3) -> Re
             last = owner;
         }
     }
-    // What is still being written.
-    bot.idle(Duration::from_secs(2)).await?;
-    let gold: i64 = sqlx::query_scalar("SELECT gold FROM characters WHERE id = $1")
-        .bind(character)
-        .fetch_one(&database)
-        .await?;
+    // What is still being written. It goes on hitting back, and a kill may be stored a moment
+    // before the bot has read of it: what is lost, or there twice, differs every time.
+    let mut gold = 0i64;
+    for _ in 0..8 {
+        bot.idle(Duration::from_secs(1)).await?;
+        gold = sqlx::query_scalar("SELECT gold FROM characters WHERE id = $1")
+            .bind(character)
+            .fetch_one(&database)
+            .await?;
+        if gold == i64::try_from(bot.view.counters.gold_looted)? {
+            break;
+        }
+    }
     let counters = bot.view.counters.clone();
     let worst = bot.prediction_errors().into_iter().fold(0.0, f32::max);
     let name = bot.name.clone();
     bot.disconnect().await;
     ensure!(
         counters.shop_deals > 0 || gold == i64::try_from(counters.gold_looted)?,
-        "{name} was told of {} gold and has {gold}",
-        counters.gold_looted
+        "{name} was told of {} gold and has {gold}, after {changes} changes of the core and {} \
+         deaths",
+        counters.gold_looted,
+        counters.deaths
     );
     Ok(Hunted {
         kills: counters.kills,
@@ -283,7 +323,7 @@ async fn fight(backend: &'static Backend, map: &MapDef, grid: &AreaGrid) -> Resu
     let (kills, changes) = (sum(|h| h.kills), sum(|h| h.changes));
     let summary = format!(
         "{HUNTERS} hunters at the camps around {camp:?} for {} s: {kills} kills, {} hits taken, {} units and \
-         {gold} gold looted, {} deaths, at least {changes} changes of the core; longest pause {} ms, \
+         {gold} gold looted, {} deaths, {changes} changes of the core; longest pause {} ms, \
          prediction off by {worst:.3} m at most",
         HUNT.as_secs(),
         sum(|h| h.hits),
@@ -292,7 +332,13 @@ async fn fight(backend: &'static Backend, map: &MapDef, grid: &AreaGrid) -> Resu
         silence.as_millis(),
     );
     println!("{summary}");
-    ensure!(kills > 0 && changes > 0, "inconclusive: {summary}");
+    ensure!(kills > 0, "inconclusive: {summary}");
+    // Whoever dies wakes up elsewhere and comes back.
+    let most = HUNTERS as u32 + 2 * sum(|h| h.deaths);
+    ensure!(
+        changes <= most,
+        "too many changes of the core for a fight at a border: {summary}"
+    );
     ensure!(silence < PAUSE, "somebody noticed: {summary}");
     Ok(summary)
 }

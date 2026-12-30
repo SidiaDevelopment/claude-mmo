@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use engine::egui::{self, Align2, Color32, FontId, Painter, Pos2, Stroke};
 use engine::{Context, Vec3};
-use gamedata::areas::AreaGrid;
+use gamedata::areas::{AreaGrid, KEEP, KEEP_FIGHTING};
 use protocol::EntityId;
 
 use crate::game::World;
@@ -178,6 +178,13 @@ impl CoreView {
                         ),
                         None => "this map is not cut into areas".into(),
                     };
+                    let core = self.core.as_ref().map(|(area, _)| *area);
+                    let kept = grid
+                        .zip(core)
+                        .and_then(|(grid, core)| overlap(grid, core, own));
+                    if let Some(kept) = kept {
+                        ui.colored_label(color, egui::RichText::new(kept).size(17.0));
+                    }
                     let line = format!(
                         "{place}\n{} known, {copies} copies, {} handovers",
                         self.owners.len(),
@@ -187,6 +194,25 @@ impl CoreView {
                 });
             });
     }
+}
+
+/// What is to be said about somebody near a border, who is on this core.
+fn overlap(grid: &AreaGrid, core: u8, own: Vec3) -> Option<String> {
+    let (area, depth) = (grid.index_at(own.x, own.z), grid.depth_inside(own.x, own.z));
+    if area == core {
+        return (depth <= KEEP).then(|| "in the overlap zone, on the own side".into());
+    }
+    let deep = grid.distance_to(core, own.x, own.z);
+    let why = if deep <= KEEP {
+        "in the overlap zone"
+    } else if deep <= KEEP_FIGHTING {
+        "in a fight, or just handed over"
+    } else {
+        "about to be handed over"
+    };
+    Some(format!(
+        "kept by a{core}, {deep:.0} m inside a{area}: {why}"
+    ))
 }
 
 /// A piece of the line on one side of a border.
@@ -296,6 +322,17 @@ mod tests {
         // At the corner of the map, and outside of it.
         assert!(border_pieces(&grid(), Vec3::new(0.0, 0.0, 1536.0)).is_empty());
         assert!(border_pieces(&grid(), Vec3::new(-900.0, 0.0, 9000.0)).is_empty());
+    }
+
+    #[test]
+    fn it_says_who_keeps_the_player() {
+        let at = |x| overlap(&grid(), 0, Vec3::new(x, 0.0, 200.0));
+        assert_eq!(at(400.0), None);
+        assert!(at(500.0).unwrap().contains("own side"));
+        assert!(at(524.0)
+            .unwrap()
+            .starts_with("kept by a0, 12 m inside a1: in the overlap zone"));
+        assert!(at(552.0).unwrap().contains("in a fight"));
     }
 
     #[test]

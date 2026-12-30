@@ -140,12 +140,43 @@ impl MapState {
         }
     }
 
-    /// Whether this core simulates an entity, townspeople aside.
+    /// Whether this core simulates an entity.
     pub(super) fn owns(&self, id: EntityId) -> bool {
         self.players.contains_key(&id)
             || self.monsters.contains_key(&id)
             || self.drops.contains_key(&id)
             || self.fixtures.contains_key(&id)
+            || self.townsfolk.person(id).is_some()
+    }
+
+    /// An entity that was just taken out of ours belongs to another core now: a copy of it stays.
+    /// `spot`: where it was last shown, and its direction.
+    pub(in crate::sim) fn pass_on(
+        &mut self,
+        id: EntityId,
+        to: u8,
+        hop: u32,
+        spot: (Vec3, f32),
+        shape: Shape,
+        vital: Vital,
+    ) {
+        let (position, yaw) = spot;
+        // The copy gets an entry of its own.
+        self.grid.remove(id, position);
+        let ghost = Ghost {
+            area: to,
+            hop,
+            position,
+            yaw,
+            shape,
+            vital,
+            // Should it never arrive.
+            confirm_by: Some(self.tick.saturating_add(PATIENCE)),
+        };
+        self.put_ghost(id, ghost);
+        if let Some(area) = &mut self.area {
+            area.passed.insert(id, (to, hop));
+        }
     }
 
     fn move_ghost(&mut self, from: u8, id: EntityId, spot: Spot) {
@@ -235,7 +266,7 @@ impl MapState {
                 yours: *owner == viewer.character.id,
             },
             (Shape::Fixed(kind), _) => kind.clone(),
-            (Shape::Person(person), Vital::Doing(doing)) => EntityKind::Townsperson {
+            (Shape::Person(person), Vital::Person { doing, .. }) => EntityKind::Townsperson {
                 person: *person,
                 doing,
             },
@@ -259,6 +290,7 @@ impl MapState {
             vital: Vital::Monster {
                 hp: monster.hp,
                 returning: monster.is_returning(),
+                prey: monster.prey(),
             },
         });
         let drops = self.drops.iter().map(|(id, drop)| Own {
@@ -278,7 +310,10 @@ impl MapState {
             // Its height is worked out by whoever gets it.
             at: Vec3::new(x, 0.0, z),
             yaw,
-            vital: Vital::Doing(doing),
+            vital: Vital::Person {
+                doing,
+                hurried: self.townsfolk.is_in_a_hurry(id),
+            },
         });
         players
             .chain(monsters)
@@ -321,7 +356,7 @@ impl MapState {
             return Some((0, Shape::Fixed(fixture.kind.clone())));
         }
         let (person, _) = self.townsfolk.whereabouts(id)?;
-        Some((0, Shape::Person(person)))
+        Some((self.townsfolk.hop_of(id), Shape::Person(person)))
     }
 
     /// The packets of this tick, one for each core that can be reached.

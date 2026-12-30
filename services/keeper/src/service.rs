@@ -429,8 +429,11 @@ impl Keeper for KeeperService {
         };
         self.events.send(opened).await.map_err(gone)?;
         let events = self.events.clone();
+        // The desk alone keeps the line open: when it lets go, the core hears that it has ended.
+        let open = out.downgrade();
+        drop(out);
         tokio::spawn(async move {
-            relay(&events, &core, line, frames, out).await;
+            relay(&events, &core, line, frames, open).await;
             let _ = events.send(Event::Closed { core, line }).await;
         });
         Ok(Response::new(ReceiverStream::new(replies)))
@@ -451,9 +454,8 @@ async fn relay(
     core: &Arc<str>,
     line: u64,
     mut frames: Streaming<CoreFrame>,
-    out: mpsc::Sender<Result<KeeperFrame, Status>>,
+    out: mpsc::WeakSender<Result<KeeperFrame, Status>>,
 ) {
-    let out = out.downgrade();
     loop {
         let frame = tokio::select! {
             frame = frames.message() => frame,

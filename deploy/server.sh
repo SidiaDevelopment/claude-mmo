@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 umask 077
 
-GAME="gateway chat social core-1 core-2 world login"
+GAME="gateway chat social core-1 core-2 keeper world login"
 
 setting() { sed -n "s/^$1=//p" .env; }
 

@@ -147,8 +147,10 @@ pub struct Player {
     pub(super) hop: u32,
     /// Another core is about to own it; see [`super::border::crossing`].
     pub(super) crossing: bool,
-    /// It is not handed over before this tick.
+    /// A handover did not work: there is no other attempt before this tick.
     pub(super) stays_until: u32,
+    /// It has just come from another core and stays until this tick if it can.
+    pub(super) settles_until: u32,
     /// What it was told by the core that it came from.
     pub(super) heard: Option<Heard>,
 }
@@ -432,6 +434,7 @@ impl MapState {
                 hop: 0,
                 crossing: false,
                 stays_until: self.tick,
+                settles_until: self.tick,
                 heard: None,
             },
         );

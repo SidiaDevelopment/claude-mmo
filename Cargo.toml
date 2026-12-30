@@ -39,6 +39,7 @@ members = [
     "tools/maptool",
     "tools/worldgen",
     "tools/release",
+    "tools/keeperload",
 ]
 
 exclude = ["redteam"]

@@ -74,6 +74,17 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
 
+  # Has and writes everything that characters own. There must be one only.
+  keeper:
+    <<: *service
+    build: { context: "${BUILD_CONTEXT:-.}", dockerfile: docker/Dockerfile, target: keeper }
+    image: mmo/keeper:${IMAGE_TAG:-dev}
+    environment: *env
+    volumes:
+      - ${DATA_DIR:-./data}:/app/data:ro
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
   # Each core is its own container; CORE_MAPS decides which maps it hosts.
   core-1:
     <<: *service
@@ -88,6 +99,7 @@ services:
       CORE_ADVERTISE_URL: http://core-1:50053
       WORLD_GRPC_URL: http://world:50052
       SOCIAL_GRPC_URL: http://social:50055
+      KEEPER_GRPC_URL: http://keeper:50057
     volumes:
       - ${DATA_DIR:-./data}:/app/data:ro
     # Time for the core to save every character when asked to stop.
@@ -108,6 +120,7 @@ services:
       CORE_ADVERTISE_URL: http://core-2:50053
       WORLD_GRPC_URL: http://world:50052
       SOCIAL_GRPC_URL: http://social:50055
+      KEEPER_GRPC_URL: http://keeper:50057
     volumes:
       - ${DATA_DIR:-./data}:/app/data:ro
     stop_grace_period: 60s

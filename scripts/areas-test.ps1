@@ -4,8 +4,9 @@ The large map on nine real cores, apart from everything else: own ports (22xxx),
 run beside it and is not touched.
 
   scripts\areas-test.ps1 up      Build, create the database, start login, world, social, chat,
-                                 gateway and core-a0 to core-a8. Logs in logs\areas-test.
+                                 keeper, gateway and core-a0 to core-a8. Logs in logs\areas-test.
   scripts\areas-test.ps1 check   bots check borders: walking and fighting between the cores.
+                                 With -Name another check, for example trade.
   scripts\areas-test.ps1 down    Stop what `up` has started, and drop the database.
 
   -Release    Optimized programs (say it for up and for check).
@@ -14,7 +15,8 @@ A client can join in: mmo-client --login-url https://localhost:22443
 #>
 param(
     [Parameter(Mandatory = $true, Position = 0)][ValidateSet("up", "check", "down")][string]$Command,
-    [switch]$Release
+    [switch]$Release,
+    [string]$Name = "borders"
 )
 
 $ErrorActionPreference = "Stop"
@@ -76,7 +78,7 @@ function Start-Everything {
     $env:PUBLIC_GATEWAY_ADDR = "localhost:22433"
     $env:GATEWAY_QUIC_ADDR = "127.0.0.1:22433"
     $env:GATEWAY_GRPC_ADDR = "127.0.0.1:22054"
-    foreach ($service in @{ LOGIN = 22051; WORLD = 22052; SOCIAL = 22055; CHAT = 22056 }.GetEnumerator()) {
+    foreach ($service in @{ LOGIN = 22051; WORLD = 22052; SOCIAL = 22055; CHAT = 22056; KEEPER = 22057 }.GetEnumerator()) {
         Set-Item "env:$($service.Key)_GRPC_ADDR" "127.0.0.1:$($service.Value)"
         Set-Item "env:$($service.Key)_GRPC_URL" "http://127.0.0.1:$($service.Value)"
     }
@@ -95,7 +97,7 @@ function Start-Everything {
         # After each one, so that `down` finds them whatever happens next.
         ConvertTo-Json @($all) | Out-File $Started -Encoding utf8
     }
-    foreach ($name in "login", "world", "social", "chat") { & $start $name $name }
+    foreach ($name in "login", "world", "social", "chat", "keeper") { & $start $name $name }
     $env:CORE_MAPS = "world"
     foreach ($area in 0..8) {
         $env:CORE_ID = "core-a$area"
@@ -124,7 +126,7 @@ function Start-Everything {
 switch ($Command) {
     "up" {
         if (Test-Path $Started) { throw "it runs already, or was not stopped: scripts\areas-test.ps1 down" }
-        $options = @("build", "-p", "migrate", "-p", "login-service", "-p", "world-service", "-p", "core-service",
+        $options = @("build", "-p", "migrate", "-p", "login-service", "-p", "world-service", "-p", "keeper-service", "-p", "core-service",
             "-p", "social-service", "-p", "chat-service", "-p", "gateway-service", "-p", "bots")
         if ($Release) { $options += "--release" }
         cargo @options
@@ -139,7 +141,7 @@ switch ($Command) {
     "check" {
         if (-not (Test-Path $Started)) { throw "nothing runs: scripts\areas-test.ps1 up" }
         # The name ends in -test: bots only give things to players of a test backend.
-        & "$Programs\bots.exe" check borders --project areas-test --login-url $LoginUrl `
+        & "$Programs\bots.exe" check $Name --project areas-test --login-url $LoginUrl `
             --ca (Find-Beside "certs\ca.pem") --data (Join-Path $Root "data") --database-url $DatabaseUrl
         if ($LASTEXITCODE -ne 0) { throw "the check failed; logs in $Logs" }
     }

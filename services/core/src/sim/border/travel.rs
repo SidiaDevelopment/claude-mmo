@@ -1,20 +1,21 @@
 //! Everything that is known about a player, on its way to another core.
 //!
-//! What cannot travel is ended: a conversation, somebody who follows. What the keeper of items
-//! and gold was asked, or will be, travels, and so does a trade.
+//! Conversations go on, whoever follows the player comes along, and so does a trade. What the
+//! keeper of items and gold was asked, or will be, travels too.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
+use gamedata::areas::KEEP_AFTER_HANDOVER_SECS;
 use gamedata::ids::AreaId;
 use keeping::{Ask, ItemState};
-use protocol::{EntityId, ItemId, ItemRequest, ShopRequest, StoryId, Vec3};
+use protocol::{EntityId, ItemId, ItemRequest, ShopRequest, StoryId, Vec3, TICK_HZ};
 use rules::Item;
 use serde::{Deserialize, Serialize};
 use story::NodeId;
 use uuid::Uuid;
 
-use super::copies::PATIENCE;
-use super::{Ghost, Shape};
+use super::{Shape, Vital};
 use crate::sim::belongings::{Assets, Belongings, Kind, Request, Running};
 use crate::sim::combat::{BlastState, Fighter};
 use crate::sim::grid::GridEntry;
@@ -25,12 +26,16 @@ use crate::sim::offers::Offer;
 use crate::sim::outbox::Session;
 use crate::sim::stories::Recount;
 use crate::sim::story_state::{Order, StoryState};
+use crate::sim::talk::Conversation;
+use crate::sim::townsfolk::abroad::PersonState;
 use crate::sim::trade::{DealCopy, Ended};
 use crate::sim::wire;
 
 /// Ticks for which what somebody was told elsewhere is remembered. Longer than any packet is on
 /// its way.
 const REMEMBER: u32 = 40;
+/// Whoever has neither dealt nor received damage for so long, and is not chased, fights no more.
+const FIGHT_TICKS: u32 = 5 * TICK_HZ;
 
 /// Something that waits for its turn, or for the answer of the keeper.
 #[derive(Debug, Serialize, Deserialize)]
@@ -178,6 +183,9 @@ pub(in crate::sim) struct Traveller {
     areas: Vec<AreaId>,
     use_ready: u32,
     offers: Vec<Offer>,
+    talk: Option<Conversation>,
+    /// Who follows it.
+    followers: Vec<PersonState>,
     hints: Hints,
     portal_ready: u32,
     stats_changed: bool,
@@ -212,21 +220,50 @@ impl Heard {
     }
 }
 
+/// The players that monsters are after, ours or copies. Only looked up if somebody asks.
+#[derive(Default)]
+struct Pursued(Option<HashSet<EntityId>>);
+
+impl Pursued {
+    fn has(&mut self, map: &MapState, player: EntityId) -> bool {
+        let all = self.0.get_or_insert_with(|| {
+            let own = map.monsters.values().filter_map(|m| m.prey());
+            let copies = map.ghosts.values().filter_map(|g| match g.vital {
+                Vital::Monster { prey, .. } => prey,
+                _ => None,
+            });
+            own.chain(copies).collect()
+        });
+        all.contains(&player)
+    }
+}
+
 impl MapState {
-    /// Who has to be handed to another core, and which.
+    /// Who has to be handed to another core, and which. Nobody in the overlap zone, and nobody
+    /// who fights a little beyond it.
     pub(super) fn strays(&self) -> Vec<(EntityId, Uuid, u8)> {
         let Some(area) = &self.area else {
             return Vec::new();
         };
+        let mut pursued = Pursued::default();
         let strays = self.players.iter().filter_map(|(id, player)| {
-            let to = area.strayed_to(player.character.position)?;
+            let at = player.character.position;
+            let to = area.strayed_to(at)?;
             // Without a client nobody walks. Others have to be known to their gateway here
             // before it is sent on.
             let ready = !player.frozen
                 && player.session.as_ref().is_some_and(Session::is_linked)
                 && self.tick >= player.stays_until
                 && area.is_alive(to);
-            ready.then_some((*id, player.character.id, to))
+            if !ready {
+                return None;
+            }
+            let fought = player.fighter.fought_at;
+            let stays = !area.is_too_far(at)
+                && (self.tick < player.settles_until
+                    || fought.is_some_and(|at| self.tick.saturating_sub(at) < FIGHT_TICKS)
+                    || pursued.has(self, *id));
+            (!stays).then_some((*id, player.character.id, to))
         });
         strays.collect()
     }
@@ -238,9 +275,8 @@ impl MapState {
         to: u8,
         papers: Papers,
     ) -> Option<(Traveller, Option<Session>)> {
-        // What cannot travel.
-        self.end_talk(id, None);
-        self.lose_followers(id);
+        let followers = self.send_followers_off(id, to);
+        self.keep_listening(id);
 
         let vital = self.vital_of(self.player(id)?);
         let area = self.area.as_mut()?;
@@ -255,8 +291,6 @@ impl MapState {
         });
         let heard = heard.collect();
         let player = self.players.remove(&id)?;
-        // The copy gets an entry of its own.
-        self.grid.remove(id, player.character.position);
         let character = player.character;
         let hop = player.hop.saturating_add(1);
         let blasts = self.take_blasts(id);
@@ -288,28 +322,19 @@ impl MapState {
             areas: player.areas,
             use_ready: player.use_ready,
             offers: player.offers,
+            talk: player.talk,
+            followers,
             hints: player.hints,
             portal_ready: player.portal_ready,
             stats_changed: player.stats_changed,
             view: player.view,
         };
-        let ghost = Ghost {
-            area: to,
-            hop,
-            position: traveller.position,
-            yaw: traveller.yaw,
-            shape: Shape::Player {
-                character: traveller.character,
-                name: traveller.name.clone(),
-            },
-            vital,
-            // Should it never arrive.
-            confirm_by: Some(self.tick.saturating_add(PATIENCE)),
+        let shape = Shape::Player {
+            character: traveller.character,
+            name: traveller.name.clone(),
         };
-        self.put_ghost(id, ghost);
-        if let Some(area) = &mut self.area {
-            area.passed.insert(id, (to, hop));
-        }
+        let spot = (traveller.position, traveller.yaw);
+        self.pass_on(id, to, hop, spot, shape, vital);
         Some((traveller, player.session))
     }
 
@@ -348,7 +373,7 @@ impl MapState {
             ended: traveller.ended,
             frozen: false,
             logout: traveller.logout,
-            talk: None,
+            talk: traveller.talk,
             places: traveller.places,
             areas: traveller.areas,
             use_ready: traveller.use_ready,
@@ -362,6 +387,7 @@ impl MapState {
             hop: traveller.hop,
             crossing: false,
             stays_until: self.tick,
+            settles_until: self.tick + KEEP_AFTER_HANDOVER_SECS * TICK_HZ,
             heard: Some(Heard {
                 ticks: traveller.heard,
                 is_new: true,
@@ -382,6 +408,7 @@ impl MapState {
             None => self.grid.insert(entry),
         }
         self.players.insert(id, player);
+        self.receive_followers(id, traveller.followers);
         true
     }
 }

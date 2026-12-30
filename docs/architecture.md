@@ -894,9 +894,22 @@ runs whole maps as described above.
 * **Borders:** every core opens a line to every other one (`BorderLink` in
   `proto/core.proto`); world tells them the addresses. The simulation never
   waits for a line.
+* **Overlap zone:** a player keeps its core up to 20 m inside the next area, and
+  up to 60 m while it fights (it dealt or took damage within 5 s, or a monster
+  is after it); for 3 s after a handover there is no other unless it is farther
+  out than 60 m. The depths are in `gamedata::areas`. Copies reach the view
+  distance and 10 m farther than the 60 m, so whoever is kept sees everything.
 * **Crossing:** the old core asks world to move the ownership
   (`HandOverCharacter`, fenced by the epoch like every write), sends the state
   over the border and tells the gateway (`HandedOver`), which attaches the
   session to the new core. The client gets no `EnteredWorld`.
+* **What crosses with a player:** also its conversation, its quests and offers, and
+  whoever follows it. A person of the town who follows somebody is always on that
+  player's core (`sim/townsfolk/abroad.rs`); afterwards the core they live on gets
+  them back. It is told every second that they are still away, and after 5 s
+  without a word puts them back into their day. A talker on another core is
+  announced to the core of the one spoken to (`Message::Speaks`), so that they
+  stop. Offers to join a quest go to the cores of the party members nearby
+  (`Message::Offer`). Trades still end, and need both players on one core.
 * **Clock:** all cores count ticks from one moment, kept in `world_clock`.
 * **F6** in the client shows the borders and which core owns whom.

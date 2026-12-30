@@ -15,6 +15,7 @@ use collision::path::{NavGrid, PathFinder};
 use collision::CollisionWorld;
 use gamedata::{MapDef, People, TownsfolkConfig};
 use protocol::{EntityId, PersonId, Vec3, TICK_HZ};
+use serde::{Deserialize, Serialize};
 use story::{Escort, Event};
 
 use super::track::distance;
@@ -46,7 +47,7 @@ const BEHIND_THEM: usize = 32;
 /// Cells to look at for a way; enough for a whole town.
 const MAX_VISITED: usize = 32 * 1024;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub(super) struct Follow {
     pub leader: EntityId,
     /// Stands and waits until the player goes on.
@@ -214,12 +215,12 @@ impl Townsfolk {
         self.person(id)?.follows.map(|follow| follow.leader)
     }
 
-    fn leader_of_person(&self, id: PersonId) -> Option<EntityId> {
+    pub(super) fn leader_of_person(&self, id: PersonId) -> Option<EntityId> {
         let person = self.persons.iter().find(|p| p.id == id)?;
         person.follows.map(|follow| follow.leader)
     }
 
-    fn followers_of(&self, leader: EntityId) -> Vec<PersonId> {
+    pub(super) fn followers_of(&self, leader: EntityId) -> Vec<PersonId> {
         let follows = |p: &&Townsperson| p.follows.is_some_and(|f| f.leader == leader);
         self.persons.iter().filter(follows).map(|p| p.id).collect()
     }
@@ -252,39 +253,58 @@ impl MapState {
         wanted.retain(which);
         for escort in wanted {
             match self.townsfolk.leader_of_person(escort.who) {
-                None => self.let_follow(id, escort.who),
-                Some(leader) if leader == id => {}
-                Some(_) => {
-                    let text = self.ask_stories(id, |stories, view, dice| {
-                        stories
-                            .get(escort.story)?
-                            .busy_text(escort.stage, view, dice)
-                    });
-                    if let Some(text) = text.flatten().filter(|text| !text.is_empty()) {
-                        self.notice(id, &text);
+                None => {
+                    let player = self.player(id);
+                    let player = player.filter(|p| p.is_active() && p.session.is_some());
+                    let Some(at) = player.map(|p| p.character.position) else {
+                        return;
+                    };
+                    if self.townsfolk.is_here(escort.who) {
+                        self.let_follow(id, at, escort.who);
+                    } else {
+                        self.ask_for_person(id, escort.who);
                     }
                 }
+                Some(leader) if leader == id => {}
+                Some(_) => self.say_busy(id, &escort),
             }
         }
     }
 
-    fn let_follow(&mut self, id: EntityId, person: PersonId) {
+    fn say_busy(&self, id: EntityId, escort: &Escort) {
+        let text = self.ask_stories(id, |stories, view, dice| {
+            stories
+                .get(escort.story)?
+                .busy_text(escort.stage, view, dice)
+        });
+        if let Some(text) = text.flatten().filter(|text| !text.is_empty()) {
+            self.notice(id, &text);
+        }
+    }
+
+    /// The core that has somebody says that they are with somebody else.
+    pub(in crate::sim) fn person_is_busy(&mut self, id: EntityId, person: PersonId) {
+        for escort in self.wanted_escorts(id) {
+            if escort.who == person {
+                self.say_busy(id, &escort);
+            }
+        }
+    }
+
+    /// Lets somebody of ours follow a player, if they are near. `at`: where that is; another
+    /// core may own it.
+    pub(super) fn let_follow(&mut self, id: EntityId, at: Vec3, person: PersonId) -> bool {
         let data = self.data.clone();
-        let player = self.player(id);
-        let Some(player) = player.filter(|p| p.is_active() && p.session.is_some()) else {
-            return;
-        };
-        let at = player.character.position;
         let to = [at.x, at.z];
         let Some(people) = data.people.get(self.def.id) else {
-            return;
+            return false;
         };
         let persons = self.townsfolk.persons.iter_mut().zip(&people.persons);
         let found = persons
             .filter(|(one, _)| one.id == person && one.entity.is_some())
             .find(|(one, _)| distance(one.position, to) <= BEGINS_WITHIN);
         let Some((one, person)) = found else {
-            return;
+            return false;
         };
         let ways = Ways {
             people,
@@ -299,9 +319,13 @@ impl MapState {
             .way(people, &self.collision, from, to);
         // Behind a counter there may be no way for the grid: straight on, then.
         one.follow(&ways, id, line.unwrap_or_else(|| vec![from, to]));
+        true
     }
 
-    fn send_home(&mut self, person: PersonId) {
+    pub(super) fn send_home(&mut self, person: PersonId) {
+        if let Some(home) = self.foreign_home_of(person) {
+            return self.give_back(person, home);
+        }
         let data = self.data.clone();
         let Some(people) = data.people.get(self.def.id) else {
             return;
@@ -338,6 +362,11 @@ impl MapState {
 
     fn lose(&mut self, id: EntityId, person: PersonId) {
         self.send_home(person);
+        self.escort_is_lost(id, person);
+    }
+
+    /// What becomes of the quests of a player who has lost somebody.
+    pub(super) fn escort_is_lost(&mut self, id: EntityId, person: PersonId) {
         let mut wanted = self.wanted_escorts(id);
         wanted.retain(|escort| escort.who == person);
         let data = self.data.clone();
@@ -354,6 +383,7 @@ impl MapState {
 
     /// Finds those who have arrived with their player, or lost them.
     pub(in crate::sim) fn check_escorts(&mut self) {
+        self.report_guests();
         if !self.tick.is_multiple_of(CHECK_INTERVAL) {
             return;
         }

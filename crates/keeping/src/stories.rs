@@ -136,10 +136,7 @@ pub async fn write(
     Ok(())
 }
 
-pub async fn select(
-    tx: &mut PgConnection,
-    character: Uuid,
-) -> Result<StoredStories, sqlx::Error> {
+pub async fn select(tx: &mut PgConnection, character: Uuid) -> Result<StoredStories, sqlx::Error> {
     let quests = sqlx::query(
         "SELECT story_id, phase, stage, counts, deadline FROM character_quests
          WHERE character_id = $1 ORDER BY story_id",

@@ -2,7 +2,8 @@
 
 What a border between two areas is made of is said in
 `services/core/src/sim/border/mod.rs` (copies, fights) and
-`crossing.rs` (how a player changes cores).
+`crossing.rs` (how a player changes cores). When one does: the overlap zone, whose depths are in
+`crates/gamedata/src/areas.rs`.
 
 ## Problems
 
@@ -43,7 +44,7 @@ seconds of its own.
 
 A player plays on at the old core until world has written the new owner,
 and nothing it has is written meanwhile (`Step::Draining`). Do not turn this
-round to save the few ticks: copies reach 20 m beyond the view, so nobody
+round to save the few ticks: copies reach 10 m beyond the view of whoever is farthest out, so nobody
 sees them, and both cores could write otherwise.
 
 ### A new thing about a player has to travel
@@ -51,6 +52,26 @@ sees them, and both cores could write otherwise.
 `Traveller` in `travel.rs` lists what is handed over. A new field of
 `Player` or `Character` does not compile in `take_in` until it is set there:
 decide whether it travels or ends, and do not just give it a default.
+
+### People and stories on several cores
+
+`town_world` in `tests/borders.rs` puts chosen people of the real town, with the real stories,
+on the empty test map. Which core somebody lives on follows from the spot of their day, so
+moving the spot moves them to another core. `Realm::enter` puts a player on the core of its
+place: to have one that is kept beyond the border, let it walk there.
+
+### A test needs a hand-over
+
+It comes 20 m behind the line and not in a fight: a wolf near the way (it notices at 9 m) keeps
+the player with its old core for 5 s after the last hit. Loops of the kind `while owner == 0 { run }`
+hang if the player dies on the way (`Realm::enter` gives 100 health, whatever `max_hp` says):
+lower `attack` of the monster.
+
+### What deep copies cost
+
+Only what moves costs bytes after it has appeared, and monsters without prey stand still.
+`what_a_deep_crowded_border_costs` measures the worst case: 50 players and 240 monsters spread
+as deep as copies reach.
 
 ### Never ask which area the town is in
 
@@ -61,9 +82,14 @@ map and is handed over if that is elsewhere, however far.
 
 `bots check borders` logs bots in through a real gateway, walks one over a
 border under the eyes of another and lets six fight at camps that lie on both
-sides of one. `scripts\areas-test.ps1 up`, `check` and `down` do all of it beside the
+sides of one. It expects no change of the core within the overlap zone. `scripts\areas-test.ps1 up`, `check` and `down` do all of it beside the
 development backend, with ports (22xxx) and a database of their own. Build
 nothing else during `check`: it measures pauses.
+`down` before building again: the running cores lock `core.exe` ("Access is denied").
+A bot that "did not get from A to B" is often dead: `world` has 398 camps, some around every
+place where four areas meet, and a newcomer has 100 health. The message says so.
+Once a hunter "was told of 111 gold and has 125": the check read the database before the messages
+that had just come in. It now compares for up to 8 s. If it still says so, it is a real loss.
 The bots only notice a pause while somebody reads their messages: `idle` a bot
 before its `longest_silence` is reset, or the time you were busy with another
 one is counted.

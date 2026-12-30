@@ -1,0 +1,25 @@
+[package]
+name = "keeperload"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+svc-common.workspace = true
+rpc.workspace = true
+protocol.workspace = true
+gamedata.workspace = true
+keeping.workspace = true
+rules.workspace = true
+tokio.workspace = true
+tokio-stream = "0.1"
+tonic.workspace = true
+sqlx.workspace = true
+uuid.workspace = true
+anyhow.workspace = true
+clap = { version = "4", features = ["derive"] }
+fastrand = "2"
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }

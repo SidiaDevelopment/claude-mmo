@@ -2,7 +2,8 @@
 //!
 //! A core simulates what it owns. Of what others own close to it, it has *copies* ([`copies`]):
 //! players see them like anything else, monsters go for them, and what is done to one is sent
-//! to its owner ([`fights`]). A player who walks into another area plays on here until the
+//! to its owner ([`fights`]). A player who walks into another area is kept while it is close to
+//! the border, and farther in while it fights ([`travel::Pursued`]); then it plays on here until the
 //! database says that it belongs to the other core ([`crossing`]); then that gets everything
 //! that is known about it ([`travel`]) and goes on with the next tick.
 //!
@@ -16,7 +17,7 @@ pub(super) mod travel;
 
 use std::collections::{HashMap, VecDeque};
 
-use gamedata::areas::AreaGrid;
+use gamedata::areas::{AreaGrid, KEEP, KEEP_FIGHTING};
 use protocol::{
     ActionError, ActivityId, EntityId, EntityKind, GameEvent, GameRequest, ItemId, MonsterId,
     MoveInput, PersonId, SkillId, Vec3, TICK_HZ,
@@ -24,17 +25,18 @@ use protocol::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::offers::Offer;
+use super::talk::{Listener, Told};
+use super::townsfolk::abroad::PersonState;
 use super::view::{Audience, Broadcast};
 use travel::Traveller;
 
-/// Beyond the view distance: a player may be some metres inside of the next area before it is
-/// handed over, and what comes into view has to be here before it does.
-const MARGIN: f32 = 20.0;
+/// What a core knows of its neighbours reaches so far beyond the view of the player that is
+/// farthest outside: that one walks on while it is being handed over, and what comes into view has
+/// to be here before it does.
+const MARGIN: f32 = 10.0;
 /// What has a copy keeps it until it is so much farther away.
 const LET_GO: f32 = 3.0;
-/// A player this far outside of its area is handed over. Not at the line itself: whoever walks
-/// along it would go back and forth.
-pub(super) const OUTSIDE: f32 = 2.0;
 /// A core that is silent for so long is taken for dead and its copies vanish.
 const SILENCE: u32 = 2 * TICK_HZ;
 /// How long events are kept for players who arrive.
@@ -64,8 +66,14 @@ pub(super) enum Vital {
     Monster {
         hp: u32,
         returning: bool,
+        /// Whom it is after.
+        prey: Option<EntityId>,
     },
-    Doing(ActivityId),
+    Person {
+        doing: ActivityId,
+        /// They were kept for so long that they do not listen to anybody.
+        hurried: bool,
+    },
     Still,
 }
 
@@ -159,6 +167,37 @@ pub(super) enum Message {
     },
     /// The receiver owns this character now, in the database already.
     Handover(Box<Traveller>),
+    /// A player speaks to somebody of the receiver, who listens. With whom, and when the player
+    /// last said something; None: not any more.
+    Speaks {
+        player: EntityId,
+        talk: Option<(EntityId, u32)>,
+    },
+    /// A quest of a player needs somebody of the receiver to follow it.
+    WantPerson {
+        player: EntityId,
+        person: PersonId,
+    },
+    PersonBusy {
+        player: EntityId,
+        person: PersonId,
+    },
+    /// The sender does not have them any more.
+    Person(Box<PersonState>),
+    /// Somebody who lives on the receiver is on the sender.
+    PersonHere {
+        person: PersonId,
+    },
+    /// And the answer if they cannot be: the receiver has them itself.
+    PersonGone {
+        person: PersonId,
+    },
+    /// Somebody has begun a quest that a member of its party can join.
+    Offer {
+        character: Uuid,
+        offer: Offer,
+        from: String,
+    },
     /// From a client whose gateway did not know yet.
     Client {
         character: Uuid,
@@ -205,6 +244,11 @@ impl Ghost {
             Shape::Person(person) => Some(person),
             _ => None,
         }
+    }
+
+    /// See [`Vital::Person`].
+    pub fn is_hurried(&self) -> bool {
+        matches!(self.vital, Vital::Person { hurried: true, .. })
     }
 
     pub fn fixture(&self) -> Option<(&EntityKind, Vec3)> {
@@ -266,6 +310,10 @@ pub(super) struct Area {
     passed: HashMap<EntityId, (u8, u32)>,
     /// Drops of others that a player has asked for.
     wanted: HashMap<EntityId, Wanted>,
+    /// What other cores were told about players of ours who speak to somebody of theirs.
+    pub spoken_to: HashMap<EntityId, Told>,
+    /// Players of other cores who speak to somebody of ours.
+    pub listeners: HashMap<EntityId, Listener>,
 }
 
 impl Area {
@@ -278,11 +326,13 @@ impl Area {
             grid,
             index,
             boot: fastrand::u32(..),
-            reach: view_distance + MARGIN,
+            reach: KEEP_FIGHTING + view_distance + MARGIN,
             neighbours: neighbours.collect(),
             recent: VecDeque::new(),
             passed: HashMap::new(),
             wanted: HashMap::new(),
+            spoken_to: HashMap::new(),
+            listeners: HashMap::new(),
         }
     }
 
@@ -296,16 +346,19 @@ impl Area {
         self.grid.index_at(x, z) == self.index
     }
 
-    /// The area that a player at this place has to be handed to.
+    /// The area that a player at this place can be handed to: the one it is in, once it has
+    /// left the overlap zone.
     pub fn strayed_to(&self, at: Vec3) -> Option<u8> {
-        (self.distance_to(self.index, at) > OUTSIDE).then(|| self.grid.index_at(at.x, at.z))
+        (self.distance_to(self.index, at) > KEEP).then(|| self.grid.index_at(at.x, at.z))
     }
 
-    /// From a place to the nearest ground of an area.
+    /// Whether a player is so far outside that it cannot be kept, whatever it does.
+    pub fn is_too_far(&self, at: Vec3) -> bool {
+        self.distance_to(self.index, at) > KEEP_FIGHTING
+    }
+
     fn distance_to(&self, area: u8, at: Vec3) -> f32 {
-        let (min, max) = self.grid.rect(area);
-        let beyond = |v: f32, min: f32, max: f32| (min - v).max(v - max).max(0.0);
-        beyond(at.x, min[0], max[0]).hypot(beyond(at.z, min[1], max[1]))
+        self.grid.distance_to(area, at.x, at.z)
     }
 
     pub fn is_alive(&self, area: u8) -> bool {

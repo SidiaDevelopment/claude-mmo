@@ -51,6 +51,13 @@ through a PowerShell pipe either (`docker save | ssh`): write a file and `scp`.
 **Cause:** they are two programs; only that of Windows asks its SSH agent for keys.
 **Fix:** `/c/Windows/System32/OpenSSH/ssh.exe`.
 
+### A script stops at the first line that cargo prints
+
+`.\scripts\x.ps1 *> log` in Windows PowerShell 5.1 turns what a program writes to stderr into
+errors, and with `$ErrorActionPreference = "Stop"` the first "Compiling ..." ends the script
+(`NativeCommandError`). Redirect outside: from Git Bash
+`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/x.ps1 up > log 2>&1`.
+
 ## Tips
 
 ### Many edits at once

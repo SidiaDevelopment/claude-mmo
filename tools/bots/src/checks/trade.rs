@@ -196,6 +196,18 @@ impl Pair {
         audit::holdings(&self.pool, [self.a.character_id()?, self.b.character_id()?]).await
     }
 
+    async fn owners(&self) -> Result<[Option<String>; 2]> {
+        let mut owners = [None, None];
+        for (bot, owner) in [&self.a, &self.b].into_iter().zip(&mut owners) {
+            let query = sqlx::query_scalar("SELECT owner_core FROM characters WHERE id = $1");
+            *owner = query
+                .bind(bot.character_id()?)
+                .fetch_one(&self.pool)
+                .await?;
+        }
+        Ok(owners)
+    }
+
     /// Opens a trade in which both offer things and gold.
     async fn agree(&mut self) -> Result<[Offer; 2]> {
         pair::open(&mut self.a, &mut self.b).await?;
@@ -302,6 +314,70 @@ async fn happy(both: &mut Pair) -> Result<()> {
         from_a.units, from_a.gold, from_b.units, from_b.gold
     );
     Ok(())
+}
+
+// ----------------------------------------------------------- over a border
+
+/// Two players on different cores trade, and once more while both walk over the border and are
+/// handed over. Part of `bots check borders`.
+pub(super) async fn over_a_border(
+    backend: &'static Backend,
+    map: &'static str,
+    [here, there, beyond]: [Vec3; 3],
+) -> Result<String> {
+    let a = Seed {
+        items: &GOODS_A,
+        gold: 500,
+        place: Some((map, here)),
+    };
+    let b = Seed {
+        items: &GOODS_B,
+        gold: 300,
+        place: Some((map, there)),
+    };
+    let mut both = Pair {
+        a: newcomer_with(backend, a).await?,
+        b: newcomer_with(backend, b).await?,
+        pool: backend.database()?,
+    };
+    let first = both.owners().await?;
+    ensure!(first[0] != first[1], "both are on {first:?}");
+    happy(&mut both)
+        .await
+        .context("a trade between two cores")?;
+
+    let (before, seen) = (both.stored().await?, both.endings());
+    let offers = both.agree().await?;
+    pair::confirm_first(&mut both.a, &mut both.b).await?;
+    // One walks a little behind the other.
+    let behind = Vec3 {
+        x: beyond.x - 1.5,
+        ..beyond
+    };
+    tokio::try_join!(both.a.go_to(behind, 0.5), both.b.go_to(beyond, 0.5))?;
+    tokio::try_join!(
+        both.a.idle(Duration::from_secs(1)),
+        both.b.idle(Duration::from_secs(1))
+    )?;
+    let last = both.owners().await?;
+    ensure!(
+        last[0] != first[0] && last[0] == last[1],
+        "from {first:?} to {last:?}"
+    );
+    ensure!(both.endings() == seen, "the trade ended on the way");
+    pair::confirm(&mut both.b)?;
+    both.ensure_closed(seen, [TradeClosed::Completed; 2])
+        .await?;
+    both.ensure_state(&before, Some(&offers)).await?;
+    both.ensure_told().await?;
+    both.a.disconnect().await;
+    both.b.disconnect().await;
+    let summary = format!(
+        "a trade between {first:?}, and one that went on while they walked to {:?}",
+        last[0]
+    );
+    println!("{summary}");
+    Ok(summary)
 }
 
 // ----------------------------------------------------------------- endings

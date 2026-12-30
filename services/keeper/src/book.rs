@@ -343,12 +343,13 @@ impl Book {
             // It would be the same for each of them. What writes nothing is still possible.
             Err(WriteError::Unavailable(error)) => {
                 tracing::warn!(requests = writes, %error, "nothing can be written");
-                for (said, writes) in said.into_iter().rev() {
-                    if writes {
-                        self.settle(&said, Err(Refusal::Failed));
-                    } else {
-                        self.singly.push_front(said);
-                    }
+                let (failed, possible): (Vec<_>, Vec<_>) =
+                    said.into_iter().partition(|(_, writes)| *writes);
+                for (said, _) in &failed {
+                    self.settle(said, Err(Refusal::Failed));
+                }
+                for (said, _) in possible.into_iter().rev() {
+                    self.singly.push_front(said);
                 }
                 self.fail_trades(made.swaps);
             }

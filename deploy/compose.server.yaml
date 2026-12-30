@@ -12,6 +12,7 @@ services:
   migrate: *logs
   login: *logs
   world: *logs
+  keeper: *logs
   core-1: *logs
   core-2: *logs
   social: *logs
