@@ -61,10 +61,17 @@ map and is handed over if that is elsewhere, however far.
 
 `bots check borders` logs bots in through a real gateway, walks one over a
 border under the eyes of another and lets six fight at camps that lie on both
-sides of one. It needs all services with nine cores (`CORE_AREA` 0 to 8) and a
-map `world`. It gives its bots things, so it refuses the development backend:
-start the services on ports and with a database of your own and say so with
-`--project <name>-test --login-url .. --database-url .. --ca .. --data ..`.
+sides of one. `scripts\areas-test.ps1 up`, `check` and `down` do all of it beside the
+development backend, with ports (22xxx) and a database of their own. Build
+nothing else during `check`: it measures pauses.
 The bots only notice a pause while somebody reads their messages: `idle` a bot
 before its `longest_silence` is reset, or the time you were busy with another
 one is counted.
+
+### See a border with the real client
+
+While `areas-test.ps1 up` runs: `mmo-client --script client/scripts/areas.mmo
+--login-url https://localhost:22443 --ca <main checkout>/certs/ca.pem`. It
+walks from the town gate over z = 1024 with F6 on and takes three pictures.
+The first start of a client in a new worktree takes some minutes before its
+script begins, since it imports all pictures; after that the walk takes 83 s.

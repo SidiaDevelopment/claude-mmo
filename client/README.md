@@ -503,6 +503,7 @@ step runs; for moments closer together, play the effect again (`vfx stop`, then
 | `talk.mmo` | open the shop by talking to the merchant, get a quest from the baker |
 | `showcase.mmo` | every window, offline (see above) |
 | `hot-reload.mmo` | files of the assets change while the client runs: the ground, the texture of the player, a broken file, `import.json`; offline, on a copy of the assets (see the file), with `--watch`; pictures in `screenshots/hot-reload/` |
+| `areas.mmo` | from the town over the border of two cores with the view of the cores (F6), on the backend of `scripts\areas-test.ps1`; pictures in `screenshots/areas/` |
 | `maps.mmo` | town, portal, meadow and back, offline, with a picture and what the graphics card holds on each map; pictures in `screenshots/maps/` |
 | `stories.mmo` | conversations, quest log, tracker, news and hints, offline; pictures in `screenshots/stories/` of the client, or in `--var dir=FOLDER` |
 | `stories-world.mmo` | marks, the party's offer, an area, an object with a time limit, somebody who follows, offline; pictures as above |
