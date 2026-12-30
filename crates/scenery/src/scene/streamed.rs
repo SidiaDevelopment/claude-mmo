@@ -1321,3 +1321,85 @@ impl Now {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing;
+
+    #[test]
+    fn pieces_and_places() {
+        assert_eq!(piece_at(Vec2::new(-0.5, 40.0)), (-1, 1));
+        assert_eq!(corner_of((-1, 1)), Vec2::new(-40.0, 40.0));
+        assert_eq!(distance((0, 0), Vec2::new(20.0, 5.0)), 0.0);
+        assert_eq!(distance((1, 0), Vec2::new(10.0, 5.0)), 30.0);
+        let all: Vec<At> = between(Vec2::new(-1.0, 1.0), Vec2::new(41.0, 2.0)).collect();
+        assert_eq!(all, [(-1, 0), (0, 0), (1, 0)]);
+    }
+
+    #[test]
+    fn the_ground_does_not_go_to_and_fro_between_levels() {
+        assert_eq!(level_for(FINE - 1.0, None), 0);
+        assert_eq!(level_for(FINE + 1.0, None), 1);
+        assert_eq!(level_for(FINE + 1.0, Some(0)), 0, "what is there is kept");
+        assert_eq!(level_for(FINE + KEPT_FINE + 1.0, Some(0)), 1);
+        assert_eq!(level_for(FINE - 1.0, Some(1)), 0);
+        assert_eq!(level_for(MIDDLE + 1.0, Some(1)), 1);
+        assert_eq!(level_for(MIDDLE + 1.0, Some(2)), 2);
+    }
+
+    #[test]
+    fn a_piece_behind_the_camera_is_not_seen() {
+        let camera = Camera::look_at(Vec3::new(20.0, 5.0, 20.0), Vec3::new(20.0, 5.0, -100.0));
+        let piece = Piece::default();
+        assert!(is_seen(&camera, 1.8, (0, -4), &piece));
+        assert!(is_seen(&camera, 1.8, (0, 0), &piece), "the one it is in");
+        assert!(!is_seen(&camera, 1.8, (0, 4), &piece));
+        assert!(!is_seen(&camera, 1.8, (6, 0), &piece));
+    }
+
+    /// The sorted map, and what the shore would draw: nothing.
+    fn source(map: &MapDef, before: Option<&Source>) -> Source {
+        Source::new(map, Arc::new(Layout::of(map)), &|_| false, before)
+    }
+
+    #[test]
+    fn each_thing_is_on_one_piece_and_a_moved_one_changes_two() {
+        let data = testing::data();
+        let mut map = data.maps["meadow"].clone();
+        let before = source(&map, None);
+        let count: usize = before.things.values().map(Vec::len).sum();
+        assert_eq!(count, map.scene.things.len());
+
+        let again = source(&map, Some(&before));
+        assert_eq!(before.digests, again.digests);
+
+        let scene = Arc::make_mut(&mut map.scene);
+        let from = piece_at(things::stands_at(&scene.things[0]));
+        scene.things[0].at[0] += SIDE;
+        let to = (from.0 + 1, from.1);
+        let after = source(&map, Some(&before));
+        let differ = |at: &At| before.digests.get(at) != after.digests.get(at);
+        let all: HashSet<At> = before.digests.keys().chain(after.digests.keys()).copied().collect();
+        let differ: HashSet<At> = all.into_iter().filter(differ).collect();
+        assert_eq!(differ, HashSet::from([from, to]));
+    }
+
+    #[test]
+    fn a_piece_beyond_the_border_is_the_same_each_time() {
+        let data = testing::data();
+        let map = &data.maps["meadow"];
+        let source = source(map, None);
+        let at = piece_at(Vec2::from(map.min) - 30.0);
+        let trees = |at| {
+            let (trees, rocks) = beyond_the_border(&source, at);
+            let all = trees.into_iter().chain(rocks);
+            all.map(|tree| tree.transform).collect::<Vec<_>>()
+        };
+        assert!(!trees(at).is_empty());
+        assert_eq!(trees(at), trees(at));
+        assert_ne!(trees(at), trees((at.0 - 1, at.1)));
+        let middle = (Vec2::from(map.min) + Vec2::from(map.max)) * 0.5;
+        assert!(trees(piece_at(middle)).is_empty(), "nothing by rules on the map");
+    }
+}

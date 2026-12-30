@@ -285,9 +285,10 @@ mod tests {
 
     #[test]
     fn an_area_and_an_object_to_use() {
-        let camp = on_stage("meadow", MEN, 59, &[0]).goals();
+        // The large map has a copy of the camp, and is the one that is played.
+        let camp = on_stage("world", MEN, 59, &[0]).goals();
         assert_eq!((camp.len(), camp[0].place.areas().len()), (1, 1));
-        let mut fire = on_stage("meadow", MEN, 61, &[0]);
+        let mut fire = on_stage("world", MEN, 61, &[0]);
         let goals = fire.goals();
         assert!(matches!(
             goals[..],
@@ -296,8 +297,7 @@ mod tests {
                 ..
             }]
         ));
-        let object = &shared().maps["meadow"].object[0];
-        let objects: Vec<ObjectId> = vec![object.id];
+        let objects: Vec<ObjectId> = vec![shared().maps["meadow"].object[0].id];
         fire.on_event(GameEvent::Useful { objects }, 0.0);
         assert!(fire.goals().is_empty(), "the server says it");
     }
@@ -331,7 +331,7 @@ mod tests {
 
     #[test]
     fn every_stage_of_every_quest_leads_somewhere() {
-        let mut w = world_on("town");
+        let mut w = world_on("world");
         for story in shared().stories.iter() {
             for (node, stage) in story.stages() {
                 w.quests.clear();

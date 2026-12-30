@@ -1,4 +1,5 @@
-//! The real maps, for tests.
+//! The real maps, for tests: only the small ones. Most tests build what they look at as a
+//! whole, which takes minutes for a large map, and nobody does that with one.
 
 use std::path::{Path, PathBuf};
 
@@ -8,7 +9,9 @@ use crate::coast::Coast;
 
 pub fn data() -> GameData {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-    GameData::load(dir).expect("data/ must load")
+    let mut data = GameData::load(dir).expect("data/ must load");
+    data.maps.retain(|map| !crate::is_large(map));
+    data
 }
 
 /// With the maps as they are planned: without what lies beyond a coast.

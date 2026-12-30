@@ -515,7 +515,9 @@ mod tests {
     use protocol::{ItemLocation, ShopRequest, TradeClosed, TradeEvent, TradeRequest};
 
     fn server() -> FakeServer {
-        let mut server = FakeServer::new(Arc::new(data())).unwrap();
+        let mut data = data();
+        data.game.world.start_map = data.maps["town"].id;
+        let mut server = FakeServer::new(Arc::new(data)).unwrap();
         server.send(&ClientMsg::EnterWorld {
             character_id: Uuid::from_u128(1),
         });
