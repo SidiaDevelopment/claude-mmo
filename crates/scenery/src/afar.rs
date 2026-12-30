@@ -20,6 +20,10 @@ use crate::scene::Scenery;
 /// Metres between two vertices on the map, and where nobody gets to.
 const STEP: f32 = 2.5;
 const STEP_BEYOND: f32 = 20.0;
+/// What the land around the map fades into, so that it has no edge: about the sky behind it.
+const HAZE: Vec3 = Vec3::new(217.0, 233.0, 240.0);
+/// So many metres from the map that begins and is done.
+const FADES: (f32, f32) = (90.0, BEYOND - 40.0);
 /// How deep the edges hang down.
 const HEM: f32 = 4.0;
 /// So many squares along x and z are drawn at once where nothing is built.
@@ -163,6 +167,14 @@ fn make(uploads: &Uploads, map: &MapDef, all: &[At]) -> Made {
     }
 }
 
+/// How much of the land is lost in the haze there, from 0 on the map to 1.
+fn hazy(map: &MapDef, at: Vec2) -> f32 {
+    let nearest = at.clamp(map.min.into(), map.max.into());
+    let part = (at.distance(nearest) - FADES.0) / (FADES.1 - FADES.0);
+    let part = part.clamp(0.0, 1.0);
+    part * part * (3.0 - 2.0 * part)
+}
+
 fn square(
     map: &MapDef,
     layout: &Layout,
@@ -185,8 +197,9 @@ fn square(
         for ix in 0..=columns {
             let off = Vec2::new(ix as f32, iz as f32) * step;
             let at = corner + off.min(Vec2::new(SIDE, deep));
-            let [r, g, b] = drawing.color(at, step, marks).map(|c| c / 255.0);
-            let color = Color::srgb(r, g, b);
+            let color = Vec3::from(drawing.color(at, step, marks));
+            let [r, g, b] = color.lerp(HAZE, hazy(map, at)).to_array();
+            let color = Color::srgb(r / 255.0, g / 255.0, b / 255.0);
             let mut vertex = Vertex {
                 position: [at.x, 0.0, at.y],
                 normal: Vec3::Y.to_array(),
