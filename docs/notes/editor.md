@@ -89,11 +89,17 @@ in the next. Painting takes about 14 ms a picture and shaping 17 ms.
 painting took 130 ms and one of shaping 270 ms, without the scene.
 **Fix:** the ground of a document (`Pictures`) is a base and tiles of 64 x 64 that are
 copied when they are written to, so a snapshot costs nothing and a change is found by
-pointers. Undo keeps only the things that differ. `Stage` still needs the ground as whole
-pictures for the scenery: `Sheets` makes the copies on a thread when a brush is taken in
-hand and then only writes the touched rectangle. A copy is about 100 MB: up to seven with a
-brush in hand, one spare otherwise (grass gives way to a thing that is placed, so that
-writes into the ground as well).
+pointers. Undo keeps only the things that differ. The scenery gets the ground as whole
+pictures (`Flat`), whose rows lie in strips of 16 (`gamedata::Strips`): a copy shares them,
+and a brush copies only the strips that it writes into. Before that whole copies of 115 MB
+were kept ready, up to six with a brush in hand.
+
+### How much memory the editor takes
+
+`PrivateMemorySize64` of the process every 1.5 s during a `--map-script` that takes a brush,
+strokes and puts it away. RTX 4070, 2560 x 1440: the small town 1.6 GB (most of it is the
+graphics card's), `world` 1.95 GB, with a brush 1.98 GB (2.7 GB before the strips). Reading a
+map or importing assets for the first time takes more for a moment.
 
 ### The scenery of a large map in the editor
 
@@ -101,8 +107,6 @@ writes into the ground as well).
   crew sorts it (about 10 ms for 1536 m) and says which pieces differ; only the newest state
   counts. So nothing is visible at once, and `is_catching_up` says whether that goes on:
   `Stage::show` gives no further state meanwhile, or a brush would never see its result.
-* Orders on their way hold the map. A flat copy of the ground that somebody holds cannot be
-  written into, which shows as `sheets 35` in the slow frames: then `Sheets` had no spare one.
 * Freeing an old state of the map takes milliseconds: give it to a thread.
 * Pieces are built up to 440 m from the camera. What asks the scenery for things (`first_on`,
   `boxes`, `balls`) gets nothing beyond that; `Stage` then goes by the boxes of components.

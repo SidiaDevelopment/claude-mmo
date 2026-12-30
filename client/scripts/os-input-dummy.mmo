@@ -1,7 +1,9 @@
-# Stands at 0 6 for os-input.mmo.
+# Stands at 0 6 of the town for os-input.mmo.
 set me OsDummy
 login ${me} ${me}-password
 character ${me}
 enter
+# The places are those of the town, which stands here on the large map.
+origin 140 1464
 walk_to 0 6
 wait 45

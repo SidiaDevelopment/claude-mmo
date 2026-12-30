@@ -1,0 +1,53 @@
+# How long the large map takes to draw, and how evenly it goes while it is streamed: places
+# to stand at, then a flight from the town over the four corners to the far side.
+#   mmo-client --showcase --size 2560x1440 --script client/scripts/measure-world.mmo
+overall_timeout 900
+timeout 200
+login showcase showcase1
+character Mira
+enter
+expect map world
+panel none
+stand_still_at off
+time hour 10
+wait 5
+measure town 6
+cue story_go world 146 1322
+cue calm
+wait 5
+cue calm
+measure gate 6
+cue story_go world 262 1012
+cue calm
+wait 5
+cue calm
+measure inn 6
+cue story_go world 700 820
+cue calm
+wait 5
+cue calm
+measure village 6
+cue story_go world 1000 1000
+cue calm
+wait 5
+cue calm
+measure fort 6
+cue story_go world 1250 420
+cue calm
+wait 5
+cue calm
+measure forest 6
+
+# --- A flight, 25 m a second
+cue story_go world 146 1322
+wait 4
+pose 0.0 146 35.1 1300 190 20.0 1260 60
+pose 8.3 300 30.8 1160 351 10.0 1128 60
+pose 18.4 512 30.4 1024 565 14.3 995 60
+pose 29.7 760 36.7 890 815 17.1 866 60
+pose 41.2 1024 33.1 775 1071 15.3 738 60
+pose 55.2 1300 29.5 560 1345 10.9 520 60
+fly
+measure flight 54
+fly_end
+exit

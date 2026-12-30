@@ -24,8 +24,15 @@ fn member(name: &str, map: Option<MapId>) -> MemberView {
 
 impl Circle {
     pub fn new(data: &GameData) -> Self {
-        let map = |key| data.maps.id_of(key);
-        let (town, meadow) = (map("town"), map("meadow"));
+        // The large map holds the town and all around it.
+        let start = Some(data.game.world.start_map);
+        let is_large = data.maps.id_of("world") == start;
+        let meadow = if is_large {
+            start
+        } else {
+            data.maps.id_of("meadow")
+        };
+        let town = start;
         Self {
             town,
             meadow,

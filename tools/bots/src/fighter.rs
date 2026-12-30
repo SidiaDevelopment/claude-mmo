@@ -21,6 +21,7 @@ use uuid::Uuid;
 use crate::belongings::Belongings;
 use crate::bot::{ground, Bot};
 use crate::dealer::Dealer;
+use crate::places;
 use crate::view::{Entity, Me, WorldView};
 
 /// How a bot plays.
@@ -129,19 +130,21 @@ impl Fighter {
         }
     }
 
-    /// Hunts at one of the spawners of the game, chosen by `number`.
+    /// Hunts at one of the spawners of the map where the game begins, chosen by `number`.
     pub fn at_spawner(data: &GameData, number: usize, style: Style) -> Self {
         let wolf = data.monsters.id_of("wolf");
-        let mut maps: Vec<_> = data.maps.iter().collect();
-        maps.sort_by_key(|m| &m.key);
-        let spawners: Vec<_> = maps
-            .iter()
-            .flat_map(|m| m.spawner.iter().map(|s| (m.id, s)))
-            .filter(|(_, s)| style.roam || Some(s.monster) == wolf)
-            .collect();
+        let map = data.game.world.start_map;
+        let mut spawners: Vec<_> = data.maps.get(map).map_or(vec![], |map| {
+            let wanted = |s: &&gamedata::Spawner| style.roam || Some(s.monster) == wolf;
+            map.spawner.iter().filter(wanted).collect()
+        });
+        // The nearest to the gate come first.
+        let gate = ground(places::entrance(places::TOWN));
+        let away = |s: &gamedata::Spawner| distance(gate, ground(s.center));
+        spawners.sort_by(|a, b| away(a).total_cmp(&away(b)));
         match spawners.get(number % spawners.len().max(1)) {
-            Some((map, spawner)) => Self::new(*map, ground(spawner.center), style),
-            None => Self::new(data.game.world.start_map, Vec3::default(), style),
+            Some(spawner) => Self::new(map, ground(spawner.center), style),
+            None => Self::new(map, Vec3::default(), style),
         }
     }
 
@@ -297,7 +300,7 @@ impl Fighter {
     }
 
     fn walk_to_map(&self, from: MapId, data: &GameData, intent: &mut Intent) {
-        // Two maps, so whatever portal there is leads to the other one.
+        // Of the small maps there are two, so whatever portal there is leads to the other.
         let portals = data.maps.get(from).map(|m| m.portal.iter());
         if let Some(portal) = portals.into_iter().flatten().next() {
             intent.goal = Some((ground(portal.center), 0.3));

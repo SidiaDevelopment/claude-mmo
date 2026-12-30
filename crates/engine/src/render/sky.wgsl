@@ -137,7 +137,13 @@ fn ambient_at(world: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
     let at = (world + normal * scale.w * 0.7 - low.xyz) * scale.xyz;
     // Towards the edge everything is open.
     let aside = min(min(at.x, 1.0 - at.x), min(at.z, 1.0 - at.z));
-    let inside = smoothstep(0.0, 0.04, aside) * (1.0 - smoothstep(1.0, 1.15, at.y));
+    var inside = smoothstep(0.0, 0.04, aside) * (1.0 - smoothstep(1.0, 1.15, at.y));
+    // What another space did not have, or will not have, comes and goes slowly.
+    if layers.w < 1.0 {
+        let part = globals.surroundings[3];
+        let kept = min(min(at.x - part.x, part.z - at.x), min(at.z - part.y, part.w - at.z));
+        inside *= mix(smoothstep(0.0, 0.04, kept), 1.0, layers.w);
+    }
     let from_above = ambient_of_sky(normal);
     let glow = ground_glow() * (0.5 - 0.5 * normal.y);
     if inside <= 0.0 {

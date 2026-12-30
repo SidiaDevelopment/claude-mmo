@@ -1,6 +1,7 @@
 //! The ground as it is drawn, and what covers it: `<key>.ground.png` and
 //! `<key>.surface.png`. A map without them is covered by rules of the client.
 
+use crate::strips::Strips;
 use crate::Heightfield;
 
 /// How the surface counts: its value at an edge, and steps for a metre.
@@ -14,7 +15,7 @@ const FREE_PER_METRE: f32 = 64.0;
 #[derive(Clone, PartialEq)]
 pub struct Surface {
     size: [usize; 2],
-    pub(crate) pixels: Vec<[u8; 3]>,
+    pub(crate) pixels: Strips<[u8; 3]>,
 }
 
 /// Without the pixels: there can be millions.
@@ -45,10 +46,7 @@ impl Surface {
         }
         let mut data = vec![0; reader.output_buffer_size().ok_or("it is too large")?];
         reader.next_frame(&mut data).map_err(|e| e.to_string())?;
-        Ok(Self {
-            size,
-            pixels: data.as_chunks::<3>().0.to_vec(),
-        })
+        Ok(Self::of(size, data.as_chunks::<3>().0))
     }
 
     pub fn size(&self) -> [usize; 2] {
@@ -56,22 +54,24 @@ impl Surface {
     }
 
     /// `pixels`: rows along x, the first one at the smallest z.
-    pub fn of(size: [usize; 2], pixels: Vec<[u8; 3]>) -> Self {
+    pub fn of(size: [usize; 2], pixels: &[[u8; 3]]) -> Self {
         assert_eq!(pixels.len(), size[0] * size[1]);
+        let pixels = Strips::new(size[0], pixels);
         Self { size, pixels }
     }
 
-    pub fn pixels(&self) -> &[[u8; 3]] {
+    pub fn pixels(&self) -> &Strips<[u8; 3]> {
         &self.pixels
     }
 
-    pub fn pixels_mut(&mut self) -> &mut [[u8; 3]] {
+    pub fn pixels_mut(&mut self) -> &mut Strips<[u8; 3]> {
         &mut self.pixels
     }
 
     /// As [`Self::from_png`] reads it.
     pub fn to_png(&self) -> Result<Vec<u8>, String> {
-        let bytes = self.pixels.as_flattened();
+        let pixels = self.pixels.to_vec();
+        let bytes = pixels.as_flattened();
         png(self.size, png::ColorType::Rgb, png::BitDepth::Eight, bytes)
     }
 }
@@ -131,13 +131,11 @@ impl Painted {
 
     /// Only what is needed for this rectangle, on the same places of the grid.
     pub(crate) fn part(&self, min: [f32; 2], max: [f32; 2]) -> Self {
-        let columns = self.surface.size[0];
         let (ground, [first, last]) = self.ground.part(min, max);
-        let rows = (first[1]..=last[1]).flat_map(|j| {
-            let row = j * columns;
-            self.surface.pixels[row + first[0]..=row + last[0]].iter()
-        });
-        let surface = Surface::of(ground.size(), rows.copied().collect());
+        let pixels = &self.surface.pixels;
+        let rows = (first[1]..=last[1]).flat_map(|j| &pixels.row(j)[first[0]..=last[0]]);
+        let rows: Vec<[u8; 3]> = rows.copied().collect();
+        let surface = Surface::of(ground.size(), &rows);
         Self { ground, surface }
     }
 
@@ -164,9 +162,8 @@ impl Painted {
         });
         let [(x, along), (z, across)] = place;
         let pixel = |i: usize, j: usize| {
-            let index = (z + j).min(size[1] - 1) * size[0] + (x + i).min(size[0] - 1);
-            let found = self.surface.pixels.get(index).copied();
-            found.unwrap_or_default().map(f32::from)
+            let (i, j) = ((x + i).min(size[0] - 1), (z + j).min(size[1] - 1));
+            self.surface.pixels.at(i, j).map(f32::from)
         };
         let [a, b, c, d] = [pixel(0, 0), pixel(1, 0), pixel(0, 1), pixel(1, 1)];
         [0, 1, 2].map(|i| {

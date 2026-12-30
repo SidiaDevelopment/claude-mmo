@@ -180,114 +180,22 @@ fn only_things(old: &MapFile, new: &MapFile) -> bool {
     !was.iter().chain(&is).any(|thing| used.contains(&thing.n))
 }
 
-/// The pictures of the ground in one piece, for the picture of the map. What shows them keeps
-/// those of its last picture, so that there are several to write into by turns: only what
-/// was changed is written.
+/// The pictures of the ground in one piece, for the picture of the map.
 struct Sheets {
     of: Pictures,
     front: Flat,
-    others: Vec<(Flat, Pictures)>,
-    /// More of them are being made, before a brush needs them.
-    copying: Option<Receiver<(Flat, Pictures)>>,
 }
-
-/// How many there are besides the front one when a brush is taken, and at most: threads that
-/// build still hold those of some pictures before.
-const SHEETS: usize = 3;
-const MOST_SHEETS: usize = 6;
 
 impl Sheets {
     fn new(of: Pictures, front: Flat) -> Self {
-        Self {
-            of,
-            front,
-            others: Vec::new(),
-            copying: None,
-        }
+        Self { of, front }
     }
 
-    /// Nobody but this may have `front` any more, or it is copied. `heights`: whether where
-    /// one walks is another as well.
-    fn turn_to(&mut self, ground: &Pictures, heights: bool) {
-        self.take_copies();
-        let is_ready = |flat: &Flat, of: &Pictures| flat.is_free(of) && flat.is_own(of, heights);
-        if is_ready(&self.front, &self.of) {
-            ground.lay_into(&mut self.front, &self.of);
-            self.of = ground.clone();
-            return;
-        }
-        let ready = self.others.iter().position(|(flat, of)| is_ready(flat, of));
-        let (mut flat, of) = match ready {
-            Some(i) => self.others.swap_remove(i),
-            None => (self.front.clone(), self.of.clone()),
-        };
-        ground.lay_into(&mut flat, &of);
-        let front = std::mem::replace(&mut self.front, flat);
-        let of = std::mem::replace(&mut self.of, ground.clone());
-        // What was read is there anyway.
-        if front.is_own(&of, false) {
-            self.keep((front, of));
-        }
-        // One more before it is needed, made of one that somebody holds anyway.
-        let is_free = |(flat, of): &(Flat, Pictures)| is_ready(flat, of);
-        let is_short = !self.others.iter().any(is_free) && self.others.len() < MOST_SHEETS;
-        if let Some((flat, of)) = self.others.last().filter(|_| is_short) {
-            self.copy(flat.clone(), of.clone(), heights, 1);
-        }
-    }
-
-    fn keep(&mut self, sheet: (Flat, Pictures)) {
-        if self.others.len() == MOST_SHEETS {
-            self.others.remove(0);
-        }
-        self.others.push(sheet);
-    }
-
-    fn take_copies(&mut self) {
-        let Some(copying) = &self.copying else {
-            return;
-        };
-        let mut copies = Vec::new();
-        loop {
-            match copying.try_recv() {
-                Ok(copy) => copies.push(copy),
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    self.copying = None;
-                    break;
-                }
-            }
-        }
-        for copy in copies {
-            self.keep(copy);
-        }
-    }
-
-    /// A brush was taken: soon they are written into. `heights`: also those where one walks.
-    fn prepare(&mut self, heights: bool) {
-        self.take_copies();
-        let others = self.others.iter().map(|(flat, of)| (flat, of));
-        let all = others.chain([(&self.front, &self.of)]);
-        let own = all.filter(|(flat, of)| flat.is_own(of, heights)).count();
-        if self.copying.is_some() || own >= SHEETS {
-            return;
-        }
-        self.copy(self.front.clone(), self.of.clone(), heights, SHEETS);
-    }
-
-    fn copy(&mut self, flat: Flat, of: Pictures, heights: bool, count: usize) {
-        if self.copying.is_some() {
-            return;
-        }
-        let (give, take) = channel();
-        std::thread::spawn(move || {
-            for _ in 0..count {
-                if give.send((flat.copied(heights), of.clone())).is_err() {
-                    return;
-                }
-            }
-        });
-        self.copying = Some(take);
+    /// Only what was changed is written, and only the strips around it are copied if
+    /// somebody else still has the state before.
+    fn turn_to(&mut self, ground: &Pictures) {
+        ground.lay_into(&mut self.front, &self.of);
+        self.of = ground.clone();
     }
 }
 
@@ -617,26 +525,6 @@ impl Stage {
         scene.soft = soft.map(|b| b.obstacle.clone()).collect();
     }
 
-    /// A brush was taken. `heights`: one that shapes the ground.
-    pub fn expect_brush(&mut self, heights: bool) {
-        self.sheets.prepare(heights);
-    }
-
-    /// No brush is in hand. What is only there for the next one takes much room; but grass
-    /// also gives way to a thing that is placed, for which one is enough.
-    pub fn expect_no_brush(&mut self) {
-        let sheets = &mut self.sheets;
-        sheets.take_copies();
-        if sheets.others.is_empty() {
-            sheets.copy(sheets.front.clone(), sheets.of.clone(), false, 1);
-        } else if sheets.others.len() > 1 {
-            sheets.copying = None;
-            let more = sheets.others.split_off(1);
-            // That takes a moment.
-            std::thread::spawn(move || drop(more));
-        }
-    }
-
     /// Places only the things that are others now: quick enough for every picture of a drag.
     /// False: more than that has changed.
     fn follow_things(&mut self, store: &Store, doc: &Doc, ghost: Option<&Thing>) -> bool {
@@ -651,13 +539,8 @@ impl Stage {
             scene.look.clone_from(&map.look);
         }
         if !self.sheets.of.is(&doc.ground) {
-            // Given back first, so that they can be written into.
+            timed("sheets", || self.sheets.turn_to(&doc.ground));
             let scene = Arc::make_mut(&mut self.def.scene);
-            (self.def.terrain, scene.painted) = (None, None);
-            timed("sheets", || {
-                let heights = changes.heights.is_some();
-                self.sheets.turn_to(&doc.ground, heights);
-            });
             self.def.terrain.clone_from(&self.sheets.front.terrain);
             scene.painted.clone_from(&self.sheets.front.painted);
         }

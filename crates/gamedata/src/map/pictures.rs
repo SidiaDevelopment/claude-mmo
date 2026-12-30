@@ -11,6 +11,7 @@ use std::sync::Arc;
 use super::file::Ground;
 use super::painted::Painted;
 use super::Draft;
+use crate::strips::Strips;
 use crate::terrain::rounded;
 use crate::{Heightfield, Terrain};
 
@@ -37,46 +38,12 @@ pub struct Pictures {
     tiles: Arc<Vec<Tile>>,
 }
 
-/// Pictures in one piece, for whoever goes over all of them.
+/// Pictures in one piece, for whoever goes over all of them. A copy costs next to nothing:
+/// see [`Strips`].
 #[derive(Clone, Debug, Default)]
 pub struct Flat {
     pub terrain: Option<Arc<Terrain>>,
     pub painted: Option<Arc<Painted>>,
-}
-
-impl Flat {
-    /// Whether it can be written into without copying it: nobody else has a share in it, or
-    /// only in what is as it was read.
-    pub fn is_free(&self, of: &Pictures) -> bool {
-        fn alone<T>(mine: &Option<Arc<T>>, read: &Option<Arc<T>>) -> bool {
-            same(mine, read)
-                || mine
-                    .as_ref()
-                    .is_none_or(|mine| Arc::strong_count(mine) == 1)
-        }
-        alone(&self.terrain, &of.terrain) && alone(&self.painted, &of.painted)
-    }
-
-    /// Whether it was copied from what was read, see [`Self::copied`].
-    pub fn is_own(&self, of: &Pictures, heights: bool) -> bool {
-        (of.painted.is_none() || !same(&self.painted, &of.painted))
-            && (!heights || !same(&self.terrain, &of.terrain))
-    }
-
-    /// The same as something of its own: writing into it copies nothing then.
-    pub fn copied(&self, heights: bool) -> Self {
-        fn copy<T: Clone>(of: &Option<Arc<T>>) -> Option<Arc<T>> {
-            of.as_deref().map(|of| Arc::new(of.clone()))
-        }
-        Self {
-            terrain: if heights {
-                copy(&self.terrain)
-            } else {
-                self.terrain.clone()
-            },
-            painted: copy(&self.painted),
-        }
-    }
 }
 
 /// Places of the grid from the first up to the last, both included: [column, row].
@@ -139,16 +106,16 @@ fn join(a: Option<Cells>, b: Option<Cells>) -> Option<Cells> {
 
 /// Where two lists of rows differ.
 fn difference<T: PartialEq>(
-    old: &[T],
-    new: &[T],
-    columns: usize,
+    old: &Strips<T>,
+    new: &Strips<T>,
     differ: impl Fn(&T, &T) -> bool,
 ) -> Option<Cells> {
     let mut found: Option<Cells> = None;
-    let rows = old.chunks(columns).zip(new.chunks(columns)).enumerate();
-    for (j, (old, new)) in rows {
+    for j in 0..old.rows().min(new.rows()) {
+        let is_shared = old.shares_row(new, j);
+        let (old, new) = (old.row(j), new.row(j));
         // Most rows are equal, and that is seen quickly.
-        if old == new {
+        if is_shared || old == new {
             continue;
         }
         let differs = |i: &usize| differ(&old[*i], &new[*i]);
@@ -215,7 +182,7 @@ fn inside(size: [usize; 2], [i, j]: [usize; 2]) -> (usize, usize) {
 /// A square to write into.
 fn own<'a, T: Copy + Default>(
     square: &'a mut Square<T>,
-    read: &[T],
+    read: &Strips<T>,
     size: [usize; 2],
     tile: usize,
 ) -> &'a mut [T] {
@@ -223,7 +190,7 @@ fn own<'a, T: Copy + Default>(
         let (first, end) = span(size, tile);
         let mut places = vec![T::default(); SIDE * SIDE];
         for j in first[1]..end[1] {
-            let row = &read[j * size[0] + first[0]..j * size[0] + end[0]];
+            let row = &read.row(j)[first[0]..end[0]];
             places[(j - first[1]) * SIDE..][..row.len()].copy_from_slice(row);
         }
         Arc::new(places)
@@ -234,7 +201,7 @@ fn own<'a, T: Copy + Default>(
 /// A row of a square, as it is now.
 fn row<'a, T>(
     square: &'a Square<T>,
-    read: &'a [T],
+    read: &'a Strips<T>,
     size: [usize; 2],
     tile: usize,
     j: usize,
@@ -242,14 +209,14 @@ fn row<'a, T>(
     let (first, end) = span(size, tile);
     match square {
         Some(square) => &square[(j - first[1]) * SIDE..][..end[0] - first[0]],
-        None => &read[j * size[0] + first[0]..j * size[0] + end[0]],
+        None => &read.row(j)[first[0]..end[0]],
     }
 }
 
 /// Where a square differs in two states with the same pictures below them.
 fn apart<T: PartialEq>(
     [old, new]: [&Square<T>; 2],
-    read: &[T],
+    read: &Strips<T>,
     size: [usize; 2],
     tile: usize,
     differ: impl Fn(&T, &T) -> bool,
@@ -270,11 +237,17 @@ fn apart<T: PartialEq>(
 }
 
 /// Writes a square into a picture in one piece.
-fn lay<T: Copy>(into: &mut [T], square: &Square<T>, read: &[T], size: [usize; 2], tile: usize) {
+fn lay<T: Copy>(
+    into: &mut Strips<T>,
+    square: &Square<T>,
+    read: &Strips<T>,
+    size: [usize; 2],
+    tile: usize,
+) {
     let (first, end) = span(size, tile);
     for j in first[1]..end[1] {
         let row = row(square, read, size, tile, j);
-        into[j * size[0] + first[0]..][..row.len()].copy_from_slice(row);
+        into.row_mut(j)[first[0]..][..row.len()].copy_from_slice(row);
     }
 }
 
@@ -364,7 +337,7 @@ impl Pictures {
         let (tile, place) = inside(size, at);
         Some(match &self.tile(tile).surface {
             Some(square) => square[place],
-            None => painted.surface.pixels[at[1] * size[0] + at[0]],
+            None => *painted.surface.pixels.at(at[0], at[1]),
         })
     }
 
@@ -431,9 +404,8 @@ impl Pictures {
         {
             return None;
         }
-        let columns = a.heights().size()[0];
         let heights = |old: &Heightfield, new: &Heightfield| {
-            difference(old.samples(), new.samples(), columns, |a, b| a != b)
+            difference(old.samples(), new.samples(), |a, b| a != b)
         };
         let mut found = Differences::default();
         if !Arc::ptr_eq(&a, &b) {
@@ -443,8 +415,8 @@ impl Pictures {
             if !Arc::ptr_eq(old, new) {
                 found.drawn = heights(&old.ground, &new.ground);
                 let (old, new) = (&old.surface.pixels, &new.surface.pixels);
-                found.cover = difference(old, new, columns, |a, b| a[..2] != b[..2]);
-                found.grass = difference(old, new, columns, |a, b| a[2] != b[2]);
+                found.cover = difference(old, new, |a, b| a[..2] != b[..2]);
+                found.grass = difference(old, new, |a, b| a[2] != b[2]);
             }
         }
         Some(found)
@@ -488,7 +460,7 @@ impl Pictures {
         })
     }
 
-    /// The pictures in one piece. Copies all of them if something was changed.
+    /// The pictures in one piece. Copies the strips in which something was changed.
     pub fn flat(&self) -> Flat {
         let mut flat = Flat {
             terrain: self.terrain.clone(),
@@ -500,7 +472,7 @@ impl Pictures {
     }
 
     /// Brings pictures in one piece up to date that show another state now. Only the squares
-    /// in which they differ are written, as long as nobody else has a share in `flat`.
+    /// in which they differ are written.
     pub fn lay_into(&self, flat: &mut Flat, shown: &Self) {
         if !self.is_read_as(shown) {
             *flat = self.flat();
@@ -587,7 +559,7 @@ impl Pictures {
 }
 
 impl Draft {
-    /// Copies the pictures if something of them was changed: nothing for the window.
+    /// With what was changed in them.
     pub fn set_pictures(&mut self, pictures: &Pictures) {
         let flat = pictures.flat();
         self.terrain = flat.terrain;
@@ -605,7 +577,7 @@ pub fn painted_by(terrain: &Terrain, cover: impl Fn([f32; 2]) -> [f32; 3]) -> Pa
         let [cobbles, earth, free] = cover(ground.position(i, j));
         super::painted::pixel(cobbles, earth, free)
     });
-    let surface = super::painted::Surface::of([columns, rows], pixels.collect());
+    let surface = super::painted::Surface::of([columns, rows], &pixels.collect::<Vec<_>>());
     Painted { ground, surface }
 }
 
@@ -625,7 +597,7 @@ mod tests {
         let max = [SIZE[0] as f32 - 1.0, SIZE[1] as f32 - 1.0];
         let field = Heightfield::new([0.0; 2], max, SIZE, heights).unwrap();
         let pixels = (0..count).map(|i| [i as u8, (i / 2) as u8, 255 - i as u8]);
-        let surface = Surface::of(SIZE, pixels.collect());
+        let surface = Surface::of(SIZE, &pixels.collect::<Vec<_>>());
         Pictures::new(
             Some(Arc::new(Terrain::new(
                 field.clone(),

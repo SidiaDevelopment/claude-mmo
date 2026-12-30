@@ -20,8 +20,8 @@ use uuid::Uuid;
 use crate::audit;
 use crate::backend::Backend;
 use crate::bot::{ground, Bot};
-use crate::crew::HUNTING_MAP;
 use crate::fighter::{play_frame, Fighter, Style};
+use crate::places::{HUNTING_MAP, TOWN, WORLD};
 use crate::playthrough::ensure_stored;
 use crate::talker::{go_to_spot, quest_reaches, story_id, talk_with};
 
@@ -57,9 +57,9 @@ const HUNTING: Duration = Duration::from_secs(900);
 const TRAINING: Duration = Duration::from_secs(3600);
 const CREW: Duration = Duration::from_secs(1800);
 /// The way to the fire, with the bandits against it.
-const RAID: Duration = Duration::from_secs(300);
+const RAID: Duration = Duration::from_secs(900);
 /// On the quay, and off the ways of its people.
-const QUAY: [f32; 2] = [0.0, 31.0];
+const QUAY: [f32; 2] = [140.0, 1495.0];
 
 pub async fn run(backend: &'static Backend) -> Result<String> {
     ensure!(!backend.movement_only, "this check needs fighting");
@@ -156,7 +156,7 @@ async fn hunt_wolves(bot: &mut Bot, story: StoryId) -> Result<u32> {
     ensure!(kills >= 8, "the quest went on after only {kills} kills");
     println!("{kills} wolves are dead: {:?}", bot.view.quests.get(&story));
 
-    bot.travel("town").await?;
+    bot.travel(TOWN).await?;
     go_to_spot(bot, "gate_post").await?;
     let quest = quest_reaches(bot, story, QuestPhase::Active, Some(REPORT)).await?;
     ensure!(
@@ -191,7 +191,7 @@ async fn follow_the_scars(bot: &mut Bot, story: StoryId) -> Result<()> {
             quest.is_some_and(|quest| quest.counts == [1])
         };
         fight(bot, &mut fighter, HUNTING, has_pelt).await?;
-        bot.travel("town").await?;
+        bot.travel(TOWN).await?;
     }
     let picks = ["Can you read the scar", "Why would anybody do that?"];
     talk_with(bot, "tanner", &picks).await?;
@@ -213,8 +213,8 @@ async fn beat_the_crew(bot: &mut Bot, story: StoryId) -> Result<()> {
 
     let accept = true;
     let mut refused = vec![GameRequest::AnswerQuest { story, accept }];
-    let meadow = bot.backend().map_id(HUNTING_MAP)?;
-    let map = data.maps.get(meadow).context("there is no such map")?;
+    let world = bot.backend().map_id(WORLD)?;
+    let map = data.maps.get(world).context("there is no such map")?;
     let fire = map.object.iter().find(|o| o.key == "signal_fire");
     let fire = fire.context("there is no signal fire")?;
     for object in [ObjectId(u16::MAX), fire.id] {
@@ -228,7 +228,7 @@ async fn beat_the_crew(bot: &mut Bot, story: StoryId) -> Result<()> {
     quest_reaches(bot, story, QuestPhase::Active, Some(FIND_CAMP)).await?;
 
     bot.travel(HUNTING_MAP).await?;
-    // The right map, but far away and too early.
+    // Nearer, but still far away and too early.
     is_refused(bot, story, &refused).await?;
     scatter(bot, story, fire.id, ground(fire.position)).await?;
 
@@ -237,13 +237,13 @@ async fn beat_the_crew(bot: &mut Bot, story: StoryId) -> Result<()> {
         brisk: true,
         ..Style::default()
     };
-    let mut fighter = Fighter::new(meadow, ground(fire.position), style);
+    let mut fighter = Fighter::new(world, ground(fire.position), style);
     let stage = |bot: &Bot| bot.view.quests.get(&story).and_then(|q| q.stage);
     fight(bot, &mut fighter, CREW, |bot| stage(bot) != Some(FIGHT)).await?;
     quest_reaches(bot, story, QuestPhase::Active, Some(PURSES)).await?;
     println!("the crew is beaten");
 
-    bot.travel("town").await?;
+    bot.travel(TOWN).await?;
     talk_with(bot, "clerk", &["I have brought back two purses."]).await?;
     quest_reaches(bot, story, QuestPhase::Active, Some(ESCORT)).await?;
     bot.go_to(ground(QUAY), 1.0).await?;
@@ -280,7 +280,7 @@ async fn train(bot: &mut Bot, level: u32) -> Result<()> {
         ensure!(start.elapsed() < HUNTING, "the bot did not get to the shop");
         play_frame(bot, &mut fighter).await?;
     }
-    bot.travel("town").await
+    bot.travel(TOWN).await
 }
 
 async fn fight(

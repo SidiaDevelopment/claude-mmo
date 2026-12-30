@@ -61,3 +61,20 @@ beside which piece. Scripts wait for all pieces before each picture; with
 `pose` lines, `fly`, and right after it `measure NAME SECONDS`: the flight goes on while it is
 measured. Take the heights for the poses from the height picture, or the camera ends up in a
 hill. `eye` looks from anywhere, but only the pieces around it are there.
+
+### Water stops people only if one asks the map
+
+`Terrain::is_walkable` knows heights and the sea. Streams and ponds are part of
+`MapDef::is_walkable` and `MapDef::is_cell_walkable`; whatever finds ways or places
+monsters has to ask those.
+
+### A change of the generator that must not change the map
+
+Run it on a copy: `cp -r data COPY; cargo run --release -p worldgen -- --seed 7 COPY`, then
+`diff -rq data COPY`. It is the same byte for byte from the same seed.
+
+### Coordinates of the town on the large map
+
+The town of `world` is that of the map `town` moved by (140, 1464), at the same heights.
+In scripts of the client, `origin 140 1464` lets the old places stand as they are; bots ask
+`tools/bots/src/places.rs`.

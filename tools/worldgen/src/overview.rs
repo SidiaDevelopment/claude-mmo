@@ -31,7 +31,11 @@ impl Canvas {
         let radius = radius * self.scale;
         self.fill(middle, radius + 2.0, |x, z| {
             let away = (x - middle[0]).hypot(z - middle[1]);
-            let strength = if (away - radius).abs() < 1.1 { 0.95 } else { 0.22 };
+            let strength = if (away - radius).abs() < 1.1 {
+                0.95
+            } else {
+                0.22
+            };
             (away < radius + 1.1).then_some((color, strength))
         });
     }

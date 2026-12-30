@@ -13,8 +13,15 @@ services:
   login: *logs
   world: *logs
   keeper: *logs
-  core-1: *logs
-  core-2: *logs
+  core-a0: *logs
+  core-a1: *logs
+  core-a2: *logs
+  core-a3: *logs
+  core-a4: *logs
+  core-a5: *logs
+  core-a6: *logs
+  core-a7: *logs
+  core-a8: *logs
   social: *logs
   chat: *logs
   gateway: *logs

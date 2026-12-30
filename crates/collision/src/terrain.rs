@@ -1,7 +1,7 @@
 //! Turns ground that cannot be entered into solids, so that it stops and
 //! deflects like any other wall.
 
-use gamedata::Terrain;
+use gamedata::{MapDef, Terrain};
 use parry2d::math::Vector;
 
 use crate::world::{Contact, Solid};
@@ -12,7 +12,8 @@ use crate::world::{Contact, Solid};
 /// grid would be a staircase, in whose steps a character gets caught instead
 /// of sliding along. Each inner corner of it is therefore filled with half a
 /// cell.
-pub(crate) fn blocked_cells(terrain: &Terrain, min: [f32; 2], max: [f32; 2]) -> Vec<Solid> {
+pub(crate) fn blocked_cells(map: &MapDef, terrain: &Terrain) -> Vec<Solid> {
+    let (min, max) = (map.min, map.max);
     let [columns, rows] = terrain.cells();
     let heights = terrain.heights();
     let corner = |i: usize, j: usize| Vector::from(heights.position(i, j));
@@ -23,7 +24,7 @@ pub(crate) fn blocked_cells(terrain: &Terrain, min: [f32; 2], max: [f32; 2]) -> 
             let (low, high) = (corner(i, j), corner(i + 1, j + 1));
             let reachable =
                 high.x >= min[0] && low.x <= max[0] && high.y >= min[1] && low.y <= max[1];
-            reachable && !terrain.is_cell_walkable(i, j)
+            reachable && !map.is_cell_walkable(i, j)
         })
         .collect();
     let is_blocked = |i: usize, j: usize| i < columns && j < rows && blocked[j * columns + i];

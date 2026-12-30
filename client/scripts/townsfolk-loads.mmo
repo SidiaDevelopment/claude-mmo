@@ -7,7 +7,9 @@ timeout 60
 login showcase showcase1
 character Mira
 enter
-expect map town
+expect map world
+# The places below are those of the town, which stands here on the large map.
+origin 140 1464
 panel none
 interface off
 stand_still_at off

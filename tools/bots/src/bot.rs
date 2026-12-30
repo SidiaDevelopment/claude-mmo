@@ -25,6 +25,7 @@ use uuid::Uuid;
 use crate::backend::Backend;
 use crate::belongings::Belongings;
 use crate::nav::{Motion, Steering};
+use crate::places;
 use crate::view::{Entity, Me, WorldView};
 
 /// Limit for one answer from the backend.
@@ -33,7 +34,8 @@ pub const FRAME: Duration = Duration::from_millis(1000 / TICK_HZ as u64);
 /// After a pause longer than this, missed frames are skipped, not made up.
 const MAX_LAG: Duration = Duration::from_millis(400);
 /// For crossing a map, including a wait at a portal that is out of order.
-const TRAVEL_LIMIT: Duration = Duration::from_secs(90);
+/// From the town to the far end of the camp of the crew takes a minute and a half.
+const TRAVEL_LIMIT: Duration = Duration::from_secs(240);
 /// For leaving the world, including getting out of a fight.
 const LEAVE_LIMIT: Duration = Duration::from_secs(60);
 /// How far bots stay away from portals they do not want to take.
@@ -473,8 +475,22 @@ impl Bot {
             .with_context(|| format!("no portal leads from {} to {target}", map.key))
     }
 
-    /// Walks through the portal to `target`, unless the bot is there already.
+    /// Whether it is in this part of the large map, or on this map.
+    pub fn is_in(&self, target: &str) -> Result<bool> {
+        let map = self.map()?;
+        Ok(if places::is_part(target) {
+            map.key == places::WORLD && places::is_in(map, target, self.me()?.position)
+        } else {
+            map.key == target
+        })
+    }
+
+    /// Goes to `target`, unless the bot is there already: on foot to a part of the large
+    /// map (`places`), and through the portal to another map.
     pub async fn travel(&mut self, target: &str) -> Result<()> {
+        if places::is_part(target) {
+            return self.walk_out(target).await;
+        }
         let target_id = self.backend.map_id(target)?;
         let deadline = Instant::now() + TRAVEL_LIMIT;
         while self.me()?.map != target_id {
@@ -493,6 +509,27 @@ impl Bot {
             }
             let portal = self.portal_to(target)?;
             self.frame_toward(portal, 0.3).await?;
+        }
+        Ok(())
+    }
+
+    async fn walk_out(&mut self, part: &str) -> Result<()> {
+        let goal = ground(places::entrance(part));
+        let deadline = Instant::now() + TRAVEL_LIMIT;
+        while !self.is_in(part)? {
+            ensure!(
+                Instant::now() < deadline,
+                "{} did not get to {part} in {} s; it is at {:?}",
+                self.name,
+                TRAVEL_LIMIT.as_secs(),
+                self.me()?.position
+            );
+            if self.me()?.dead {
+                self.request(GameRequest::Respawn)?;
+                self.idle(Duration::from_secs(1)).await?;
+                continue;
+            }
+            self.frame_toward(goal, 0.5).await?;
         }
         Ok(())
     }

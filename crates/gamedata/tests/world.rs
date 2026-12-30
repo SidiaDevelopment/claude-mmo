@@ -47,6 +47,69 @@ fn the_town_is_safe_and_monsters_are_in_every_area() {
     }
 }
 
+/// Somebody of level 1 has to get the first kills near the gate, and must not walk into
+/// anything worse on the first road.
+#[test]
+fn it_begins_with_wolves_before_the_gate() {
+    let data = GameData::load(folder()).unwrap();
+    let world = &data.maps["world"];
+    let wolf = data.monsters["wolf"].id;
+    let bandit = data.monsters["bandit"].id;
+    let gate = [146.0f32, 1345.0];
+    let away = |s: &gamedata::Spawner| (s.center[0] - gate[0]).hypot(s.center[1] - gate[1]);
+    let count = |is: &dyn Fn(&gamedata::Spawner) -> bool| -> u32 {
+        let found = world.spawner.iter().filter(|s| is(s));
+        found.map(|s| s.count).sum()
+    };
+    assert!((900..=1100).contains(&count(&|_| true)));
+    assert!(count(&|s| s.monster == wolf && (60.0..160.0).contains(&away(s))) >= 8);
+    assert_eq!(count(&|s| away(s) - s.radius < 55.0), 0);
+    assert_eq!(count(&|s| s.monster != wolf && away(s) < 200.0), 0);
+    assert_eq!(count(&|s| s.monster == bandit && away(s) < 340.0), 0);
+}
+
+/// What the stories name is there, and what a quest wants dead lives where it sends one.
+#[test]
+fn the_quests_have_what_they_need() {
+    let data = GameData::load(folder()).unwrap();
+    let (world, people) = (&data.maps["world"], &data.people["world"]);
+    for map in ["town", "meadow"] {
+        let has = |key: &str| world.area.iter().any(|area| area.key == key);
+        assert!(data.maps[map].area.iter().all(|area| has(&area.key)));
+        let has = |key: &str| world.object.iter().any(|object| object.key == key);
+        assert!(data.maps[map].object.iter().all(|object| has(&object.key)));
+    }
+    for person in [
+        "baker",
+        "miller",
+        "guard",
+        "watchman",
+        "tanner",
+        "woodcutter",
+        "captain",
+        "clerk",
+    ] {
+        assert!(people.persons.by_key(person).is_some(), "{person}");
+    }
+    assert!(people.spots.by_key("gate_post").is_some());
+    let area = |key: &str| world.area.iter().find(|area| area.key == key).unwrap();
+    let in_area = |monster: &str, key: &str| -> u32 {
+        let id = data.monsters[monster].id;
+        let there = world.spawner.iter().filter(|s| s.monster == id);
+        let there = there.filter(|s| area(key).contains(s.center));
+        there.map(|s| s.count).sum()
+    };
+    // The quest wants five of them.
+    assert!(in_area("bandit", "crew_camp") >= 5);
+    assert_eq!(in_area("alpha_wolf", "greyfangs_den"), 1);
+    let fire = world
+        .object
+        .iter()
+        .find(|o| o.key == "signal_fire")
+        .unwrap();
+    assert!(area("crew_camp").contains(fire.position));
+}
+
 #[test]
 fn no_monsters_in_a_safe_area() {
     let mut sources = GameData::load_map_sources(folder()).unwrap();

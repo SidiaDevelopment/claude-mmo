@@ -9,6 +9,7 @@ PC where the game is made, over SSH; nothing is built on the server.
 1. **Rent** a server with an ordinary processor (x86_64, not ARM), Ubuntu 24.04
    and 40 GB of disk or more. 2 GB of memory is
    plenty for a few players: with one connected, all containers together took 140 MB.
+   That was with two cores; the nine there are now take more, which has not been measured.
    A server that already runs something else will do if the ports below are free;
    `setup` checks that.
 2. **A name**: at the provider of your domain, add an `A` record such as
@@ -66,7 +67,7 @@ the servers needs no new release.
 | Command | |
 |---|---|
 | `scripts\mmo.ps1 server status` | containers, memory, disk, newest backup |
-| `scripts\mmo.ps1 server logs core-1` | the last lines, of all or one |
+| `scripts\mmo.ps1 server logs core-a6` | the last lines, of all or one |
 | `scripts\mmo.ps1 server backup` | save the database now |
 | `scripts\mmo.ps1 server fetch-backups` | copy new backups to `backups\server` on this PC |
 | `scripts\mmo.ps1 server fetch-backups --daily` | the same from now on every day at noon, as a task of Windows |

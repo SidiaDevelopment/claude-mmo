@@ -10,10 +10,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use anyhow::{anyhow, Context};
+use anyhow::{anyhow, ensure, Context};
 use gamedata::ids::{AreaId, MapId};
 use gamedata::map::component::{Components, FOLDER};
 use gamedata::map::file::{Area, Ground as GroundFile, MapFile, Water};
+use gamedata::map::inland::Inland;
 use gamedata::map::pictures::Pictures;
 use gamedata::map::Draft;
 use gamedata::{GameData, Shape, TerrainConfig};
@@ -27,6 +28,7 @@ mod things;
 mod town;
 
 use ground::Ground;
+use maths::P;
 use plan::*;
 
 fn main() -> anyhow::Result<()> {
@@ -66,7 +68,7 @@ fn main() -> anyhow::Result<()> {
     let mut map = town::moved_to(&old.file, walked, terrain.heights());
     map.id = MapId(3);
     map.key = gamedata::areas::WORLD_KEY.into();
-    map.name = "Stonebridge and the Wilds".into();
+    map.name = "Stonebridge Wilds".into();
     map.safe = false;
     (map.min, map.max) = ([0.0; 2], [SIDE as f32; 2]);
     map.look.fog_start = 70.0;
@@ -103,7 +105,8 @@ fn main() -> anyhow::Result<()> {
         });
         map.waters.push(Water::Stream {
             line: line.collect(),
-            width: river.width as f32,
+            // Up to where it meets the banks.
+            width: (river.width + 2.0 * ground::DEPTH / ground::SLOPE) as f32,
             depth: ground::DEPTH as f32,
         });
     }
@@ -115,7 +118,7 @@ fn main() -> anyhow::Result<()> {
         });
     }
 
-    let reach = monsters::Reach::new(&terrain, map.spawn.at);
+    let reach = monsters::Reach::new(&terrain, &Inland::of(&map.waters), map.spawn.at);
     map.spawners = monsters::spawners(seed, &ground, &reach);
     let mut builder = things::Builder::new(map, &components, &ground, seed);
     builder.places();
@@ -151,7 +154,13 @@ fn main() -> anyhow::Result<()> {
         .maps
         .by_key("world")
         .context("the world was not loaded")?;
-    count(world, &reach);
+    let dry = monsters::Reach::new(
+        world.terrain.as_ref().context("the world is flat")?,
+        &Inland::default(),
+        world.spawn,
+    );
+    count(world, &reach, &dry);
+    check(world, &reach)?;
     if let Some(folder) = pictures {
         std::fs::create_dir_all(&folder)?;
         overview::draw(world, [0.0; 2], SIDE, 3072, &folder.join("overview.png"))?;
@@ -203,12 +212,29 @@ fn quests(map: &mut MapFile, meadow: &MapFile) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Says what is in each area.
-fn count(map: &gamedata::MapDef, reach: &monsters::Reach) {
+/// Whoever starts in the town must get everywhere on foot: over the bridges and the fords.
+fn check(map: &gamedata::MapDef, reach: &monsters::Reach) -> anyhow::Result<()> {
+    let places = PLACES.iter().map(|p| (p.name.to_owned(), p.at, p.radius));
+    let fords = fords()
+        .into_iter()
+        .map(|f| ("a ford".to_owned(), f.at, 0.5));
+    let herds = map.spawner.iter().map(|s| {
+        let at = s.center.map(f64::from);
+        ("a group of monsters".to_owned(), at, f64::from(s.radius))
+    });
+    for (name, at, radius) in places.chain(fords).chain(herds) {
+        let share = reach.share(at, radius);
+        ensure!(share > 0.6, "{name} at {at:?} cannot be reached: {share}");
+    }
+    Ok(())
+}
+
+/// Says what is in each area. `dry`: what could be reached if one could wade through any water.
+fn count(map: &gamedata::MapDef, reach: &monsters::Reach, dry: &monsters::Reach) {
     let Some(grid) = gamedata::areas::AreaGrid::of(map) else {
         return;
     };
-    println!("area  things  solid  spawners  monsters  within 40 m of a line  walkable");
+    println!("area  things  solid  spawners  monsters  within 40 m of a line  reached  if water were no obstacle");
     for index in 0..grid.count() {
         let here = |x: f32, z: f32| grid.index_at(x, z) == index;
         let things = map
@@ -237,13 +263,33 @@ fn count(map: &gamedata::MapDef, reach: &monsters::Reach) {
                 f64::from(z0) + f64::from(i / 128) * 4.0 + 2.0,
             ]
         });
-        let open = places.filter(|at| reach.contains(*at)).count() * 100 / (128 * 128);
+        let places: Vec<P> = places.collect();
+        let part = |reach: &monsters::Reach| {
+            let there = places.iter().filter(|at| reach.contains(**at)).count();
+            there as f64 * 100.0 / places.len() as f64
+        };
+        let (open, dry) = (part(reach), part(dry));
         println!(
-            "{index:4}  {things:6}  {:5}  {:8}  {:8}  {:21}  {open:7} %",
+            "{index:4}  {things:6}  {:5}  {:8}  {:8}  {:21}  {open:5.1} %  {dry:5.1} %",
             solid.count(),
             herds.len(),
             herds.iter().map(|s| s.count).sum::<u32>(),
             near.count(),
+        );
+    }
+    let all: u32 = map.spawner.iter().map(|s| s.count).sum();
+    println!("{all} monsters; metres from the gate, and how many there:");
+    let away = |s: &gamedata::Spawner| maths::far(s.center.map(f64::from), GATE);
+    for ring in 0..18 {
+        let from = f64::from(ring) * 100.0;
+        let of = |id| {
+            let here = map.spawner.iter().filter(|s| s.monster.0 == id);
+            let here = here.filter(|s| (from..from + 100.0).contains(&away(s)));
+            here.map(|s| s.count).sum::<u32>()
+        };
+        let [wolves, boars, bandits, leaders] = [1, 2, 3, 4].map(of);
+        println!(
+            "{from:4}  {wolves:3} wolves  {boars:3} boars  {bandits:3} bandits  {leaders} leaders"
         );
     }
 }

@@ -197,7 +197,8 @@ impl<'a> Builder<'a> {
             self.take(*at, 8.0);
         }
         // Where roads meet, and along them.
-        let ends = ROADS
+        let roads = roads();
+        let ends = roads
             .iter()
             .flat_map(|road| [road[0], road[road.len() - 1]]);
         let mut known: Vec<P> = Vec::new();
@@ -214,14 +215,18 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        for road in ROADS {
-            let line = crate::maths::curve(road);
+        self.fords();
+        for line in roads {
             let mut next = 45.0;
             for (i, ends) in line.windows(2).enumerate() {
                 if (i as f64) < next {
                     continue;
                 }
                 next = i as f64 + self.chance.range(38.0, 95.0);
+                // Their own stones stand at the fords.
+                if fords().iter().any(|ford| far(ford.at, ends[0]) < 24.0) {
+                    continue;
+                }
                 let way = [ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]];
                 let side = self.chance.one(&[-1.0, 1.0]) * self.chance.range(3.6, 4.8);
                 let length = way[0].hypot(way[1]).max(1e-6);
@@ -259,6 +264,40 @@ impl<'a> Builder<'a> {
                     } else {
                         break;
                     }
+                }
+            }
+        }
+    }
+
+    /// One sees from afar where a river can be crossed: tall stones on both banks, and flat
+    /// ones in a row through the water beside the way.
+    fn fords(&mut self) {
+        for ford in fords() {
+            let group = self.map.free_group();
+            self.map.groups.push(Group {
+                n: group,
+                within: None,
+                name: Some("Ford".into()),
+            });
+            let half = RIVERS[ford.river].1 / 2.0;
+            let place = |along: f64, across: f64| {
+                [
+                    ford.at[0] + ford.way[0] * along + ford.way[1] * across,
+                    ford.at[1] + ford.way[1] * along - ford.way[0] * across,
+                ]
+            };
+            for (along, across) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                let at = place(along * 3.4, across * (half + 4.2));
+                let yaw = self.chance.range(0.0, 360.0);
+                self.put("rock_tall", at, yaw, 1.15, Some(group));
+            }
+            let row = (half / 1.5).ceil() as i32;
+            for i in -row..=row {
+                for along in [-4.1, 4.1] {
+                    let [a, b, yaw] = [0.25, 0.25, 180.0].map(|v| self.chance.range(-v, v));
+                    let scale = self.chance.range(0.45, 0.65);
+                    let at = place(along + a, f64::from(i) * 1.5 + b);
+                    self.put("rock_flat", at, yaw, scale, Some(group));
                 }
             }
         }

@@ -8,10 +8,9 @@ use collision::distance;
 use protocol::{ClientMsg, EntityId, GameEvent, GameRequest, LogoutCancel, LogoutEvent};
 use tokio::time::Instant;
 
-use super::social::NEAR_THE_WOLVES;
 use crate::backend::Backend;
 use crate::bot::Bot;
-use crate::crew::HUNTING_MAP;
+use crate::places::{NEAR_THE_WOLVES, WORLD};
 use crate::seed::{newcomer_with, Seed};
 
 const BOLT: &str = "fire_bolt";
@@ -24,7 +23,7 @@ const GRACE: Duration = Duration::from_millis(200);
 
 pub async fn run(backend: &'static Backend) -> Result<String> {
     let seed = || Seed {
-        place: Some((HUNTING_MAP, NEAR_THE_WOLVES)),
+        place: Some((WORLD, NEAR_THE_WOLVES)),
         ..Seed::default()
     };
     let mut witness = newcomer_with(backend, seed()).await?;

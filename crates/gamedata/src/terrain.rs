@@ -10,6 +10,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::strips::Strips;
+
 /// Samples along each side of a height field, at most: 2048 m with one each half metre.
 const MAX_SAMPLES: usize = 4097;
 
@@ -50,7 +52,7 @@ pub struct Heightfield {
     /// Samples along x and z, at least 2 each.
     size: [usize; 2],
     /// Rows along x, the first one at the smallest z.
-    heights: Vec<f32>,
+    heights: Strips<f32>,
 }
 
 /// A place in the grid: the cell and where in it, 0..=1.
@@ -95,7 +97,7 @@ impl Heightfield {
             max,
             cell,
             size,
-            heights,
+            heights: Strips::new(size[0], &heights),
         })
     }
 
@@ -147,7 +149,7 @@ impl Heightfield {
         self.heights[index] = rounded(height, range);
     }
 
-    pub(crate) fn samples_mut(&mut self) -> &mut [f32] {
+    pub(crate) fn samples_mut(&mut self) -> &mut Strips<f32> {
         &mut self.heights
     }
 
@@ -160,16 +162,14 @@ impl Heightfield {
             let last = place(max[i], i).ceil() as usize;
             last.clamp(first[i] + 1, self.size[i] - 1)
         });
-        let rows = (first[1]..=last[1]).flat_map(|j| {
-            let row = j * self.size[0];
-            self.heights[row + first[0]..=row + last[0]].iter()
-        });
+        let rows = (first[1]..=last[1]).flat_map(|j| &self.heights.row(j)[first[0]..=last[0]]);
+        let heights: Vec<f32> = rows.copied().collect();
         let part = Self {
             min: self.position(first[0], first[1]),
             max: self.position(last[0], last[1]),
             cell: self.cell,
             size: [0, 1].map(|i| last[i] + 1 - first[i]),
-            heights: rows.copied().collect(),
+            heights: Strips::new(last[0] + 1 - first[0], &heights),
         };
         (part, [first, last])
     }
@@ -185,14 +185,14 @@ impl Heightfield {
     }
 
     /// All heights, rows along x, the first one at the smallest z.
-    pub fn samples(&self) -> &[f32] {
+    pub fn samples(&self) -> &Strips<f32> {
         &self.heights
     }
 
     /// The height of one sample; beyond the last one that of the last.
     pub fn sample(&self, i: usize, j: usize) -> f32 {
         let (i, j) = (i.min(self.size[0] - 1), j.min(self.size[1] - 1));
-        self.heights[j * self.size[0] + i]
+        *self.heights.at(i, j)
     }
 
     /// Where a sample lies, [x, z].
@@ -274,6 +274,11 @@ impl Heightfield {
             self.sample(i, j + 1),
             self.sample(i + 1, j + 1),
         ]
+    }
+
+    /// The cell at a place, the nearest one beyond the edge.
+    pub fn cell_at(&self, at: [f32; 2]) -> [usize; 2] {
+        self.spot(at).cell
     }
 
     fn spot(&self, at: [f32; 2]) -> Spot {
@@ -378,7 +383,7 @@ impl Terrain {
     }
 
     /// Whether the cell between the samples (i, j) and (i + 1, j + 1) can be
-    /// entered.
+    /// entered. Streams and ponds are not known here: [`crate::MapDef::is_cell_walkable`].
     pub fn is_cell_walkable(&self, i: usize, j: usize) -> bool {
         !self.is_cell_too_deep([i, j])
             && self.heights.steepest_squared([i, j]) <= self.max_slope * self.max_slope
@@ -396,7 +401,8 @@ impl Terrain {
     }
 
     /// Whether the cell at this place can be entered. Obstacles, and the room
-    /// that a character needs, are up to the collision crate.
+    /// that a character needs, are up to the collision crate, and streams and ponds to
+    /// [`crate::MapDef::is_walkable`].
     pub fn is_walkable(&self, x: f32, z: f32) -> bool {
         let [i, j] = self.heights.spot([x, z]).cell;
         self.is_cell_walkable(i, j)

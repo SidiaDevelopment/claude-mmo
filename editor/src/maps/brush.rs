@@ -491,7 +491,7 @@ mod tests {
             Some(Arc::new(Terrain::new(field(1.0), None, &rules))),
             Some(Arc::new(Painted {
                 ground: field(0.0),
-                surface: Surface::of(size, vec![[0, 0, 255]; 81 * 81]),
+                surface: Surface::of(size, &[[0, 0, 255]; 81 * 81]),
             })),
         )
     }

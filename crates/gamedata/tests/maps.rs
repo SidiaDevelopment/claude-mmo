@@ -438,7 +438,7 @@ fn grass_goes_where_things_go() {
     let again = follow(&gone, [], [cart], &scene.things, &scene.waters).unwrap();
     let pixels = again.surface.pixels().iter();
     let off = pixels
-        .zip(painted.surface.pixels())
+        .zip(painted.surface.pixels().iter())
         .filter(|(a, b)| a[2].abs_diff(b[2]) > 4);
     assert!(off.count() < 20);
     // What a person has painted bare beside it stays so.

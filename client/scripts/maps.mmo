@@ -1,6 +1,7 @@
-# From the town through the portal to the meadow and back, with a picture and
-# what the graphics card holds on each map: each map is loaded when it is
-# entered and dropped when it is left.
+# The large map, the small maps of the old town and meadow, and back, with a
+# picture and what the graphics card holds on each: a map is loaded when it is
+# entered and dropped when it is left. No portal leads there any more: the
+# pretend server puts the hero there.
 #   mmo-client --showcase --size 2560x1440 --script client/scripts/maps.mmo
 #   --var out=FOLDER  where the screenshots go
 set out client/screenshots/maps
@@ -10,19 +11,24 @@ login showcase showcase1
 screenshot ${out}/0-characters.png
 character Mira
 enter
-expect map town
+expect map world
 panel none
 wait 2
-screenshot ${out}/1-town.png
+screenshot ${out}/1-world.png
+measure world 3
+cue story_go town 0 0
+wait_until map town
+wait 2
+screenshot ${out}/2-town.png
 measure town 3
-enter_portal
-expect map meadow
+cue story_go meadow 0 0
+wait_until map meadow
 wait 2
-screenshot ${out}/2-meadow.png
+screenshot ${out}/3-meadow.png
 measure meadow 3
-enter_portal
-expect map town
+cue story_go world 140 1464
+wait_until map world
 wait 2
-screenshot ${out}/3-town-again.png
-measure town_again 3
+screenshot ${out}/4-world-again.png
+measure world_again 3
 exit
