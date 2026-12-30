@@ -130,6 +130,7 @@ More: [editor/README.md](editor/README.md).
    └──── QUIC ─────▶ gateway ──▶ world   (characters, which core owns which map)
                         │
                         ├──────▶ core-a0 ... core-a8   (the simulation, 20 times a second)
+                        │            └──▶ keeper   (items, gold, trades: the only one that writes them)
                         └──────▶ social, chat
                                                    PostgreSQL behind all of them
 ```
@@ -141,12 +142,13 @@ More: [editor/README.md](editor/README.md).
   are prepared once and kept in `.import/`, so the first start takes longer.
 - **Editor:** it shares the code that draws maps, effects and the interface
   with the client, so what it shows is what the game shows.
-- **Backend:** six services that talk gRPC to each other. Each keeps running
+- **Backend:** seven services that talk gRPC to each other. Each keeps running
   when another one is down: with chat or social gone the fight goes on, and
   when a map server dies its players return to character selection and can
   enter again once it is back.
 - **Server authority:** the map servers decide everything. Items and gold
-  change only inside database transactions, each with an audit row.
+  change only inside database transactions, each with an audit row, and only one
+  service writes them: the keeper, which the map servers ask.
 - **One clock:** the hour of the day comes from the server. The weather follows
   from its clock and the map, so the server need not send it. A day of the
   world lasts an hour.
@@ -173,7 +175,8 @@ The first run creates `.env` with random secrets, creates the development
 certificate in `certs\`, builds the images (several minutes), applies the
 database schema and starts everything: PostgreSQL, login, world, nine map
 servers ("cores", `core-a0` to `core-a8`: each runs one square of 512 m of the
-map, `core-a6` the one with the town), social, chat and the gateway. Only the login service (TCP 8443) and
+map, `core-a6` the one with the town), the keeper of items and gold, social, chat
+and the gateway. Only the login service (TCP 8443) and
 the gateway (UDP 4433) are reachable from outside Docker; PostgreSQL is
 reachable from this computer only.
 
@@ -368,7 +371,7 @@ crates/     what the programs share:
               gamedata, rules, story, collision, worldclock, ids    how the game works
               protocol, rpc, netclient, svc-common                  how the parts talk
               bundle, vfs, patch                                    the files packed for players, and updates
-services/   login, gateway, world, core, social, chat
+services/   login, gateway, world, core, keeper, social, chat
 client/     the game client
 launcher/   what players start: keeps the game up to date
 editor/     the editor for maps, effects, stories and the screens of the interface

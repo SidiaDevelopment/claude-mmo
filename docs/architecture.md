@@ -21,7 +21,8 @@ Only the lead changes this file, `crates/protocol`, `proto/`, `migrations/`,
                                                 (one stream per gateway per core)
 
  PostgreSQL: login (accounts, tickets) · world (characters: identity + ownership)
-             core (characters: simulation state, items, item_audit)
+             core (characters: where they are, health, experience, stories)
+             keeper (items, gold, and the audit of both: nobody else writes them)
 ```
 
 Each box is its own binary. PostgreSQL is the only infrastructure.
@@ -31,7 +32,8 @@ Each box is its own binary. PostgreSQL is the only infrastructure.
 | `login` | register, log in, issue session tickets | HTTPS 8443 (public), gRPC 50051 | PostgreSQL |
 | `gateway` | holds the client's QUIC connection, validates tickets, routes, limits | QUIC/UDP 4433 (public), gRPC 50054 (health only) | login, world, cores |
 | `world` | characters, registry of cores and maps, placement, ownership, sessions | gRPC 50052 | PostgreSQL, cores |
-| `core` | authoritative 20 Hz simulation of its maps | gRPC 50053 | PostgreSQL, world |
+| `core` | authoritative 20 Hz simulation of its maps, or of one area of a map | gRPC 50053 | PostgreSQL, world, keeper, other cores |
+| `keeper` | has and writes everything that characters own; trades. One process | gRPC 50057 | PostgreSQL |
 | `social` | friends, ignore, parties, guilds, presence | gRPC 50055 | PostgreSQL |
 | `chat` | channels and rate limits | gRPC 50056 | social |
 
@@ -49,11 +51,18 @@ Each box is its own binary. PostgreSQL is the only infrastructure.
   players on that core `LeftWorld { CoreUnavailable }` and returns them to
   character selection; the QUIC connection stays up. When the core is back
   (new `boot_id`), world clears its stale ownerships and players can re-enter.
+* `keeper` down: cores go on simulating. Whatever has to do with items or gold
+  waits, and after 8 seconds the player is told that it failed; then it is not
+  done later either. Gold that a monster was worth is asked for until it is
+  written. Nobody can enter. When the keeper is back it reads everything again
+  and the cores repeat what was not answered; nothing is lost or done twice.
+  Open trades end.
 * `gateway` down: its clients are disconnected. Cores unload (save + release)
   the characters attached through a broken link after 5 seconds.
 * PostgreSQL down: logins and world requests fail; cores keep simulating,
-  item operations fail with `ItemError::Failed` / `ActionError::Busy` and
-  character saves are retried.
+  item operations fail with `ItemError::Failed` / `ActionError::Busy` (the
+  keeper refuses them and connects again by itself) and character saves are
+  retried.
 
 ## 2. Workspace layout and owners
 
@@ -67,6 +76,7 @@ crates/gamedata     formats + loader for data/                       (lead)
 crates/svc-common   logging, env config, internal secret, health     (lead)
 crates/rules        item rules (and trade rules, phase 2). Pure: no I/O, no async,
                     no networking, no database.
+crates/keeping      what cores and the keeper tell each other, and the stored stories
 crates/collision    movement + collision on parry, shared by core, client, bots
 crates/scenery      draws a map: ground, things, grass, water, sky, weather; shared by client and editor
 crates/character    the player's own character: steps, keys, camera, body; shared by client and editor
@@ -79,11 +89,13 @@ crates/engine       client engine. Knows nothing about this game.
 crates/netclient    async client library: login HTTPS + QUIC session. Used by
                     the game client and the bots.
 services/login, services/gateway, services/world, services/core
+services/keeper     items, gold and trades: section 5, Belongings
 client              the game: states, prediction, UI, scripted mode
 tools/bots          headless bots, scenarios, load test, network simulator,
                     integration tests
 tools/maptool       checks the maps, finds the ways of the townsfolk
 tools/worldgen      makes the large test map (data/maps/world.map)
+tools/keeperload    measures how much the keeper and its database can do
 tools/migrate       one-off schema migration step                    (lead)
 tools/devcert       development certificate generator                (lead)
 proto/              gRPC definitions                                 (lead)
@@ -172,18 +184,16 @@ transfers to its maps are refused. A core that returns with the same
 dead. An eviction whose time limit passed during a stall leaves the
 ownership unchanged and answers `UNAVAILABLE`.
 
-**Fencing rule for cores.** Every transaction a core runs that writes a
-character's state or items must first lock and check ownership:
+**Fencing rule for cores.** Every write of a core to a character (position,
+health, experience, stories) names the owner and the epoch in the statement
+itself, and changes nothing if they are not the stored ones:
 
 ```sql
-SELECT 1 FROM characters
-WHERE id = $character AND owner_core = $me AND owner_epoch = $epoch
-FOR SHARE;            -- no row → roll back, unload the character
+UPDATE characters SET ... WHERE id = $character AND owner_core = $me AND owner_epoch = $epoch
 ```
 
-World's ownership update takes the row exclusively, so a transfer and an item
-transaction can never interleave: either the item transaction commits before
-the epoch changes, or it sees the new epoch and aborts.
+Items and gold are written by the keeper only. It knows the owner and the epoch of
+every character it has, and rejects who is not the owner: section 5, Belongings.
 
 Map transfers **(phase 2)** use the same steps: the source core saves and
 unloads (evict), world moves ownership (epoch + 1) and updates `map_id` and
@@ -257,22 +267,52 @@ A dead monster despawns and its spawner creates a new one after
   (UUID), owned by the player who dealt the most damage. A drop is *not yet
   an item*: it is a claim that exists only in the core's memory and vanishes
   after `loot_lifetime_secs` or when the core stops.
-* `PickUp` by the owner, in range, with a free bag slot → the core reserves
-  the drop and the slot and submits one transaction: fencing check, `INSERT
-  INTO items (... minted_from = drop_id)`, `INSERT INTO item_audit (mint)`.
-  Only after the commit does the item appear in the in-memory inventory and
-  the drop disappear. On failure the drop becomes available again. The
-  `UNIQUE (minted_from)` constraint guarantees one drop can never become two
-  items, even if a commit succeeded but its result was lost.
-* Every item operation (`MoveInBag`, `Equip`, `Unequip`, `Destroy`) is first
-  validated by the `rules` crate against the in-memory inventory, producing
-  a list of changes; the core writes those changes and matching audit rows
-  in one transaction (with the fencing check), and applies them in memory
-  only after the commit. Operations of one character run strictly one at a
-  time, in order; a bounded queue holds the rest (`ItemError::Busy` beyond
-  it). The inventory in memory therefore always equals the committed rows.
-* A core that is killed at any moment leaves the database consistent: each
-  transaction either happened completely (item row + audit row) or not at all.
+* `PickUp` by the owner, in range → the core reserves the drop and asks the
+  keeper to make an item of it. Only when the keeper has answered that it is
+  written does the drop disappear and the item show up. If it is refused (the bag
+  is full, the database is down) the drop is available again. The id of the
+  request is the `drop_id`, which is also the id of the item: one drop can never
+  become two items, whoever asks and however often.
+
+### Belongings: the keeper
+
+`services/keeper` is one process that has the items and the gold of everybody who
+is in the game in its memory, and is the only one that writes them, and both audit
+tables. Cores ask it for things of the game (`keeping::Act`: use, loot, earn, buy,
+sell, exchange, invite, offer, confirm), never for SQL. They keep a copy of what
+their players have, to show it and to work with it (attack, defense).
+
+* **Memory is a copy of what is written, never the other way round.** A
+  character is read when it enters and forgotten when it leaves the game. A
+  request is worked out with the rules in a draft; the draft is written; then
+  memory changes and the answer goes out.
+* **Requests are written in groups.** Whatever comes within 20 ms of the first one
+  (`KEEPER_WINDOW_MS`, at most `KEEPER_MAX_BATCH`) is one transaction over one
+  connection. A request that the rules refuse is just not in it. If the database
+  refuses the transaction, its requests are written one by one, so that only the
+  one that is in the way fails.
+* **At most once.** Every request has a random id, which stays the same when it
+  is repeated. The ids are written with the changes (`keeper_requests`, kept for
+  some minutes), and the answers are kept in memory: whoever asks again gets
+  the first answer, also from a keeper that has started since. An id whose
+  request was withdrawn, because the player has been told that it failed, is
+  never done afterwards.
+* **Order.** A core has one request at a time under way for each character, and a
+  queue of others.
+* **Who may ask.** Each request names character, core and epoch. The keeper
+  learns of a new owner when that core enters the character, and compares it with
+  the database. From then on the old one is rejected. Until then what it has
+  asked is still done, which is what makes a handover simple: nothing has to be
+  waited for, and the new core reads what is true. Loot is the exception: the
+  core that has the drop asks, whoever owns the character.
+* **One keeper.** It holds a lock of the database, and writes its own mark into
+  `keeper_reign`. One that has lost its connection and finds another mark stops:
+  what it has in memory is outdated.
+* **The line** (`proto/keeper.proto`) is one stream in each direction for each
+  core. A core that was cut off says which characters it has and repeats
+  everything that was not answered.
+
+How much it can do, measured: `docs/notes/keeper.md`.
 
 ### Persistence of character state
 
@@ -339,7 +379,8 @@ One PostgreSQL database; schema in `migrations/` (applied by `tools/migrate`).
 | `accounts`, `session_tickets` | login | |
 | `characters` (identity, `owner_core`, `owner_epoch`) | world | world also inserts the row with the start map and spawn position |
 | `characters` (`map_id`, position, `yaw`, `hp`, `saved_at`) | owning core | fenced by `owner_epoch` |
-| `items`, `item_audit` | owning core | one transaction per operation; `item_audit` is append-only |
+| `items`, `item_audit` | keeper | many operations in one transaction; `item_audit` is append-only |
+| `keeper_requests`, `keeper_reign` | keeper | ids of the requests of the last minutes; which keeper writes |
 
 Views `item_audit_mismatches` and `item_audit_chain_breaks` must always be
 empty; tests query them after every scenario.
@@ -476,10 +517,9 @@ least 1 each. Each gets `XpGained`.
 
 ### Gold, stacks, potions
 
-* **Gold changes only inside audited transactions**, exactly like items:
-  fencing check, `UPDATE characters SET gold`, one `gold_audit` row, in one
-  transaction, applied in memory after the commit. It uses the same
-  per-character operation queue as item operations. Monster gold goes to the
+* **Gold changes only inside audited transactions** of the keeper, exactly like
+  items: `characters.gold` and one `gold_audit` row, in one transaction. It uses
+  the same per-character operation queue as item operations. Monster gold goes to the
   loot owner at the kill (`GoldLooted`, then `Stats`).
 * Stacks: items whose template has `max_stack` > 1 have a `quantity`. Picking
   up or buying first fills existing stacks of that template, then free
@@ -504,7 +544,11 @@ with `ShopResult`, plus `InventoryChanged` and `Stats`.
 ### Trading
 
 The trade state machine lives in the `rules` crate (pure, proven with Kani):
-two offers (item ids + gold), two confirmation flags and a version.
+two offers (item ids + gold), two confirmation flags and a version. The trades
+themselves are in the keeper (`services/keeper/src/deals.rs`), so the two players
+may be on different cores, and cross a border of areas while they trade. Their
+cores pass on what they want, and watch what only they can see: distance, death,
+connection.
 
 * `Invite` (target alive, same map, within `trade_range`, neither busy) →
   target gets `Invited`; it expires after `trade_invite_secs`.
@@ -515,15 +559,12 @@ two offers (item ids + gold), two confirmation flags and a version.
 * `Confirm { version }` sets the sender's flag only if `version` is the
   current one (else `StaleVersion`).
 * **The trade completes only when both flags are set for the current
-  version.** The core then freezes both inventories (their operation queues
-  must be empty and stay blocked), asks `rules` for the resulting changes
-  (each side must have room, else `Closed { BagFull }`), and writes ONE
-  transaction: fencing check for both characters (locked in id order), item
-  moves with `from_character_id`, both gold deltas, audit rows sharing one
+  version.** The keeper then asks `rules` for the resulting changes (each side
+  must have room, else `Closed { BagFull }`) and writes them in ONE transaction:
+  item moves with `from_character_id`, both gold deltas, audit rows sharing one
   `op_id`. Committed → both get `InventoryChanged`, `Stats`,
-  `Closed { Completed }`. Failed or unknown outcome → nothing is applied in
-  memory until the committed rows have been re-read; `Closed { Failed }`.
-  The trade happens entirely or not at all.
+  `Closed { Completed }`. Not written → `Closed { Failed }`. The trade happens
+  entirely or not at all, also when one of the cores or the keeper dies.
 * It is cancelled, with nothing changing hands, when either player cancels,
   disconnects, leaves, dies, changes map (portal), or the two are farther
   apart than `trade_break_range`. Items in an open offer cannot be moved,
@@ -631,8 +672,8 @@ its `ChatContext` from social (fetched when it comes online, refreshed on
 | Table | Written by | Notes |
 |---|---|---|
 | `characters` (`level`, `xp`, `mana`) | owning core | simulation state, fenced |
-| `characters.gold`, `gold_audit` | owning core | transactions only; append-only audit |
-| `items.quantity`, new `item_audit` columns | owning core | |
+| `characters.gold`, `gold_audit` | keeper | transactions only; append-only audit |
+| `items.quantity`, new `item_audit` columns | keeper | |
 | `characters.map_id`, position | owning core; **world during a transfer** | world writes them in the same transaction as the ownership change |
 | `friends`, `ignores`, `parties`, `party_members`, `guilds`, `guild_members` | social | |
 
@@ -648,7 +689,10 @@ Views that must always be empty: `item_audit_mismatches`,
 | `CHAT_GRPC_ADDR` | chat | `0.0.0.0:50056` |
 | `SOCIAL_GRPC_URL` | gateway, chat, core | `http://127.0.0.1:50055` |
 | `CHAT_GRPC_URL` | gateway | `http://127.0.0.1:50056` |
-| `DATABASE_URL` | social | required |
+| `DATABASE_URL` | social, keeper | required |
+| `KEEPER_GRPC_ADDR` | keeper | `0.0.0.0:50057` |
+| `KEEPER_GRPC_URL` | core | `http://127.0.0.1:50057` |
+| `KEEPER_WINDOW_MS`, `KEEPER_MAX_BATCH` | keeper | `20`, `500` |
 
 In Compose: `core-a0` to `core-a8`, one for each area of `world`, `social`,
 `chat`. New characters start on `world.start_map` (`world`).
@@ -911,6 +955,10 @@ runs whole maps as described above.
   without a word puts them back into their day. A talker on another core is
   announced to the core of the one spoken to (`Message::Speaks`), so that they
   stop. Offers to join a quest go to the cores of the party members nearby
-  (`Message::Offer`). Trades still end, and need both players on one core.
+  (`Message::Offer`).
+* **Items, gold and trades** are the keeper's, so nothing has to be written before
+  a player is handed over, and trades go on. A drop stays with its core: whoever
+  picks it up from another one asks that core (`Message::PickUp`), which asks the
+  keeper.
 * **Clock:** all cores count ticks from one moment, kept in `world_clock`.
 * **F6** in the client shows the borders and which core owns whom.

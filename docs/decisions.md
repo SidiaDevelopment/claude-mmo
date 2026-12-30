@@ -138,3 +138,15 @@ Choices that fill gaps in the brief or depart from it, with the reason.
     when the files are read, and both files are named. The files of import
     settings (`.meta`) have no identity: pictures, models and sounds are still
     named by their paths.
+
+25. **One service, the keeper, has and writes what characters own** (user
+    decision, 2026-12-30). With nine cores on one map the right to write items moved
+    at every crossing of a border, players on different cores could not trade, and
+    every core had connections of its own to the database. Now cores ask the
+    keeper over gRPC, and it answers when a change is written. Every change is
+    written at once, never later from memory: losing a few seconds of position in
+    a crash is fine, losing an item is not. To spare the database, whatever comes
+    within 20 ms is one transaction. The price is about 35 ms for each action with
+    items, and one process that everybody needs: without it the world goes on, but
+    nobody can loot, trade or enter. It can be divided by character later; a
+    trade between two of its parts would then need a protocol of its own.

@@ -43,7 +43,7 @@ seconds of its own.
 ### What belongs to whom is decided by the database first
 
 A player plays on at the old core until world has written the new owner,
-and nothing it has is written meanwhile (`Step::Draining`). Do not turn this
+and its position is not saved meanwhile. Do not turn this
 round to save the few ticks: copies reach 10 m beyond the view of whoever is farthest out, so nobody
 sees them, and both cores could write otherwise.
 
@@ -85,6 +85,7 @@ border under the eyes of another and lets six fight at camps that lie on both
 sides of one. It expects no change of the core within the overlap zone. `scripts\areas-test.ps1 up`, `check` and `down` do all of it beside the
 development backend, with ports (22xxx) and a database of their own. Build
 nothing else during `check`: it measures pauses.
+`check` also takes `-Name quests` or another check that kills no containers.
 `down` before building again: the running cores lock `core.exe` ("Access is denied").
 A bot that "did not get from A to B" is often dead: `world` has 398 camps, some around every
 place where four areas meet, and a newcomer has 100 health. The message says so.
