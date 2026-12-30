@@ -1,7 +1,9 @@
-//! Where monsters are: few near where people live, many far from the town, and groups on
+//! Where monsters are: a few wolves before the gate for a first fight, then nothing worse
+//! than boars for a while, bandits only far away; few near where people live; and groups on
 //! both sides of every line between two areas.
 
 use gamedata::map::file::Spawner;
+use gamedata::map::inland::Inland;
 use gamedata::Terrain;
 
 use crate::ground::Ground;
@@ -10,6 +12,15 @@ use crate::plan::*;
 
 /// Monsters stay at least so far from the town, in metres.
 const FROM_TOWN: f64 = 120.0;
+/// But for these: where somebody new gets the first kills, so far from the gate, and how
+/// many small packs of the weakest kind there are.
+const FIRST: P = [68.0, 150.0];
+const FIRST_PACKS: usize = 7;
+/// So far from the gate there are only wolves, and up to here no bandits.
+const ONLY_WOLVES: f64 = 270.0;
+const NO_BANDITS: f64 = 480.0;
+/// Metres between two groups that are not at a line, near the town and far from it.
+const ROOM: P = [80.0, 74.0];
 
 /// Which cells one can walk to from the spawn, not counting what stands there.
 pub struct Reach {
@@ -20,7 +31,7 @@ pub struct Reach {
 }
 
 impl Reach {
-    pub fn new(terrain: &Terrain, spawn: [f32; 2]) -> Self {
+    pub fn new(terrain: &Terrain, inland: &Inland, spawn: [f32; 2]) -> Self {
         let heights = terrain.heights();
         let [columns, rows] = terrain.cells();
         let (min, _) = heights.bounds();
@@ -38,7 +49,9 @@ impl Reach {
         let mut next = vec![reach.index(spawn)];
         while let Some(index) = next.pop() {
             let (i, j) = (index % columns, index / columns);
-            if reach.open[index] || !inside(i, j) || !terrain.is_cell_walkable(i, j) {
+            let is_open =
+                |i, j| terrain.is_cell_walkable(i, j) && !inland.is_cell_too_deep(terrain, i, j);
+            if reach.open[index] || !inside(i, j) || !is_open(i, j) {
                 continue;
             }
             reach.open[index] = true;
@@ -57,7 +70,7 @@ impl Reach {
     }
 
     /// The part of a circle that can be reached.
-    fn share(&self, at: P, radius: f64) -> f64 {
+    pub fn share(&self, at: P, radius: f64) -> f64 {
         let points = (0..64).map(|i| {
             let (sin, cos) = (f64::from(i) * 2.4).sin_cos();
             let away = radius * (f64::from(i) / 64.0).sqrt();
@@ -92,6 +105,11 @@ impl Herds<'_> {
     }
 
     fn fits(&self, at: P, radius: f64, room: f64) -> bool {
+        from_town(at) > FROM_TOWN && self.is_free(at, radius, room)
+    }
+
+    /// The same without looking at how far the town is.
+    fn is_free(&self, at: P, radius: f64, room: f64) -> bool {
         let lived_in = PLACES.iter().filter(|p| p.kind.is_lived_in());
         let from_people = lived_in
             .map(|p| far(p.at, at) - p.radius)
@@ -100,8 +118,7 @@ impl Herds<'_> {
             .all
             .iter()
             .map(|s| far(s.at.map(f64::from), at) - f64::from(s.radius));
-        from_town(at) > FROM_TOWN
-            && to_line(at) > radius
+        to_line(at) > radius
             && from_people > radius + 14.0
             && at[1] < COAST - 25.0
             && from_others.fold(f64::INFINITY, f64::min) > radius + room
@@ -115,12 +132,16 @@ impl Herds<'_> {
         f64::from(field[self.ground.grid.index(at)])
     }
 
-    /// Wolves in the woods and the hills, boars in the meadows.
+    /// Wolves in the woods and the hills, boars in the meadows; the farther from the gate, the
+    /// worse.
     fn kind(&self, at: P, chance: &mut Chance) -> &'static str {
         let wild = noise(self.seed + 30, at, 230.0) + (self.ground.height(at) - 13.0) / 14.0;
         let sort = chance.next();
-        if sort < 0.14 {
+        let away = far(at, GATE);
+        if away > NO_BANDITS && sort < 0.10 + 0.12 * (away / 1700.0) {
             "bandit"
+        } else if away < ONLY_WOLVES {
+            "wolf"
         } else if wild > 0.1 {
             "wolf"
         } else {
@@ -160,7 +181,8 @@ pub fn spawners(seed: u64, ground: &Ground, reach: &Reach) -> Vec<Spawner> {
     for (corner, kinds) in [
         ([512.0, 512.0], ["wolf", "boar", "wolf", "bandit"]),
         ([1024.0, 512.0], ["wolf", "wolf", "wolf", "wolf"]),
-        ([512.0, 1024.0], ["boar", "wolf", "boar", "bandit"]),
+        // The road from the town passes here.
+        ([512.0, 1024.0], ["boar", "wolf", "boar", "wolf"]),
         ([1024.0, 1024.0], ["bandit", "bandit", "bandit", "bandit"]),
     ] {
         for (monster, (dx, dz)) in kinds
@@ -181,6 +203,18 @@ pub fn spawners(seed: u64, ground: &Ground, reach: &Reach) -> Vec<Spawner> {
     for at in [[1300.0, 895.0], [1210.0, 75.0]] {
         if herds.fits(at, 5.0, 0.0) {
             herds.add("alpha_wolf", at, 5.0, 1);
+        }
+    }
+    // Before the gate, one or two at a time: with their usual numbers and room they would come
+    // three at once.
+    let mut packs = 0;
+    for _ in 0..4000 {
+        let (sin, cos) = chance.range(0.0, std::f64::consts::TAU).sin_cos();
+        let away = chance.range(FIRST[0], FIRST[1]);
+        let at = [GATE[0] + sin * away, GATE[1] + cos * away];
+        if packs < FIRST_PACKS && from_town(at) > 40.0 && herds.is_free(at, 11.0, 15.0) {
+            herds.add("wolf", at, 11.0, 2);
+            packs += 1;
         }
     }
     // Pairs along the lines.
@@ -214,9 +248,14 @@ pub fn spawners(seed: u64, ground: &Ground, reach: &Reach) -> Vec<Spawner> {
         let at = [0; 2].map(|_| chance.range(20.0, SIDE - 20.0));
         let lonely = (from_town(at) / 700.0).min(1.0);
         let radius = chance.range(9.0, 13.0);
-        if herds.fits(at, radius, 64.0 - 28.0 * lonely) {
+        if herds.fits(at, radius, ROOM[0] + (ROOM[1] - ROOM[0]) * lonely) {
             let monster = herds.kind(at, &mut chance);
-            let count = if monster == "wolf" { 5 } else { 4 };
+            // Three wolves are enough for somebody who has only just left the gate.
+            let count = match monster {
+                "wolf" if far(at, GATE) < ONLY_WOLVES => 3,
+                "wolf" => 5,
+                _ => 4,
+            };
             herds.add(monster, at, radius, count);
         }
     }

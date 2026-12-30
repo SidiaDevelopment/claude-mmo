@@ -63,10 +63,7 @@ pub(super) fn map(file: &MapFile, map: &MapDef, report: &mut Report) {
     }
     // What characters have to get to must not lie on ground that is too steep or under
     // water.
-    let on_ground = |[x, z]: [f32; 2]| {
-        let terrain = map.terrain.as_ref();
-        terrain.is_none_or(|t| t.is_walkable(x, z))
-    };
+    let on_ground = |[x, z]: [f32; 2]| map.is_walkable(x, z);
     const NO_GROUND: &str = "it is on ground that is too steep or too deep under water";
     if !on_ground(file.spawn.at) {
         whole("the spawn is on ground that is too steep or too deep under water");
@@ -155,10 +152,8 @@ pub(super) fn portals(file: &MapFile, maps: &Registry<MapDef>, report: &mut Repo
             continue;
         };
         let here = maps.by_key(&file.key);
-        let on_ground = |map: Option<&MapDef>, [x, z]: [f32; 2]| {
-            let terrain = map.and_then(|m| m.terrain.as_ref());
-            terrain.is_none_or(|t| t.is_walkable(x, z))
-        };
+        let on_ground =
+            |map: Option<&MapDef>, [x, z]: [f32; 2]| map.is_none_or(|map| map.is_walkable(x, z));
         let to = portal.to;
         let arrives = (0..2).all(|i| to[i] > target.min[i] && to[i] < target.max[i]);
         let mut add = |reason: String| {

@@ -488,8 +488,7 @@ fn is_inside(map: &MapDef, at: &[f32; 2]) -> bool {
 }
 
 fn is_walkable(map: &MapDef, at: &[f32; 2]) -> bool {
-    let ground = map.terrain.as_ref();
-    is_inside(map, at) && ground.is_none_or(|t| t.is_walkable(at[0], at[1]))
+    is_inside(map, at) && map.is_walkable(at[0], at[1])
 }
 
 fn check_person(person: &Person, map: &MapDef) -> Result<(), String> {

@@ -168,6 +168,7 @@ pub fn around_people<'a>(map: &'a MapDef, people: &People) -> Cow<'a, MapDef> {
         hard_of: Vec::new(),
         soft: scene.soft.iter().filter(|o| near(o)).cloned().collect(),
         waters: scene.waters.clone(),
+        inland: scene.inland.clone(),
         bridges: scene.bridges.clone(),
         painted: scene.painted.as_ref().map(|p| Arc::new(p.part(min, max))),
     };

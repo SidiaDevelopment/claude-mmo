@@ -13,10 +13,14 @@ pub const CELL: f64 = 0.5;
 pub const MIN: P = [-32.0, -32.0];
 pub const MAX: P = [1568.0, 1600.0];
 pub const RANGE: [f32; 2] = [-6.5, 60.0];
-/// The water of a stream over its bed, and the bank over the bed.
-pub const DEPTH: f64 = 0.35;
+/// The water of a stream over its bed, too deep to wade, and the bank over the bed.
+pub const DEPTH: f64 = 1.0;
 const BANK: f64 = 1.9;
-const SLOPE: f64 = 0.62;
+pub const SLOPE: f64 = 0.62;
+/// The water over a ford, how far that is level along the river, and how it rises out of it.
+const FORD: f64 = 0.22;
+const FORD_WIDTH: P = [2.6, 7.5];
+const FORD_SLOPE: f64 = 0.26;
 /// Half of the road.
 const ROAD: f64 = 1.8;
 
@@ -211,7 +215,7 @@ impl Ground {
             let mut lowest = f64::INFINITY;
             let bed = line.iter().map(|at| {
                 lowest = lowest.min(f64::from(land[grid.index(*at)]) - BANK);
-                lowest.max(levels[*lake] - 0.5)
+                lowest.max(levels[*lake] - DEPTH)
             });
             let bed = even(&bed.collect::<Vec<_>>(), 12);
             let near = Near::new(&grid, &line, &bed, 48.0);
@@ -263,8 +267,7 @@ impl Ground {
         let mut to_road = vec![14f32; grid.len()];
         let mut paved = vec![-4f32; grid.len()];
         let (mut sum, mut weights) = (vec![0f32; grid.len()], vec![0f32; grid.len()]);
-        for (number, points) in ROADS.iter().enumerate() {
-            let line = curve(points);
+        for (number, line) in roads().into_iter().enumerate() {
             let mut height: Vec<f64> = line
                 .iter()
                 .map(|at| f64::from(land[grid.index(*at)]))
@@ -309,9 +312,27 @@ impl Ground {
                 if side < 14.0 {
                     let bed = f64::from(near.value[index]) + side.max(0.0) * SLOPE;
                     land[index] = land[index].min(bed as f32);
-                    to_water[index] = to_water[index].min(side.max(0.0) as f32);
+                    // Up to where the water meets the bank.
+                    let dry = (side - DEPTH / SLOPE).max(0.0);
+                    to_water[index] = to_water[index].min(dry as f32);
                 }
             }
+        }
+        for ford in fords() {
+            let (river, near) = &rivers[ford.river];
+            grid.around(ford.at, 24.0, |index, at, _| {
+                let off = [at[0] - ford.at[0], at[1] - ford.at[1]];
+                let along = (off[0] * ford.way[0] + off[1] * ford.way[1]).abs();
+                let side = (f64::from(near.away[index]) - river.width / 2.0).max(0.0);
+                let level = f64::from(near.value[index]) + DEPTH - FORD;
+                let height = level + side * FORD_SLOPE;
+                let old = f64::from(land[index]);
+                // Beyond this the bank is higher than the way out of the water: it is cut.
+                if near.away[index] < 48.0 && (height < old || side < 2.4) {
+                    let t = 1.0 - smooth(FORD_WIDTH[0], FORD_WIDTH[1], along);
+                    land[index] = mix(old, height, t) as f32;
+                }
+            });
         }
         for (middle, half) in LAKES {
             grid.around(*middle, half[0].max(half[1]) + 16.0, |index, at, _| {
@@ -338,7 +359,7 @@ impl Ground {
     }
 
     fn paint(&mut self, seed: u64, paved: &[f32], town: &Painted) {
-        let columns = self.grid.size[0];
+        let [columns, rows] = self.grid.size;
         let mut trodden = vec![-4f32; self.grid.len()];
         for place in PLACES {
             let radius = match place.kind {
@@ -359,11 +380,16 @@ impl Ground {
                 let road = ROAD - 0.2 - f64::from(self.to_road[index]) + ragged;
                 let bank = 0.5 - f64::from(self.to_water[index]) + ragged;
                 // Earth and stones show where it is steep.
-                let high = |step: usize| {
-                    let next = (index + step).min(self.drawn.len() - 1);
-                    f64::from(self.drawn[next] - self.drawn[index.saturating_sub(step)])
+                let (i, j) = (index % columns, index / columns);
+                // At the edge of the picture there is a neighbour on one side only.
+                let rise = |place: usize, count: usize, step: usize| {
+                    let before = place.min(1);
+                    let after = (count - 1 - place).min(1);
+                    let [low, high] = [index - before * step, index + after * step];
+                    let rise = f64::from(self.drawn[high] - self.drawn[low]);
+                    rise / ((before + after) as f64 * CELL)
                 };
-                let slope = high(1).hypot(high(columns)) / (2.0 * CELL);
+                let slope = rise(i, columns, 1).hypot(rise(j, rows, columns));
                 let steep = (slope - 0.62) * 7.0 + ragged;
                 let earth = road.max(bank).max(steep).max(f64::from(trodden[index]));
                 let cobbles = f64::from(paved[index]);

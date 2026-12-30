@@ -1,10 +1,12 @@
 //! What lies where: the design of the world. All numbers are metres on the map; z grows
 //! towards the sea. The lines between the areas are x or z = 512 and 1024.
 
-use crate::maths::P;
+use crate::maths::{curve, far, P};
 
 /// The playable side of the map.
 pub const SIDE: f64 = 1536.0;
+/// The road leaves the town here.
+pub const GATE: P = [146.0, 1345.0];
 /// Where the origin of the old town lies now.
 pub const TOWN: P = [140.0, 1464.0];
 /// The land ends here.
@@ -105,6 +107,81 @@ pub const RIVERS: &[(&[P], f64, usize)] = &[
         1,
     ),
 ];
+
+/// Where one wades through a river: about where it is, the river, and the paths that lead to
+/// it from both sides, each from a road or a place on.
+pub const FORDS: &[(P, usize, &[P], &[P])] = &[
+    // From the road through the middle to the shepherds.
+    (
+        [898.0, 575.0],
+        0,
+        &[[843.0, 590.0], [868.0, 580.0]],
+        &[[925.0, 578.0], [955.0, 588.0]],
+    ),
+    // From there to the bandits' fort.
+    (
+        [925.0, 1070.0],
+        0,
+        &[[755.0, 1070.0], [820.0, 1090.0], [880.0, 1078.0]],
+        &[[965.0, 1062.0], [1005.0, 1040.0]],
+    ),
+    // Past the chapel from the western road to the one to the four stones.
+    (
+        [386.0, 466.0],
+        1,
+        &[[270.0, 462.0], [310.0, 452.0], [355.0, 460.0]],
+        &[[420.0, 466.0], [494.0, 456.0]],
+    ),
+];
+
+/// A ford as it lies on its river.
+pub struct Ford {
+    pub at: P,
+    /// The way of the water there, with length 1.
+    pub way: P,
+    pub river: usize,
+    /// Where one walks: the path from end to end.
+    pub path: Vec<P>,
+}
+
+pub fn fords() -> Vec<Ford> {
+    let of = |(about, river, from, to): &(P, usize, &[P], &[P])| {
+        let line = curve(RIVERS[*river].0);
+        let near = |i: &usize| far(line[*i], *about);
+        let i = (3..line.len() - 3).min_by(|a, b| near(a).total_cmp(&near(b)));
+        let i = i.expect("a river has a length");
+        let way = [0, 1].map(|k| line[i + 3][k] - line[i - 3][k]);
+        let length = way[0].hypot(way[1]);
+        let (at, way) = (line[i], way.map(|v| v / length));
+        // Straight through the water, towards the side where the path goes on.
+        let mut across = [way[1], -way[0]];
+        let on = [0, 1].map(|k| to[0][k] - at[k]);
+        if across[0] * on[0] + across[1] * on[1] < 0.0 {
+            across = across.map(|v| -v);
+        }
+        let beside = |by: f64| [0, 1].map(|k| at[k] + across[k] * by);
+        let through = [-12.0, -6.0, 0.0, 6.0, 12.0].map(beside);
+        let path = from
+            .iter()
+            .copied()
+            .chain(through)
+            .chain(to.iter().copied());
+        Ford {
+            at,
+            way,
+            river: *river,
+            path: path.collect(),
+        }
+    };
+    FORDS.iter().map(of).collect()
+}
+
+/// All roads and the paths to the fords, as soft lines.
+pub fn roads() -> Vec<Vec<P>> {
+    let fords = fords().into_iter().map(|ford| ford.path);
+    let roads = ROADS.iter().map(|road| road.to_vec());
+    roads.chain(fords).map(|road| curve(&road)).collect()
+}
 
 /// Lakes: middle, and half the size.
 pub const LAKES: &[(P, P)] = &[
@@ -323,8 +400,9 @@ pub const PLACES: &[Place] = &[
     // Area 6
     place("Gatefield Farm", Kind::Farm, [265.0, 1255.0], 30.0, 10.0),
     place("Orchard Farm", Kind::Farm, [90.0, 1215.0], 30.0, 80.0),
-    // On the line between areas 6 and 7
-    place("Smugglers", Kind::Camp, [512.0, 1285.0], 14.0, 180.0),
+    // On the line between areas 6 and 7, by the sea and well away from the coast road: it is
+    // the first camp that somebody from the town could walk into.
+    place("Smugglers", Kind::Camp, [512.0, 1405.0], 14.0, 180.0),
     // Area 7
     place("Lakeside", Kind::Farm, [755.0, 1345.0], 30.0, 0.0),
     place("Barrow Ruins", Kind::Ruins, [620.0, 1420.0], 18.0, 50.0),

@@ -276,6 +276,11 @@ impl Heightfield {
         ]
     }
 
+    /// The cell at a place, the nearest one beyond the edge.
+    pub fn cell_at(&self, at: [f32; 2]) -> [usize; 2] {
+        self.spot(at).cell
+    }
+
     fn spot(&self, at: [f32; 2]) -> Spot {
         let place = [0, 1].map(|i| {
             let last = (self.size[i] - 1) as f32;
@@ -378,7 +383,7 @@ impl Terrain {
     }
 
     /// Whether the cell between the samples (i, j) and (i + 1, j + 1) can be
-    /// entered.
+    /// entered. Streams and ponds are not known here: [`crate::MapDef::is_cell_walkable`].
     pub fn is_cell_walkable(&self, i: usize, j: usize) -> bool {
         !self.is_cell_too_deep([i, j])
             && self.heights.steepest_squared([i, j]) <= self.max_slope * self.max_slope
@@ -396,7 +401,8 @@ impl Terrain {
     }
 
     /// Whether the cell at this place can be entered. Obstacles, and the room
-    /// that a character needs, are up to the collision crate.
+    /// that a character needs, are up to the collision crate, and streams and ponds to
+    /// [`crate::MapDef::is_walkable`].
     pub fn is_walkable(&self, x: f32, z: f32) -> bool {
         let [i, j] = self.heights.spot([x, z]).cell;
         self.is_cell_walkable(i, j)

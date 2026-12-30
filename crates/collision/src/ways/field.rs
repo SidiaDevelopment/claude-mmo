@@ -119,7 +119,7 @@ impl Field {
             field.come_near(low, high, |at| shape.distance(at));
         }
         if let Some(terrain) = &map.terrain {
-            field.keep_off_steep_ground(terrain);
+            field.keep_off_steep_ground(map, terrain);
         }
         field.prices(map, people);
         field
@@ -162,10 +162,9 @@ impl Field {
 
     /// Cells that are too steep or too deep are as solid as walls, with the inner corners of
     /// the stairs that they make filled by half, as in `terrain.rs`.
-    fn keep_off_steep_ground(&mut self, terrain: &Terrain) {
+    fn keep_off_steep_ground(&mut self, map: &MapDef, terrain: &Terrain) {
         let [columns, rows] = terrain.cells();
-        let is_open =
-            |i: usize, j: usize| i < columns && j < rows && terrain.is_cell_walkable(i, j);
+        let is_open = |i: usize, j: usize| i < columns && j < rows && map.is_cell_walkable(i, j);
         let open: Vec<bool> = (0..rows)
             .flat_map(|j| (0..columns).map(move |i| (i, j)))
             .map(|(i, j)| is_open(i, j))
