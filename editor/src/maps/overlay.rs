@@ -3,6 +3,7 @@
 
 use engine::egui::{Align2, Color32, FontId, Painter, Rect, Shape as Drawn, Stroke};
 use engine::{Vec2, Vec3};
+use gamedata::areas::AreaGrid;
 use gamedata::map::component::{MarkKind, Solid};
 use gamedata::map::edit::Entry;
 use gamedata::map::file::MapFile;
@@ -35,6 +36,7 @@ pub struct Overlays {
     pub ways: bool,
     pub names: bool,
     pub grid: bool,
+    pub cores: bool,
 }
 
 impl Default for Overlays {
@@ -52,13 +54,14 @@ impl Default for Overlays {
             ways: false,
             names: true,
             grid: false,
+            cores: false,
         }
     }
 }
 
 impl Overlays {
     /// Each with its name, what it is for, and its short name for scripts.
-    pub fn all(&mut self) -> [(&mut bool, &'static str, &'static str, &'static str); 12] {
+    pub fn all(&mut self) -> [(&mut bool, &'static str, &'static str, &'static str); 13] {
         [
             (
                 &mut self.blocks,
@@ -123,6 +126,12 @@ impl Overlays {
                 "The grid that places snap to",
                 "grid",
             ),
+            (
+                &mut self.cores,
+                "Server areas",
+                "The parts of a large map that a core each runs, with their numbers",
+                "cores",
+            ),
         ]
     }
 
@@ -142,6 +151,8 @@ impl Overlays {
 }
 
 pub const CHOSEN: Color32 = Color32::from_rgb(255, 178, 64);
+/// Unlike anything on the ground or among the entries.
+const CORES: Color32 = Color32::from_rgb(255, 105, 220);
 const HARD: Color32 = Color32::from_rgb(235, 72, 60);
 const SOFT: Color32 = Color32::from_rgb(240, 200, 60);
 const MARK: Color32 = Color32::from_rgb(120, 220, 230);
@@ -309,6 +320,9 @@ impl View<'_> {
         // What is held over the map has the next number.
         self.thing(lines, self.map.next);
         self.edge(lines);
+        if self.show.cores {
+            self.cores(lines);
+        }
         icons
     }
 
@@ -320,6 +334,52 @@ impl View<'_> {
         let around = shapes::outline(&shapes::corners(middle, half, 0.0), true, 4.0);
         let color = Color32::from_white_alpha(70);
         lines.dashed(&self.along(&around), 2.0, color);
+    }
+
+    /// Where one core hands over to the next.
+    fn cores(&self, lines: &mut Lines) {
+        let Some(areas) = AreaGrid::of(&self.stage.def) else {
+            return;
+        };
+        for index in 0..areas.count() {
+            let (min, max) = areas.rect(index);
+            // Each border once: the edge of the map is none.
+            let sides = [
+                (min[0] > areas.min[0]).then_some([min, [min[0], max[1]]]),
+                (min[1] > areas.min[1]).then_some([min, [max[0], min[1]]]),
+            ];
+            for ends in sides.into_iter().flatten() {
+                let points = self.along(&shapes::outline(&ends, false, 4.0));
+                lines.path(&points, 5.0, Color32::from_black_alpha(120));
+                lines.path(&points, 2.5, CORES);
+            }
+        }
+    }
+
+    /// The numbers of the areas of the cores: in the middle of each from far away, and
+    /// beside its border from near.
+    pub fn core_numbers(&self, painter: &Painter, lines: &Lines) {
+        let areas = AreaGrid::of(&self.stage.def).filter(|_| self.show.cores);
+        let Some(areas) = areas else {
+            return;
+        };
+        let lens = lines.lens();
+        let target = [lens.camera.target.x, lens.camera.target.z];
+        let here = areas.index_at(target[0], target[1]);
+        for index in 0..areas.count() {
+            let (min, max) = areas.rect(index);
+            let middle = [0, 1].map(|i| (min[i] + max[i]) / 2.0);
+            let is_far = lens.scale_at(self.on(middle, 0.0)) * (max[0] - min[0]) < 900.0;
+            let at = if is_far || index == here {
+                middle
+            } else {
+                [0, 1].map(|i| target[i].clamp(min[i] + 6.0, max[i] - 6.0))
+            };
+            let at = self.on(at, 1.0);
+            if let Some(at) = lens.on_window(at) {
+                label(painter, at, &format!("Area {index}"), CORES);
+            }
+        }
     }
 
     fn grid(&self, lines: &mut Lines) {
@@ -348,8 +408,22 @@ impl View<'_> {
         }
     }
 
+    /// Too far away to be seen as more than a dot: a large map has tens of thousands of them.
+    fn is_tiny(&self, lines: &Lines, at: Place, extent: f32) -> bool {
+        lines.lens().scale_at(self.on(at, 0.0)) * extent < 1.0
+    }
+
     fn blocks(&self, lines: &mut Lines) {
         for blocker in &self.stage.blockers {
+            let (Obstacle::Box { center, .. } | Obstacle::Cylinder { center, .. }) =
+                &blocker.obstacle;
+            let extent = match &blocker.obstacle {
+                Obstacle::Box { half_extents, .. } => half_extents[0].max(half_extents[1]),
+                Obstacle::Cylinder { radius, .. } => *radius,
+            };
+            if self.is_tiny(lines, *center, extent) {
+                continue;
+            }
             let color = if blocker.soft { SOFT } else { HARD };
             let (around, height) = match &blocker.obstacle {
                 Obstacle::Box {
@@ -398,6 +472,11 @@ impl View<'_> {
 
     fn marks(&self, lines: &mut Lines) {
         for placed in &self.stage.def.scene.things {
+            if placed.component.marks.is_empty()
+                || self.is_tiny(lines, [placed.at[0], placed.at[2]], 0.5)
+            {
+                continue;
+            }
             for mark in &placed.component.marks {
                 for spot in placed.spots(mark) {
                     let color = match mark.kind {

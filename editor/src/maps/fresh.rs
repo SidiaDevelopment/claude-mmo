@@ -8,8 +8,12 @@ use ids::MapId;
 
 use crate::shell::BAD;
 
-/// Metres. More takes long to walk over and to draw.
-pub const SIDES: std::ops::RangeInclusive<f32> = 32.0..=400.0;
+/// Metres.
+pub const SIDES: std::ops::RangeInclusive<f32> = 32.0..=2048.0;
+/// Metres from one height of the ground to the next, with how that is written.
+const SPACINGS: [(f32, &str); 4] = [(0.25, "0.25"), (0.5, "0.5"), (1.0, "1"), (2.0, "2")];
+/// More places along a side than this no picture of the ground may have.
+const MOST: f32 = 4096.0;
 /// The ground can be shaped between these heights later; flat ground is at 0.
 const LOW: f32 = -10.0;
 const HIGH: f32 = 20.0;
@@ -22,6 +26,8 @@ pub struct Wish {
     pub name: String,
     pub key: String,
     pub side: f32,
+    /// Metres from one height of its ground to the next.
+    pub spacing: f32,
 }
 
 pub struct Dialog {
@@ -29,6 +35,7 @@ pub struct Dialog {
     /// None: made from the name.
     key: Option<String>,
     side: f32,
+    spacing: f32,
     focused: bool,
 }
 
@@ -62,6 +69,7 @@ impl Dialog {
             name: String::new(),
             key: None,
             side: 128.0,
+            spacing: 0.5,
             focused: false,
         }
     }
@@ -113,11 +121,29 @@ impl Dialog {
                     .max_decimals(0);
                 ui.add(side);
                 ui.label("metres on each side");
-                for side in [64.0, 128.0, 256.0] {
+            });
+            ui.horizontal(|ui| {
+                field(ui, "");
+                for side in [64.0, 128.0, 256.0, 512.0, 1024.0, 2048.0] {
                     if ui.small_button(format!("{side}")).clicked() {
                         self.side = side;
                     }
                 }
+            });
+            ui.horizontal(|ui| {
+                field(ui, "A height every");
+                for (spacing, name) in SPACINGS {
+                    let fits = self.side / spacing <= MOST;
+                    let button = egui::Button::selectable(self.spacing == spacing, name);
+                    if ui.add_enabled(fits, button).clicked() {
+                        self.spacing = spacing;
+                    }
+                }
+                // The next one that is possible for this size.
+                while self.side / self.spacing > MOST {
+                    self.spacing *= 2.0;
+                }
+                ui.label("metres");
             });
             ui.add_space(4.0);
             ui.weak("Flat grass with a wood around it. Players appear in the middle.");
@@ -145,6 +171,7 @@ impl Dialog {
                         name: self.name.trim().to_owned(),
                         key,
                         side: self.side.round(),
+                        spacing: self.spacing,
                     });
                 }
             });
@@ -180,13 +207,7 @@ pub fn make(folder: &Path, id: MapId, wish: &Wish) -> Result<(), String> {
     if path.exists() {
         return Err(format!("{} is there already", path.display()));
     }
-    // A height for every half metre, or for every metre of a large map.
-    let points = if wish.side <= 200.0 {
-        wish.side * 2.0
-    } else {
-        wish.side
-    } as u32
-        + 1;
+    let points = (wish.side / wish.spacing).round().clamp(1.0, MOST) as u32 + 1;
     let count = (points * points) as usize;
     let heights: Vec<u8> = FLAT.to_be_bytes().repeat(count);
     // No cobbles, no earth, and grass everywhere.

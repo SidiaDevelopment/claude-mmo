@@ -18,6 +18,7 @@
 
 mod attributes;
 pub mod belongings;
+mod border;
 mod combat;
 mod fixtures;
 pub mod grid;
@@ -43,25 +44,29 @@ mod townsfolk;
 mod trade;
 mod transfer;
 pub mod view;
+mod wire;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
+use gamedata::areas::AreaGrid;
 use gamedata::GameData;
 use protocol::{EntityId, GameRequest, MapId, MoveInput};
 use rpc::core::DropReason;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
-use crate::area::AreaStart;
+use crate::area::{unix_ms, AreaStart};
 use crate::config::Timings;
 use crate::persistence::{Job, JobResult, StayId};
 use crate::social::{Parties, PartyChange};
 use crate::store::{CharacterSave, LastSave, Progress, StoreError, StoredCharacter};
 use crate::world::{Release, TransferCall, TransferOutcome};
 use belongings::Belongings;
+use border::crossing::{Crossing, Early, Gone};
+use border::{Area, Said};
 use map::{Character, MapState};
 use outbox::{Link, LinkId, LinkSender, Session};
 use story_state::StoryState;
@@ -222,6 +227,10 @@ enum Phase {
         entity: EntityId,
         leaves_at: Option<Instant>,
         transfer: Option<Transfer>,
+        /// Never at the same time as a transfer.
+        crossing: Option<Crossing>,
+        /// Until when its gateway may take to follow it from another core.
+        expected: Option<Instant>,
     },
     /// Off the map; its final state is being saved.
     Leaving(Leaving),
@@ -250,6 +259,10 @@ pub struct Sim {
     longest_timer: u32,
     /// By the instance of the stay that has ended.
     handovers: HashMap<u64, Handover>,
+    /// Clients that are here before their character.
+    early: HashMap<Uuid, Early>,
+    /// Clients of characters that were handed to another core a moment ago.
+    gone: HashMap<Uuid, Gone>,
     parties: Parties,
     links: HashMap<LinkId, Arc<Link>>,
     outputs: Outputs,
@@ -272,9 +285,7 @@ impl Sim {
         // Noted once, before the first tick, and counted in ticks from then on: a clock
         // that is set while the core runs must not make the world jump.
         let world_time = start.tick_zero_unix_ms as f64 / 1000.0;
-        let mut sim = Self::starting_at(world_time, data, map_ids, timings, outputs)?;
-        sim.start = start;
-        Ok(sim)
+        Self::build(start, world_time, data, map_ids, timings, outputs)
     }
 
     /// The same at any world time, for tests.
@@ -285,6 +296,20 @@ impl Sim {
         timings: Timings,
         outputs: Outputs,
     ) -> anyhow::Result<Self> {
+        let start = AreaStart::whole_maps();
+        Self::build(start, world_time, data, map_ids, timings, outputs)
+    }
+
+    fn build(
+        start: AreaStart,
+        world_time: f64,
+        data: &GameData,
+        map_ids: &[MapId],
+        timings: Timings,
+        outputs: Outputs,
+    ) -> anyhow::Result<Self> {
+        // The cores of a map that is cut count the same ticks; others begin with 0.
+        let tick = start.area.map_or(0, |_| start.tick_at(unix_ms()));
         anyhow::ensure!(!map_ids.is_empty(), "CORE_MAPS names no map");
         let data = Arc::new(data.clone());
         let versions = OfferVersions::default();
@@ -295,11 +320,25 @@ impl Sim {
                     .maps
                     .get(*id)
                     .with_context(|| format!("{} does not exist", data.maps.label(*id)))?;
-                MapState::new(def.clone(), data.clone(), versions.clone(), world_time)
+                let area = start.area.map(|index| {
+                    let grid = AreaGrid::of(def)
+                        .with_context(|| format!("map {} is not cut into areas", def.key))?;
+                    anyhow::ensure!(index < grid.count(), "area {index} does not exist");
+                    let view_distance = data.game.world.view_distance;
+                    Ok(Area::new(grid, index, view_distance))
+                });
+                MapState::new(
+                    def.clone(),
+                    data.clone(),
+                    versions.clone(),
+                    world_time,
+                    area.transpose()?,
+                    tick,
+                )
             })
             .collect::<anyhow::Result<_>>()?;
         Ok(Self {
-            start: AreaStart::whole_maps(),
+            start,
             longest_timer: timers::longest(&data),
             data,
             timings,
@@ -307,11 +346,13 @@ impl Sim {
             stays: HashMap::new(),
             departed: HashMap::new(),
             handovers: HashMap::new(),
+            early: HashMap::new(),
+            gone: HashMap::new(),
             parties: Parties::new(),
             links: HashMap::new(),
             outputs,
             last_instance: 0,
-            tick: 0,
+            tick,
             new_stories: None,
             stop_by: None,
         })
@@ -320,6 +361,11 @@ impl Sim {
     /// Characters this core is responsible for.
     pub fn character_count(&self) -> usize {
         self.stays.len()
+    }
+
+    /// The tick that comes next has at least this number. For cores that count the same ticks.
+    pub fn skip_to(&mut self, tick: u32) {
+        self.tick = self.tick.max(tick.saturating_sub(1));
     }
 
     /// Ticks since the start.
@@ -371,18 +417,19 @@ impl Sim {
                 epoch,
                 session,
             } => self.attach(link, character, epoch, session, now),
-            // For the simulation of areas to fill in; until then nobody is handed over.
             FromLink::AttachHandedOver {
                 link,
                 character,
                 epoch,
                 session,
-            } => self.attach(link, character, epoch, session, now),
-            FromLink::DebugCores { .. } => {}
+            } => self.attach_handed_over(link, character, epoch, session, now),
+            FromLink::DebugCores {
+                character,
+                session,
+                on,
+            } => self.said(character, &session, Said::DebugCores(on), now),
             FromLink::Detach { character, session } => {
-                if let Some((map, entity)) = self.find_active(character, &session) {
-                    self.disconnected(character, map, entity, now);
-                }
+                self.said(character, &session, Said::Gone, now);
                 self.handovers
                     .retain(|_, h| h.character != character || h.session.id != session);
             }
@@ -390,20 +437,12 @@ impl Sim {
                 character,
                 session,
                 request,
-            } => {
-                if let Some((map, entity)) = self.find_active(character, &session) {
-                    self.request(character, map, entity, request);
-                }
-            }
+            } => self.said(character, &session, Said::Game(request), now),
             FromLink::Move {
                 character,
                 session,
                 inputs,
-            } => {
-                if let Some((map, entity)) = self.find_active(character, &session) {
-                    self.maps[map].push_inputs(entity, &inputs);
-                }
-            }
+            } => self.said(character, &session, Said::Moves(inputs), now),
         }
     }
 
@@ -413,7 +452,11 @@ impl Sim {
         self.tick = self.tick.wrapping_add(1);
         self.swap_stories();
         for map in &mut self.maps {
-            map.tick(self.tick, &self.parties);
+            map.begin_tick(self.tick);
+        }
+        self.drain_border(now);
+        for map in &mut self.maps {
+            map.tick(&self.parties);
         }
         self.collect_earnings();
         for map in 0..self.maps.len() {
@@ -422,6 +465,7 @@ impl Sim {
             }
         }
         self.enter_portals(now);
+        self.cross_borders(now);
         let (tick, longest) = (self.tick, self.longest_timer);
         self.departed
             .retain(|_, d| tick < d.left.saturating_add(longest));
@@ -430,6 +474,8 @@ impl Sim {
         self.start_due_saves(now);
         self.start_checks(now);
         self.check_owners(now);
+        self.check_crossings(now);
+        self.fill_border();
         self.stop_by
             .is_none_or(|stop_by| !self.finish_shutdown(now >= stop_by))
     }
@@ -665,6 +711,8 @@ impl Sim {
                     entity,
                     leaves_at: None,
                     transfer: None,
+                    crossing: None,
+                    expected: None,
                 };
                 // Spread the periodic saves of players who enter together.
                 stay.saving.due = now + self.timings.save_interval.mul_f32(fastrand::f32());
@@ -674,9 +722,10 @@ impl Sim {
                 map,
                 entity,
                 leaves_at,
+                expected,
                 ..
             } => {
-                *leaves_at = None;
+                (*leaves_at, *expected) = (None, None);
                 (*map, *entity)
             }
             Phase::Loading { .. } | Phase::Leaving(_) => return refuse(),
@@ -687,7 +736,7 @@ impl Sim {
                 previous.send_dropped(character, DropReason::Evicted);
             }
         }
-        state.attach(entity, Session { link, id: session });
+        state.attach(entity, Session::new(link, session));
     }
 
     /// The map and entity of a character, if `session` is the one attached.
@@ -709,15 +758,18 @@ impl Sim {
     fn disconnected(&mut self, character: Uuid, map: usize, entity: EntityId, now: Instant) {
         let wait = self.logout_time();
         // On the way to another map it is out of the game already.
-        if wait.is_zero() || self.is_transferring(character) {
+        if self.is_transferring(character) || wait.is_zero() && !self.is_crossing(character) {
             self.leave(character, now);
             return;
         }
         self.maps[map].disconnect(entity);
-        if let Some(Phase::Active { leaves_at, .. }) =
-            self.stays.get_mut(&character).map(|s| &mut s.phase)
+        if let Some(Phase::Active {
+            leaves_at,
+            expected,
+            ..
+        }) = self.stays.get_mut(&character).map(|s| &mut s.phase)
         {
-            *leaves_at = Some(now + wait);
+            (*leaves_at, *expected) = (Some(now + wait), None);
         }
     }
 
@@ -835,8 +887,10 @@ impl Sim {
             .iter()
             .filter(|(_, stay)| match &stay.phase {
                 Phase::Waiting { loaded, .. } => now >= *loaded + self.timings.attach_timeout,
+                // Not while it is being given to another core: that lets it go then.
                 Phase::Active {
                     leaves_at: Some(at),
+                    crossing: None,
                     ..
                 } => now >= *at,
                 _ => false,
@@ -851,7 +905,7 @@ impl Sim {
             .stays
             .iter()
             .filter(|(_, stay)| {
-                matches!(stay.phase, Phase::Active { map, entity, .. }
+                matches!(stay.phase, Phase::Active { map, entity, crossing: None, .. }
                     if self.maps[map].is_logged_out(entity))
             })
             .map(|(id, _)| *id)
@@ -901,7 +955,7 @@ impl Sim {
             };
             let state = &mut self.maps[*map];
             let session = state.player(*entity).and_then(|p| p.session.as_ref());
-            if session.is_some_and(|s| s.link.id == link) {
+            if session.is_some_and(|s| s.is_on(link)) {
                 state.disconnect(*entity);
                 *leaves_at = Some(leave);
                 affected += 1;
@@ -921,7 +975,11 @@ impl Sim {
                 // written: the character could belong to another core already.
                 let saveable = matches!(
                     s.phase,
-                    Phase::Active { transfer: None, .. } | Phase::Leaving(_)
+                    Phase::Active {
+                        transfer: None,
+                        crossing: None,
+                        ..
+                    } | Phase::Leaving(_)
                 );
                 saveable && !s.saving.in_flight && now >= s.saving.due
             })

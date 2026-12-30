@@ -21,7 +21,7 @@ use gamedata::map::Draft;
 use gamedata::Pose;
 use ids::{AssetId, MapId, SpotId};
 
-use super::doc::{Doc, Item};
+use super::doc::{Doc, Item, State};
 use super::inspector::{
     self, angle, does_and_moves, key_field, metres, number, place, solid, tools, when_stretched,
     words, Wish,
@@ -57,7 +57,7 @@ pub struct Card {
 
 /// What the bench knows of the real maps.
 pub struct Bench {
-    maps: Arc<Vec<Draft>>,
+    maps: Arc<Vec<State>>,
     /// The components as they are in their files.
     real: Arc<Components>,
     /// Stands for the one that is worked on: only what its model does.
@@ -196,7 +196,7 @@ fn with_core(real: &Components, core: AssetId) -> Components {
 }
 
 /// The components and the maps as they are, and what is wrong with them, if that is known.
-type Given = (Arc<Components>, Arc<Vec<Draft>>, Option<Arc<Vec<Found>>>);
+type Given = (Arc<Components>, Arc<Vec<State>>, Option<Arc<Vec<Found>>>);
 
 /// Checks all maps with another state of a component, and finds the ways that it changes.
 fn attempt(
@@ -251,7 +251,7 @@ impl Store {
     pub fn into_bench(self) -> Self {
         let mut store = self;
         let maps = std::mem::take(&mut store.docs);
-        let maps = maps.into_iter().map(|doc| doc.draft).collect();
+        let maps = maps.into_iter().map(|doc| doc.in_file()).collect();
         let bench = Bench {
             maps: Arc::new(maps),
             real: store.base.components.clone(),
@@ -414,10 +414,10 @@ impl Store {
             if let Ok(real) = bench.real.with(&file, component) {
                 bench.real = Arc::new(real);
             }
-            for draft in Arc::make_mut(&mut bench.maps) {
-                let ways = trial.ways.iter().find(|(key, _)| *key == draft.file.key);
+            for state in Arc::make_mut(&mut bench.maps) {
+                let ways = trial.ways.iter().find(|(key, _)| *key == state.map.key);
                 if let Some((_, ways)) = ways {
-                    draft.ways = Some(ways.clone());
+                    state.ways = Some(Arc::new(ways.clone()));
                 }
             }
             // The maps are now what they were tried with.
@@ -425,8 +425,7 @@ impl Store {
             self.set_core(&bench);
             if let Some(index) = self.by_key(key) {
                 let doc = &mut self.docs[index];
-                let (map, ground) = (doc.map.clone(), doc.ground.clone());
-                doc.mark_saved(map, None, ground);
+                doc.mark_saved(doc.state());
             }
             self.set_stamps(stamps(&self.folder));
         }
@@ -481,10 +480,10 @@ impl Store {
     }
 
     /// The real maps, also at the bench.
-    pub fn real_maps(&self) -> Vec<Draft> {
+    pub fn real_maps(&self) -> Vec<State> {
         match &self.bench {
             Some(bench) => bench.maps.to_vec(),
-            None => self.docs.iter().map(Doc::as_draft).collect(),
+            None => self.docs.iter().map(Doc::state).collect(),
         }
     }
 
@@ -494,8 +493,8 @@ impl Store {
             return Some(self.docs[index].map.name.clone());
         }
         let bench = self.bench.as_ref()?;
-        let map = bench.maps.iter().find(|draft| draft.file.key == key)?;
-        Some(map.file.name.clone())
+        let state = bench.maps.iter().find(|state| state.map.key == key)?;
+        Some(state.map.name.clone())
     }
 
     pub fn map_file(&self, key: &str) -> Option<&MapFile> {
@@ -503,8 +502,8 @@ impl Store {
             return Some(&self.docs[index].map);
         }
         let bench = self.bench.as_ref()?;
-        let map = bench.maps.iter().find(|draft| draft.file.key == key)?;
-        Some(&map.file)
+        let state = bench.maps.iter().find(|state| state.map.key == key)?;
+        Some(&state.map)
     }
 }
 

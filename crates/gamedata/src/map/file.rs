@@ -446,6 +446,13 @@ impl MapFile {
     }
 
     pub fn thing(&self, n: u32) -> Option<&Thing> {
-        self.things.iter().find(|thing| thing.n == n)
+        Some(&self.things[self.place_of(n)?])
+    }
+
+    /// Where a thing is in the list. They mostly stand in the order of their numbers.
+    pub fn place_of(&self, n: u32) -> Option<usize> {
+        let quick = self.things.binary_search_by_key(&n, |thing| thing.n);
+        let search = || self.things.iter().position(|thing| thing.n == n);
+        quick.ok().or_else(search)
     }
 }

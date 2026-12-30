@@ -6,7 +6,7 @@ use engine::egui::{self, pos2, vec2, Color32, CornerRadius, FontId, Rect, RichTe
 use gamedata::map::component::{Behaviour, Component};
 use gamedata::map::problem::At;
 use gamedata::map::uses;
-use gamedata::map::MapFiles;
+use gamedata::map::{Draft, MapFiles};
 use ids::AssetId;
 
 use super::doc::Item;
@@ -390,12 +390,16 @@ impl Maps {
     fn look_up_uses(&mut self, id: AssetId) {
         let revision = self.store.revision();
         let known = self.shelf.uses.as_ref();
-        if known.is_some_and(|(of, at, _)| *of == id && *at == revision) {
+        let is_dragged = self.drag.is_some();
+        if known.is_some_and(|(of, at, _)| *of == id && (*at == revision || is_dragged)) {
             return;
         }
         let files = MapFiles {
             components: self.store.base.components.clone(),
-            drafts: self.store.real_maps(),
+            // Only their things count.
+            drafts: (self.store.real_maps().iter())
+                .map(|state| Draft::new((*state.map).clone()))
+                .collect(),
         };
         let uses = uses::of_component(&files, id).into_iter().map(|one| {
             let map = one.file.trim_end_matches(".map").to_owned();

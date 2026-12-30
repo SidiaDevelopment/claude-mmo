@@ -4,6 +4,7 @@
 
 pub mod harness;
 pub mod process;
+pub mod realm;
 pub mod stage;
 pub mod tale;
 

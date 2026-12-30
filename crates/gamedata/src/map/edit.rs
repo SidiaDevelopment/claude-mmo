@@ -159,7 +159,8 @@ impl MapFile {
         }
         match (at, entry) {
             (At::Thing(n), Entry::Thing(new)) => {
-                put(self.things.iter_mut().find(|t| t.n == n), new);
+                let place = self.place_of(n);
+                put(place.map(|place| &mut self.things[place]), new);
             }
             (At::Wall(i), Entry::Wall(new)) => put(self.walls.get_mut(i), new),
             (At::Spawner(i), Entry::Spawner(new)) => put(self.spawners.get_mut(i), new),

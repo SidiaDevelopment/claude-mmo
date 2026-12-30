@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
 
 use super::{Control, FromLink, Sim};
+use crate::area::unix_ms;
 use crate::stats::Stats;
 
 pub const TICK: Duration = Duration::from_millis(1000 / protocol::TICK_HZ as u64);
@@ -53,12 +54,30 @@ fn run(
             let Ok(message) = links.try_recv() else { break };
             sim.handle_link(message, start);
         }
+        let clock = sim.start.area.is_some();
+        if clock {
+            // The same tick as on the other cores of the map, whenever this one woke up.
+            sim.skip_to(sim.start.tick_at(unix_ms()));
+        }
         let running = sim.tick(start);
         stats.set_counts(sim.character_count(), sim.monster_count());
         // The work of the tick, without the sleep below.
         stats.record_tick(start.elapsed());
         if !running {
             return;
+        }
+
+        if clock {
+            // Ticks that were missed are skipped: the others have not waited either.
+            let due = u64::from(sim.current_tick()) + 1;
+            let due = sim.start.tick_zero_unix_ms + due * TICK.as_millis() as u64;
+            let now = unix_ms();
+            if now > due + MAX_LAG.as_millis() as u64 {
+                let behind_ms = now - due;
+                tracing::warn!(behind_ms, "simulation fell behind; skipping ticks");
+            }
+            std::thread::sleep(Duration::from_millis(due.saturating_sub(now)));
+            continue;
         }
 
         next += TICK;

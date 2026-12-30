@@ -53,11 +53,27 @@ impl Window {
         let coming = Coming::new(&self.maps.store, self.doc());
         let fresh = coming.done(true).unwrap().unwrap();
         let known = |stage: &Stage| {
-            let (def, blockers) = (&stage.def, &stage.blockers);
-            format!("{:?} {:?} {blockers:?}", def.scene.things, def.obstacle)
+            let (def, scene) = (&stage.def, &stage.def.scene);
+            [
+                ("things", format!("{:?}", scene.things)),
+                (
+                    "obstacles",
+                    format!("{:?} {:?}", def.obstacle, scene.hard_of),
+                ),
+                ("soft obstacles", format!("{:?}", scene.soft)),
+                ("blockers", format!("{:?}", stage.blockers)),
+                ("objects", format!("{:?}", def.object)),
+                ("parts", format!("{:?}", stage.parts_in_order())),
+            ]
         };
-        assert!(known(stage) == known(&fresh));
+        for ((what, is), (_, fresh)) in known(stage).into_iter().zip(known(&fresh)) {
+            let differs = is.bytes().zip(fresh.bytes()).position(|(a, b)| a != b);
+            let from = differs.unwrap_or(0).saturating_sub(200);
+            let part = |text: &str| text.chars().skip(from).take(500).collect::<String>();
+            assert!(is == fresh, "{what}:\n{}\n{}", part(&is), part(&fresh));
+        }
         assert_eq!(stage.def.terrain, fresh.def.terrain);
+        assert!(stage.def.scene.painted == fresh.def.scene.painted);
     }
 }
 
@@ -163,4 +179,44 @@ fn walking_right_after_a_stroke_goes_over_the_new_ground() {
     let walk = window.maps.walk.as_ref().unwrap();
     assert!(walk.position().y > before + 0.4, "{}", walk.position().y);
     window.is_as_if_opened();
+}
+
+#[test]
+fn what_blocks_follows_things_without_the_whole_map() {
+    let mut window = Window::new("beside-things", "town");
+    window.waits = false;
+    // A house with parts and a crate of its own, moved, turned and put away.
+    let is = window.component("crate");
+    let new = acts::instance(&window.maps.store, is, PLACE, 0.0).unwrap();
+    window.maps.place(new);
+    let n = window.doc().things()[0];
+    window.wait(2);
+    assert!(window.is_exact());
+    window.is_as_if_opened();
+    for chosen in [vec![n], vec![45], vec![12, n, 804]] {
+        let items: Vec<Item> = chosen.iter().map(|n| thing(*n)).collect();
+        window.maps.gestures += 1;
+        let tag = window.maps.gestures;
+        for i in 1..4 {
+            window.maps.drag = Some(view::Drag::Orbit);
+            let doc = window.maps.doc_mut().unwrap();
+            doc.since_start(tag, |map| {
+                let by = [i as f32 * 0.7, -0.3];
+                shapes::change(map, &items, |entry| shapes::move_entry(entry, by))
+            });
+            window.maps.follow();
+        }
+        window.maps.finish_change();
+        window.until_exact();
+        window.is_as_if_opened();
+    }
+    window.maps.doc_mut().unwrap().choose(vec![thing(n)]);
+    window.maps.delete();
+    window.until_exact();
+    window.is_as_if_opened();
+    for command in [Command::Undo, Command::Undo, Command::Undo, Command::Redo] {
+        window.maps.run(&command);
+        window.until_exact();
+        window.is_as_if_opened();
+    }
 }

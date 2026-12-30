@@ -513,6 +513,7 @@ impl Maps {
                 key: super::fresh::key_of(&name),
                 name,
                 side: 80.0,
+                spacing: 0.5,
             }),
             Act::Group(n) => {
                 if let Some(doc) = self.doc_mut() {

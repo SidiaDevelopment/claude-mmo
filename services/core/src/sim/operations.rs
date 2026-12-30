@@ -339,6 +339,11 @@ impl MapState {
         }
     }
 
+    pub(super) fn pick_up_refused(&self, entity: EntityId, reason: ActionError) {
+        let action = ActionKind::PickUp;
+        self.send(entity, GameEvent::ActionRejected { action, reason });
+    }
+
     pub(super) fn send(&self, entity: EntityId, event: GameEvent) {
         if let Some(player) = self.player(entity) {
             player.send(&ServerMsg::Game(event));
@@ -485,16 +490,13 @@ impl Sim {
             }
             GameRequest::Respawn => (ActionKind::Respawn, state.respawn_player(entity)),
             GameRequest::PickUp { drop } => {
-                let reserved = state.reserve_drop(entity, drop);
-                let queued = reserved.and_then(|drop| {
-                    let drop = PickedDrop { map, ..drop };
-                    if state.enqueue(entity, Kind::PickUp { drop }) {
-                        return Ok(());
-                    }
-                    state.free_drop(drop);
-                    Err(ActionError::Busy)
-                });
-                (ActionKind::PickUp, queued)
+                // One of another core has to come here first.
+                match state.fetch_drop(entity, drop) {
+                    None => self.pick_up(map, entity, drop),
+                    Some(Ok(())) => {}
+                    Some(Err(reason)) => state.pick_up_refused(entity, reason),
+                }
+                return self.run(character);
             }
             GameRequest::Item { req, op } => {
                 if !state.enqueue(
@@ -533,6 +535,23 @@ impl Sim {
         self.run(character);
     }
 
+    /// Lets a player pick up a drop of this core, as soon as nothing else is being written.
+    pub(super) fn pick_up(&mut self, map: usize, entity: EntityId, drop: EntityId) {
+        let state = &mut self.maps[map];
+        let reserved = state.reserve_drop(entity, drop);
+        let queued = reserved.and_then(|drop| {
+            let drop = PickedDrop { map, ..drop };
+            if state.enqueue(entity, Kind::PickUp { drop }) {
+                return Ok(());
+            }
+            state.free_drop(drop);
+            Err(ActionError::Busy)
+        });
+        if let Err(reason) = queued {
+            state.pick_up_refused(entity, reason);
+        }
+    }
+
     /// Queues the gold earned in this tick.
     pub(super) fn collect_earnings(&mut self) {
         for map in 0..self.maps.len() {
@@ -553,6 +572,10 @@ impl Sim {
         let Some((map, entity)) = self.on_map(character) else {
             return;
         };
+        // Everything waits for the core that it goes to, or until it stays after all.
+        if self.is_crossing(character) {
+            return;
+        }
         let mut refused = 0;
         loop {
             let state = &mut self.maps[map];

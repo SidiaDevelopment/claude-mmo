@@ -4,7 +4,7 @@
 //! the same place twice within a stroke paints it once. Only shaping adds up, for as long as
 //! the button is held.
 
-use std::sync::Arc;
+use std::collections::HashMap;
 
 use gamedata::map::painted::{depth_of, of_depth, of_free, REACH};
 use gamedata::map::pictures::Pictures;
@@ -173,11 +173,44 @@ pub struct Stroke {
     /// Where the brush was last.
     last: Option<Place>,
     /// Metres from each place to the stroke.
-    away: Vec<f32>,
+    away: Squares<f32>,
     /// The heights without the steps of the pictures, or slow changes would get lost in
-    /// them: walked and drawn.
-    walked: Vec<f32>,
-    drawn: Vec<f32>,
+    /// them.
+    heights: Squares<Height>,
+}
+
+#[derive(Clone, Copy)]
+struct Height {
+    walked: f32,
+    drawn: f32,
+}
+
+/// Something for each place that a stroke has come to: the others take no room and no time,
+/// however large the map is.
+struct Squares<T>(HashMap<[usize; 2], Vec<T>>);
+
+/// Places along each side of a square.
+const SIDE: usize = 32;
+
+impl<T: Copy> Squares<T> {
+    fn new() -> Self {
+        Self(HashMap::new())
+    }
+
+    fn get(&self, [i, j]: [usize; 2]) -> Option<T> {
+        let square = self.0.get(&[i / SIDE, j / SIDE])?;
+        square.get(j % SIDE * SIDE + i % SIDE).copied()
+    }
+
+    /// `first`: what a place has that was not come to yet.
+    fn at(&mut self, [i, j]: [usize; 2], first: impl Fn([usize; 2]) -> T) -> &mut T {
+        let square = [i / SIDE, j / SIDE];
+        let places = self.0.entry(square).or_insert_with(|| {
+            let of = |k: usize| [square[0] * SIDE + k % SIDE, square[1] * SIDE + k / SIDE];
+            (0..SIDE * SIDE).map(|k| first(of(k))).collect()
+        });
+        &mut places[j % SIDE * SIDE + i % SIDE]
+    }
 }
 
 /// 0 to 1 without corners.
@@ -273,22 +306,11 @@ impl Stroke {
         start: &Pictures,
         range: [f32; 2],
     ) -> Option<Self> {
-        let grid = start.grid()?;
-        let count = grid.samples().len();
-        let (mut away, mut walked, mut drawn) = (Vec::new(), Vec::new(), Vec::new());
-        match work {
-            Work::Paint(_) => {
-                start.painted.as_ref()?;
-                away = vec![f32::INFINITY; count];
-            }
-            Work::Shape(..) => {
-                walked = grid.samples().to_vec();
-                if let Some(painted) = &start.painted {
-                    drawn = painted.ground.samples().to_vec();
-                }
-            }
-        }
-        Some(Self {
+        let has_picture = match work {
+            Work::Paint(_) => start.is_painted(),
+            Work::Shape(..) => start.has_heights(),
+        };
+        has_picture.then(|| Self {
             tag,
             work,
             tip,
@@ -296,16 +318,15 @@ impl Stroke {
             start: start.clone(),
             now: start.clone(),
             last: None,
-            away,
-            walked,
-            drawn,
+            away: Squares::new(),
+            heights: Squares::new(),
         })
     }
 
     /// The height that the ground had when it began: the brush does not climb up what it
     /// has just raised.
     pub fn height(&self, x: f32, z: f32) -> f32 {
-        self.start.grid().map_or(0.0, |grid| grid.height_at(x, z))
+        self.start.height_at(x, z)
     }
 
     /// Goes on to a place. `seconds`: since the last time.
@@ -329,24 +350,24 @@ impl Stroke {
     }
 
     fn paint(&mut self, paint: Paint, from: Place, to: Place) {
-        let (Some(start), Some(now)) = (&self.start.painted, &mut self.now.painted) else {
+        let Some(grid) = self.start.grid() else {
             return;
         };
-        let grid = &start.ground;
-        let columns = grid.size()[0];
         let far = self.tip.radius + EDGE * (1.0 + 2.0 * self.tip.softness);
         let [across, along] = cells(grid, from, to, far.max(self.tip.radius + MEADOW));
-        let (old, new) = (
-            start.surface.pixels(),
-            Arc::make_mut(now).surface.pixels_mut(),
-        );
         for j in along {
             for i in across.clone() {
-                let index = j * columns + i;
                 let away = to_line(grid.position(i, j), from, to);
-                if away < self.away[index] {
-                    self.away[index] = away;
-                    new[index] = self.tip.paint(paint, old[index], away);
+                let nearest = self.away.at([i, j], |_| f32::INFINITY);
+                if away >= *nearest {
+                    continue;
+                }
+                *nearest = away;
+                if let Some(old) = self.start.pixel([i, j]) {
+                    let new = self.tip.paint(paint, old, away);
+                    if self.now.pixel([i, j]) != Some(new) {
+                        self.now.set_pixel([i, j], new);
+                    }
                 }
             }
         }
@@ -361,8 +382,11 @@ impl Stroke {
         let radius = self.tip.radius;
         let [across, along] = cells(grid, at, at, radius);
         // Of what is seen; without a picture of it that is where one walks.
-        let is_drawn = !self.drawn.is_empty();
-        let seen = if is_drawn { &self.drawn } else { &self.walked };
+        let start = |at: [usize; 2]| Height {
+            walked: self.start.walked(at),
+            drawn: self.start.drawn(at),
+        };
+        let seen = |at: [usize; 2]| self.heights.get(at).unwrap_or_else(|| start(at)).drawn;
         let cell = grid.position(1, 0)[0] - grid.position(0, 0)[0];
         let near = ((radius * 0.35 / cell).round() as isize).max(1);
         let around = |i: usize, j: usize| {
@@ -380,7 +404,7 @@ impl Stroke {
                 for near in [near, (near + 1) / 2] {
                     let i = (i as isize + di * near).clamp(0, columns as isize - 1) as usize;
                     let j = (j as isize + dj * near).clamp(0, rows as isize - 1) as usize;
-                    sum += seen[j * columns + i];
+                    sum += seen([i, j]);
                 }
             }
             sum / 16.0
@@ -393,10 +417,9 @@ impl Stroke {
                 if weight <= 0.0 {
                     continue;
                 }
-                let index = j * columns + i;
                 let towards = |to: f32| {
                     let part = 1.0 - (-SETTLE * strength * weight * seconds).exp();
-                    (to - seen[index]) * part
+                    (to - seen([i, j])) * part
                 };
                 let by = match shape {
                     Shape::Raise => RISE * strength * weight * seconds,
@@ -404,45 +427,37 @@ impl Stroke {
                     Shape::Smooth => towards(around(i, j)),
                     Shape::Flatten => towards(level),
                 };
-                changes.push((index, by));
+                changes.push(([i, j], by));
             }
         }
         let [low, high] = self.range;
-        for (index, by) in changes {
-            if !is_drawn {
-                self.walked[index] = (self.walked[index] + by).clamp(low, high);
-                continue;
-            }
-            let above = self.walked[index] - self.drawn[index];
-            let mut height = (self.drawn[index] + by).clamp(low, high);
+        for (at, by) in changes {
+            let place = self.heights.at(at, start);
+            let above = place.walked - place.drawn;
+            let mut height = (place.drawn + by).clamp(low, high);
             if above > DECK {
                 // The deck of a bridge stays, and the ground stays below it.
-                height = height.min(self.walked[index] - DECK - 0.01);
-                self.drawn[index] = height;
+                height = height.min(place.walked - DECK - 0.01);
             } else {
-                self.walked[index] = (height + above).clamp(low, high);
-                self.drawn[index] = height;
+                place.walked = (height + above).clamp(low, high);
             }
+            place.drawn = height;
         }
     }
 
     /// Puts the heights into the pictures.
     fn write(&mut self, from: Place, to: Place) {
-        let Some(terrain) = &mut self.now.terrain else {
+        let Some(grid) = self.start.grid() else {
             return;
         };
-        let heights = Arc::make_mut(terrain).heights_mut();
-        let columns = heights.size()[0];
-        let [across, along] = cells(heights, from, to, self.tip.radius);
-        let places = along.flat_map(|j| across.clone().map(move |i| j * columns + i));
-        let places: Vec<usize> = places.collect();
-        for index in &places {
-            heights.set(*index, self.walked[*index], self.range);
-        }
-        if let Some(painted) = &mut self.now.painted {
-            let ground = &mut Arc::make_mut(painted).ground;
-            for index in places {
-                ground.set(index, self.drawn[index], self.range);
+        let [across, along] = cells(grid, from, to, self.tip.radius);
+        for j in along {
+            for i in across.clone() {
+                // Places that were not come to are as they were.
+                if let Some(height) = self.heights.get([i, j]) {
+                    self.now.set_walked([i, j], height.walked, self.range);
+                    self.now.set_drawn([i, j], height.drawn, self.range);
+                }
             }
         }
     }
@@ -450,6 +465,8 @@ impl Stroke {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use gamedata::map::painted::{Painted, Surface};
     use gamedata::{Terrain, TerrainConfig};
 
@@ -470,13 +487,13 @@ mod tests {
             field
         };
         let rules = TerrainConfig::default();
-        Pictures {
-            terrain: Some(Arc::new(Terrain::new(field(1.0), None, &rules))),
-            painted: Some(Arc::new(Painted {
+        Pictures::new(
+            Some(Arc::new(Terrain::new(field(1.0), None, &rules))),
+            Some(Arc::new(Painted {
                 ground: field(0.0),
                 surface: Surface::of(size, vec![[0, 0, 255]; 81 * 81]),
             })),
-        }
+        )
     }
 
     fn tip(radius: f32) -> Tip {
@@ -500,7 +517,7 @@ mod tests {
         let start = yard();
         let way = [[-5.0, 0.0], [0.0, 0.0], [5.0, 0.0]];
         let path = painted(Paint::Earth, tip(1.5), &start, &way);
-        let depth = |pictures: &Pictures, at| pictures.painted.as_ref().unwrap().depths(at);
+        let depth = |pictures: &Pictures, at| pictures.flat().painted.unwrap().depths(at);
         assert!((depth(&path, [0.0, 0.0]).1 - 1.5).abs() < 0.05);
         assert!(depth(&path, [2.0, 1.5]).1.abs() < 0.05);
         assert!(depth(&path, [2.0, 2.3]).1 < -0.7);
@@ -529,7 +546,7 @@ mod tests {
     #[test]
     fn grass_is_kept_away_and_grows_again() {
         let start = yard();
-        let free = |pictures: &Pictures, at| pictures.painted.as_ref().unwrap().free(at);
+        let free = |pictures: &Pictures, at| pictures.flat().painted.unwrap().free(at);
         let bare = painted(Paint::Bare, tip(1.0), &start, &[[0.0, 0.0]]);
         assert_eq!(free(&bare, [0.0, 0.5]), 0.0);
         assert!((free(&bare, [0.0, 2.0]) - 1.0).abs() < 0.05);
@@ -555,14 +572,14 @@ mod tests {
             }
             stroke.now
         };
-        let walk = |pictures: &Pictures, x, z| pictures.grid().unwrap().height_at(x, z);
+        let walk = |pictures: &Pictures, x, z| pictures.height_at(x, z);
         let hill = shaped(Shape::Raise, 0.0, &start, [3.0, 3.0], 50);
         let top = walk(&hill, 3.0, 3.0);
         assert!((top - RISE).abs() < 0.05, "{top}");
         assert!((0.5..top).contains(&walk(&hill, 4.5, 3.0)));
         assert!(walk(&hill, 6.1, 3.0).abs() < 1e-3);
         // Where one walks and what is drawn stay together.
-        let drawn = hill.painted.as_ref().unwrap().ground.height_at(3.0, 3.0);
+        let drawn = hill.drawn_at(3.0, 3.0);
         assert!((drawn - top).abs() < 1e-3);
         let lower = walk(&shaped(Shape::Smooth, 0.0, &hill, [3.0, 3.0], 25), 3.0, 3.0);
         assert!(lower < top - 0.3, "{lower}");
@@ -571,7 +588,7 @@ mod tests {
         // A deck stays where it is; the ground does not come up through it.
         let under = shaped(Shape::Raise, 0.0, &start, [-9.0, -9.0], 100);
         assert_eq!(walk(&under, -9.5, -9.5), walk(&start, -9.5, -9.5));
-        let ground = under.painted.as_ref().unwrap().ground.height_at(-9.5, -9.5);
+        let ground = under.drawn_at(-9.5, -9.5);
         assert!((0.8..0.95).contains(&ground), "{ground}");
         // Nothing gets higher than the picture can say.
         let most = shaped(Shape::Raise, 0.0, &start, [3.0, 3.0], 2000);

@@ -294,6 +294,9 @@ impl Sim {
         if !self.is_current(stay) {
             return;
         }
+        if self.owner_read_for_crossing(character, &result, now) {
+            return;
+        }
         let Some(Transfer {
             step: Step::Checking(check),
             ..

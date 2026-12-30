@@ -130,6 +130,9 @@ enum Check {
     Quests,
     /// Chat and social are killed again and again while bots fight.
     EdgeKill,
+    /// Walking and fighting over the borders between the cores of the large map.
+    /// Not in the suite.
+    Borders,
 }
 
 #[derive(Args)]
@@ -233,6 +236,7 @@ async fn run_check(name: Check, args: &BackendArgs, seed: Option<u64>) -> anyhow
         Check::Transfer => checks::transfer(backend).await,
         Check::Quests => checks::quests(backend).await,
         Check::EdgeKill => checks::edge_kill(backend).await,
+        Check::Borders => checks::borders(backend).await,
     }?;
     passed(&summary);
     Ok(())

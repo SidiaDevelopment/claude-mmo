@@ -2,9 +2,11 @@
 
 use collision::distance;
 use protocol::{EntityId, GameEvent, StoryId, TICK_HZ};
+use serde::{Deserialize, Serialize};
 use story::Entry;
 
 use super::map::MapState;
+use super::wire;
 use crate::social::Parties;
 
 /// Nobody farther away than this is asked, in metres.
@@ -14,8 +16,9 @@ const OFFER_SECONDS: u8 = 30;
 const MAX_OFFERS: usize = 8;
 
 /// A quest that a player can join.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Offer {
+    #[serde(with = "wire::entry")]
     entry: Entry,
     /// The tick at which it is over.
     until: u32,

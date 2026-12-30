@@ -5,7 +5,7 @@ use protocol::{EntityId, GameEvent, MonsterId, Vec3};
 use uuid::Uuid;
 
 use super::attributes::Attributes;
-use super::map::{MapState, Player};
+use super::map::MapState;
 use super::monsters::Monster;
 use super::view::Audience;
 use crate::social::Parties;
@@ -46,42 +46,35 @@ impl MapState {
     /// or is on the way to another one gets nothing.
     pub(super) fn reward_kills(&mut self, parties: &Parties) {
         for kill in std::mem::take(&mut self.kills) {
-            let here = |p: &Player| !p.frozen;
-            let present = self
-                .players
-                .values()
-                .any(|p| p.character.id == kill.owner && here(p));
-            if present && kill.gold > 0 {
-                self.earned.push(Earned {
-                    character: kill.owner,
-                    amount: kill.gold,
-                });
-            }
             let party = parties.get(&kill.owner);
             let range = self.data.game.party.share_range;
-            let sharing: Vec<EntityId> = self
-                .players
-                .iter()
-                .filter(|(_, p)| here(p))
-                .filter(|(_, p)| {
-                    let member = party.is_some() && parties.get(&p.character.id) == party;
-                    p.character.id == kill.owner
-                        || (member
-                            && !p.is_dead()
-                            && distance(p.character.position, kill.position) <= range)
+            // Who is here, whether alive, and where: of ours and of other cores.
+            let own = self.players.values().filter(|p| !p.frozen);
+            let own = own.map(|p| (p.character.id, !p.is_dead(), p.character.position));
+            let ghosts = self.ghosts.values();
+            let ghosts = ghosts.filter_map(|g| Some((g.character()?, g.is_prey(), g.position)));
+            let sharing: Vec<Uuid> = own
+                .chain(ghosts)
+                .filter(|(character, alive, position)| {
+                    let member = party.is_some() && parties.get(character) == party;
+                    *character == kill.owner
+                        || (member && *alive && distance(*position, kill.position) <= range)
                 })
-                .map(|(id, _)| *id)
+                .map(|(character, ..)| character)
                 .collect();
             let share = share(
                 kill.xp,
                 sharing.len(),
                 self.data.game.party.bonus_per_member,
             );
-            for player in sharing {
-                if kill.xp > 0 {
-                    self.gain_xp(player, share);
-                }
-                self.credit_kill(player, kill.monster);
+            let xp = if kill.xp > 0 { share } else { 0 };
+            for character in sharing {
+                let gold = if character == kill.owner {
+                    kill.gold
+                } else {
+                    0
+                };
+                self.reward(character, kill.monster, xp, gold);
             }
         }
     }

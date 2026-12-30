@@ -22,7 +22,7 @@ use gamedata::map::file::MapFile;
 use gamedata::map::pictures::Pictures;
 use gamedata::map::place::Blocker;
 use gamedata::map::problem::At;
-use gamedata::Obstacle;
+use gamedata::{MapDef, Obstacle};
 use protocol::{TICK_DT, TICK_HZ};
 use scenery::land::Land;
 
@@ -58,8 +58,16 @@ enum Owner {
     Wall(usize),
 }
 
+/// So far around the character what blocks is worked out, in metres: of a large map that is
+/// quick enough to be done again on the way.
+const AROUND: f32 = 160.0;
+/// So far from the middle of that it is done again.
+const ONWARDS: f32 = 90.0;
+
 /// What blocks, for one state of the map.
 struct Ground {
+    /// The middle of the part of the map that this is about. None: it is about all of it.
+    middle: Option<Place>,
     /// The state that this is about.
     map: Arc<MapFile>,
     pictures: Pictures,
@@ -71,16 +79,45 @@ struct Ground {
 }
 
 impl Ground {
-    fn of(doc: &Doc, stage: &Stage) -> Self {
-        let collision = CollisionWorld::new(&stage.def);
+    /// `at`: where the character is.
+    fn of(doc: &Doc, stage: &Stage, at: Place) -> Self {
+        let whole = &stage.def;
+        let is_large = (0..2).any(|i| whole.max[i] - whole.min[i] > 3.0 * AROUND);
+        let middle = is_large.then_some(at);
+        let is_near = |blocker: &Blocker| {
+            let (center, reach) = match &blocker.obstacle {
+                Obstacle::Box {
+                    center,
+                    half_extents: [x, z],
+                    ..
+                } => (center, x.hypot(*z)),
+                Obstacle::Cylinder { center, radius, .. } => (center, *radius),
+            };
+            middle.is_none_or(|at| (0..2).all(|i| (center[i] - at[i]).abs() < AROUND + reach))
+        };
         let hard = stage.blockers.iter().filter(|blocker| !blocker.soft);
+        let hard: Vec<&Blocker> = hard.filter(|blocker| is_near(blocker)).collect();
+        let part = middle.map(|at| MapDef {
+            min: [0, 1].map(|i| whole.min[i].max(at[i] - AROUND)),
+            max: [0, 1].map(|i| whole.max[i].min(at[i] + AROUND)),
+            obstacle: hard.iter().map(|b| b.obstacle.clone()).collect(),
+            ..whole.clone()
+        });
+        let def = part.as_ref().unwrap_or(whole);
+        let collision = CollisionWorld::new(def);
         Self {
+            middle,
             map: doc.map.clone(),
             pictures: doc.ground.clone(),
-            raised: raised(&stage.def.obstacle, &collision),
+            raised: raised(&def.obstacle, &collision),
             collision,
-            owners: hard.map(|blocker| owner(&doc.map, blocker)).collect(),
+            owners: hard.iter().map(|b| owner(&doc.map, b)).collect(),
         }
+    }
+
+    fn is_around(&self, at: Vec3) -> bool {
+        self.middle
+            .is_none_or(|middle| (at.x - middle[0]).hypot(at.z - middle[1]) < ONWARDS)
     }
 
     fn is_of(&self, doc: &Doc) -> bool {
@@ -250,7 +287,7 @@ impl Maps {
         let Some((doc, stage)) = self.doc().zip(self.stage()) else {
             return;
         };
-        let ground = Ground::of(doc, stage);
+        let ground = Ground::of(doc, stage, at);
         let there = ground.collision.ground_at(at);
         let Some(place) = ground.collision.nearest_free(there, radius) else {
             self.note = "There is no room to stand on this map.".to_owned();
@@ -299,12 +336,18 @@ impl Maps {
         let Some((doc, stage)) = self.doc().zip(self.stage()) else {
             return;
         };
-        let fits = |walk: &Walk| !walk.stale && walk.ground.is_of(doc);
+        let fits = |walk: &Walk| {
+            !walk.stale && walk.ground.is_of(doc) && walk.ground.is_around(walk.position())
+        };
         // Until it is worked out one goes on over what was there before.
-        if self.walk.as_ref().is_none_or(|walk| fits(walk)) || !stage.is_exact(doc) {
+        let Some(walk) = self.walk.as_ref().filter(|walk| !fits(walk)) else {
+            return;
+        };
+        if !stage.is_exact(doc) {
             return;
         }
-        let ground = Ground::of(doc, stage);
+        let at = walk.position();
+        let ground = Ground::of(doc, stage, [at.x, at.z]);
         if let Some(walk) = &mut self.walk {
             walk.ground = ground;
             walk.stale = false;

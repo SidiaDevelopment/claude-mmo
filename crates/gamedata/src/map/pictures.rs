@@ -1,5 +1,9 @@
-//! The pictures of the ground of a map as something that is worked on: what differs between
-//! two states of them, the way back from a change, and writing them.
+//! The pictures of the ground of a map as something that is worked on: every state of them
+//! is cheap to keep and to compare with another, however large the map is, and only what was
+//! changed is ever copied.
+//!
+//! A state is the pictures as they were read, and squares of them that are others now. States
+//! share the squares in which they are the same.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -7,13 +11,72 @@ use std::sync::Arc;
 use super::file::Ground;
 use super::painted::Painted;
 use super::Draft;
+use crate::terrain::rounded;
 use crate::{Heightfield, Terrain};
+
+/// Places along each side of a square.
+const SIDE: usize = 64;
+
+/// A square of a picture, row by row. None: as it was read.
+type Square<T> = Option<Arc<Vec<T>>>;
+
+#[derive(Clone, Debug, Default)]
+struct Tile {
+    walked: Square<f32>,
+    drawn: Square<f32>,
+    surface: Square<[u8; 3]>,
+}
 
 /// The heights where one walks, and the ground as it is drawn with what covers it.
 #[derive(Clone, Debug, Default)]
 pub struct Pictures {
+    /// As they were read.
+    terrain: Option<Arc<Terrain>>,
+    painted: Option<Arc<Painted>>,
+    /// Rows of squares. Empty: nothing was changed.
+    tiles: Arc<Vec<Tile>>,
+}
+
+/// Pictures in one piece, for whoever goes over all of them.
+#[derive(Clone, Debug, Default)]
+pub struct Flat {
     pub terrain: Option<Arc<Terrain>>,
     pub painted: Option<Arc<Painted>>,
+}
+
+impl Flat {
+    /// Whether it can be written into without copying it: nobody else has a share in it, or
+    /// only in what is as it was read.
+    pub fn is_free(&self, of: &Pictures) -> bool {
+        fn alone<T>(mine: &Option<Arc<T>>, read: &Option<Arc<T>>) -> bool {
+            same(mine, read)
+                || mine
+                    .as_ref()
+                    .is_none_or(|mine| Arc::strong_count(mine) == 1)
+        }
+        alone(&self.terrain, &of.terrain) && alone(&self.painted, &of.painted)
+    }
+
+    /// Whether it was copied from what was read, see [`Self::copied`].
+    pub fn is_own(&self, of: &Pictures, heights: bool) -> bool {
+        (of.painted.is_none() || !same(&self.painted, &of.painted))
+            && (!heights || !same(&self.terrain, &of.terrain))
+    }
+
+    /// The same as something of its own: writing into it copies nothing then.
+    pub fn copied(&self, heights: bool) -> Self {
+        fn copy<T: Clone>(of: &Option<Arc<T>>) -> Option<Arc<T>> {
+            of.as_deref().map(|of| Arc::new(of.clone()))
+        }
+        Self {
+            terrain: if heights {
+                copy(&self.terrain)
+            } else {
+                self.terrain.clone()
+            },
+            painted: copy(&self.painted),
+        }
+    }
 }
 
 /// Places of the grid from the first up to the last, both included: [column, row].
@@ -36,6 +99,15 @@ pub struct Changes {
     pub all: bool,
 }
 
+/// The same for each picture alone.
+#[derive(Clone, Copy, Default)]
+struct Differences {
+    walked: Option<Cells>,
+    drawn: Option<Cells>,
+    cover: Option<Cells>,
+    grass: Option<Cells>,
+}
+
 impl Cells {
     fn of(at: [usize; 2]) -> Self {
         Self {
@@ -49,14 +121,6 @@ impl Cells {
             first: [0, 1].map(|i| self.first[i].min(other.first[i])),
             last: [0, 1].map(|i| self.last[i].max(other.last[i])),
         }
-    }
-
-    fn width(&self) -> usize {
-        self.last[0] + 1 - self.first[0]
-    }
-
-    fn len(&self) -> usize {
-        self.width() * (self.last[1] + 1 - self.first[1])
     }
 
     /// The corners on the map, [x, z].
@@ -116,67 +180,358 @@ impl Changes {
     }
 }
 
-impl Pictures {
-    pub fn of(draft: &Draft) -> Self {
+impl From<Differences> for Changes {
+    fn from(of: Differences) -> Self {
         Self {
-            terrain: draft.terrain.clone(),
-            painted: draft.painted.clone(),
+            heights: join(of.walked, of.drawn),
+            cover: of.cover,
+            grass: of.grass,
+            all: false,
         }
+    }
+}
+
+fn same<T>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// The places of a square: its first column and row, and those behind its last.
+fn span(size: [usize; 2], tile: usize) -> ([usize; 2], [usize; 2]) {
+    let across = size[0].div_ceil(SIDE);
+    let first = [tile % across * SIDE, tile / across * SIDE];
+    (first, [0, 1].map(|i| (first[i] + SIDE).min(size[i])))
+}
+
+/// The number of the square that a place is in, and its place there.
+fn inside(size: [usize; 2], [i, j]: [usize; 2]) -> (usize, usize) {
+    let across = size[0].div_ceil(SIDE);
+    (j / SIDE * across + i / SIDE, j % SIDE * SIDE + i % SIDE)
+}
+
+/// A square to write into.
+fn own<'a, T: Copy + Default>(
+    square: &'a mut Square<T>,
+    read: &[T],
+    size: [usize; 2],
+    tile: usize,
+) -> &'a mut [T] {
+    let square = square.get_or_insert_with(|| {
+        let (first, end) = span(size, tile);
+        let mut places = vec![T::default(); SIDE * SIDE];
+        for j in first[1]..end[1] {
+            let row = &read[j * size[0] + first[0]..j * size[0] + end[0]];
+            places[(j - first[1]) * SIDE..][..row.len()].copy_from_slice(row);
+        }
+        Arc::new(places)
+    });
+    Arc::make_mut(square).as_mut_slice()
+}
+
+/// A row of a square, as it is now.
+fn row<'a, T>(
+    square: &'a Square<T>,
+    read: &'a [T],
+    size: [usize; 2],
+    tile: usize,
+    j: usize,
+) -> &'a [T] {
+    let (first, end) = span(size, tile);
+    match square {
+        Some(square) => &square[(j - first[1]) * SIDE..][..end[0] - first[0]],
+        None => &read[j * size[0] + first[0]..j * size[0] + end[0]],
+    }
+}
+
+/// Where a square differs in two states with the same pictures below them.
+fn apart<T: PartialEq>(
+    [old, new]: [&Square<T>; 2],
+    read: &[T],
+    size: [usize; 2],
+    tile: usize,
+    differ: impl Fn(&T, &T) -> bool,
+) -> Option<Cells> {
+    if same(old, new) {
+        return None;
+    }
+    let (first, end) = span(size, tile);
+    let mut found = None;
+    for j in first[1]..end[1] {
+        let [old, new] = [old, new].map(|square| row(square, read, size, tile, j));
+        let differences = (0..old.len()).filter(|i| differ(&old[*i], &new[*i]));
+        for i in differences {
+            found = join(found, Some(Cells::of([first[0] + i, j])));
+        }
+    }
+    found
+}
+
+/// Writes a square into a picture in one piece.
+fn lay<T: Copy>(into: &mut [T], square: &Square<T>, read: &[T], size: [usize; 2], tile: usize) {
+    let (first, end) = span(size, tile);
+    for j in first[1]..end[1] {
+        let row = row(square, read, size, tile, j);
+        into[j * size[0] + first[0]..][..row.len()].copy_from_slice(row);
+    }
+}
+
+const NONE: &Tile = &Tile {
+    walked: None,
+    drawn: None,
+    surface: None,
+};
+
+impl Pictures {
+    pub fn new(terrain: Option<Arc<Terrain>>, painted: Option<Arc<Painted>>) -> Self {
+        Self {
+            terrain,
+            painted,
+            tiles: Arc::default(),
+        }
+    }
+
+    pub fn of(draft: &Draft) -> Self {
+        Self::new(draft.terrain.clone(), draft.painted.clone())
     }
 
     /// Whether both are the very same, without looking into them.
     pub fn is(&self, other: &Self) -> bool {
-        fn same<T>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
-            match (a, b) {
-                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-                (None, None) => true,
-                _ => false,
-            }
-        }
+        self.is_read_as(other) && Arc::ptr_eq(&self.tiles, &other.tiles)
+    }
+
+    /// Whether both came from the same pictures.
+    fn is_read_as(&self, other: &Self) -> bool {
         same(&self.terrain, &other.terrain) && same(&self.painted, &other.painted)
     }
 
-    /// Where the places are that all of the pictures have in common.
+    pub fn has_heights(&self) -> bool {
+        self.terrain.is_some()
+    }
+
+    pub fn is_painted(&self) -> bool {
+        self.painted.is_some()
+    }
+
+    /// Where the places are that all of the pictures have in common. Its heights are those
+    /// that were read: see [`Self::height_at`] for those of now.
     pub fn grid(&self) -> Option<&Heightfield> {
         self.terrain.as_deref().map(Terrain::heights)
     }
 
-    /// How the other one, which comes after this one, differs from it.
-    pub fn changes(&self, after: &Self) -> Changes {
-        if self.is(after) {
-            return Changes::default();
+    fn size(&self) -> [usize; 2] {
+        self.grid().map_or([0; 2], Heightfield::size)
+    }
+
+    fn tile(&self, tile: usize) -> &Tile {
+        self.tiles.get(tile).unwrap_or(NONE)
+    }
+
+    /// How high it is at a place of the grid where one walks. Beyond the last place: there.
+    pub fn walked(&self, at: [usize; 2]) -> f32 {
+        let Some(grid) = self.grid() else {
+            return 0.0;
+        };
+        let size = grid.size();
+        let at = [0, 1].map(|i| at[i].min(size[i] - 1));
+        let (tile, place) = inside(size, at);
+        match &self.tile(tile).walked {
+            Some(square) => square[place],
+            None => grid.sample(at[0], at[1]),
         }
-        let all = Changes {
-            all: true,
-            ..Changes::default()
+    }
+
+    /// The same of the ground that is drawn. Without a picture of it: where one walks.
+    pub fn drawn(&self, at: [usize; 2]) -> f32 {
+        let Some(painted) = &self.painted else {
+            return self.walked(at);
         };
-        let (Some(old), Some(new)) = (&self.terrain, &after.terrain) else {
-            return all;
-        };
-        if old.heights().bounds() != new.heights().bounds()
-            || old.heights().size() != new.heights().size()
-            || old.water_level() != new.water_level()
-            || self.painted.is_some() != after.painted.is_some()
+        let size = painted.ground.size();
+        let at = [0, 1].map(|i| at[i].min(size[i] - 1));
+        let (tile, place) = inside(size, at);
+        match &self.tile(tile).drawn {
+            Some(square) => square[place],
+            None => painted.ground.sample(at[0], at[1]),
+        }
+    }
+
+    /// What covers a place of the grid.
+    pub fn pixel(&self, at: [usize; 2]) -> Option<[u8; 3]> {
+        let painted = self.painted.as_ref()?;
+        let size = painted.ground.size();
+        let (tile, place) = inside(size, at);
+        Some(match &self.tile(tile).surface {
+            Some(square) => square[place],
+            None => painted.surface.pixels[at[1] * size[0] + at[0]],
+        })
+    }
+
+    /// How high it is where one walks. 0 on a map without heights.
+    pub fn height_at(&self, x: f32, z: f32) -> f32 {
+        let grid = self.grid();
+        grid.map_or(0.0, |grid| grid.height_by(x, z, |i, j| self.walked([i, j])))
+    }
+
+    /// The same of the ground as it is drawn.
+    pub fn drawn_at(&self, x: f32, z: f32) -> f32 {
+        let grid = self.grid();
+        grid.map_or(0.0, |grid| grid.height_by(x, z, |i, j| self.drawn([i, j])))
+    }
+
+    fn tile_mut(&mut self, tile: usize) -> &mut Tile {
+        let count = self.size().map(|side| side.div_ceil(SIDE));
+        let tiles = Arc::make_mut(&mut self.tiles);
+        if tiles.is_empty() {
+            tiles.resize(count[0] * count[1], Tile::default());
+        }
+        &mut tiles[tile]
+    }
+
+    /// Another height where one walks, as a picture with this range can hold it.
+    pub fn set_walked(&mut self, at: [usize; 2], height: f32, range: [f32; 2]) {
+        if let Some(terrain) = self.terrain.clone() {
+            let size = terrain.heights().size();
+            let (tile, place) = inside(size, at);
+            let square = &mut self.tile_mut(tile).walked;
+            own(square, terrain.heights().samples(), size, tile)[place] = rounded(height, range);
+        }
+    }
+
+    pub fn set_drawn(&mut self, at: [usize; 2], height: f32, range: [f32; 2]) {
+        if let Some(painted) = self.painted.clone() {
+            let size = painted.ground.size();
+            let (tile, place) = inside(size, at);
+            let square = &mut self.tile_mut(tile).drawn;
+            own(square, painted.ground.samples(), size, tile)[place] = rounded(height, range);
+        }
+    }
+
+    pub fn set_pixel(&mut self, at: [usize; 2], pixel: [u8; 3]) {
+        if let Some(painted) = self.painted.clone() {
+            let size = painted.ground.size();
+            let (tile, place) = inside(size, at);
+            let square = &mut self.tile_mut(tile).surface;
+            own(square, &painted.surface.pixels, size, tile)[place] = pixel;
+        }
+    }
+
+    /// None: they cannot be compared place by place.
+    fn differences(&self, after: &Self) -> Option<Differences> {
+        if self.is_read_as(after) {
+            return Some(self.differences_of_tiles(after));
+        }
+        let (old, new) = (self.flat(), after.flat());
+        let (a, b) = (old.terrain?, new.terrain?);
+        if a.heights().bounds() != b.heights().bounds()
+            || a.heights().size() != b.heights().size()
+            || a.water_level() != b.water_level()
+            || old.painted.is_some() != new.painted.is_some()
         {
-            return all;
+            return None;
         }
-        let columns = old.heights().size()[0];
+        let columns = a.heights().size()[0];
         let heights = |old: &Heightfield, new: &Heightfield| {
             difference(old.samples(), new.samples(), columns, |a, b| a != b)
         };
-        let mut changes = Changes::default();
-        if !Arc::ptr_eq(old, new) {
-            changes.heights = heights(old.heights(), new.heights());
+        let mut found = Differences::default();
+        if !Arc::ptr_eq(&a, &b) {
+            found.walked = heights(a.heights(), b.heights());
         }
-        if let (Some(old), Some(new)) = (&self.painted, &after.painted) {
+        if let (Some(old), Some(new)) = (&old.painted, &new.painted) {
             if !Arc::ptr_eq(old, new) {
-                changes.heights = join(changes.heights, heights(&old.ground, &new.ground));
+                found.drawn = heights(&old.ground, &new.ground);
                 let (old, new) = (&old.surface.pixels, &new.surface.pixels);
-                changes.cover = difference(old, new, columns, |a, b| a[..2] != b[..2]);
-                changes.grass = difference(old, new, columns, |a, b| a[2] != b[2]);
+                found.cover = difference(old, new, columns, |a, b| a[..2] != b[..2]);
+                found.grass = difference(old, new, columns, |a, b| a[2] != b[2]);
             }
         }
-        changes
+        Some(found)
+    }
+
+    fn differences_of_tiles(&self, after: &Self) -> Differences {
+        let mut found = Differences::default();
+        if Arc::ptr_eq(&self.tiles, &after.tiles) {
+            return found;
+        }
+        let size = self.size();
+        for tile in 0..self.tiles.len().max(after.tiles.len()) {
+            let (old, new) = (self.tile(tile), after.tile(tile));
+            if let Some(terrain) = &self.terrain {
+                let read = terrain.heights().samples();
+                let walked = apart([&old.walked, &new.walked], read, size, tile, |a, b| a != b);
+                found.walked = join(found.walked, walked);
+            }
+            if let Some(painted) = &self.painted {
+                let read = painted.ground.samples();
+                let drawn = apart([&old.drawn, &new.drawn], read, size, tile, |a, b| a != b);
+                found.drawn = join(found.drawn, drawn);
+                let read = &painted.surface.pixels;
+                let both = [&old.surface, &new.surface];
+                let cover = apart(both, read, size, tile, |a, b| a[..2] != b[..2]);
+                found.cover = join(found.cover, cover);
+                let grass = apart(both, read, size, tile, |a, b| a[2] != b[2]);
+                found.grass = join(found.grass, grass);
+            }
+        }
+        found
+    }
+
+    /// How the other one, which comes after this one, differs from it. Takes only as long
+    /// as much was changed, unless one of them was read from other files.
+    pub fn changes(&self, after: &Self) -> Changes {
+        let found = self.differences(after).map(Changes::from);
+        found.unwrap_or(Changes {
+            all: true,
+            ..Changes::default()
+        })
+    }
+
+    /// The pictures in one piece. Copies all of them if something was changed.
+    pub fn flat(&self) -> Flat {
+        let mut flat = Flat {
+            terrain: self.terrain.clone(),
+            painted: self.painted.clone(),
+        };
+        let read = Self::new(self.terrain.clone(), self.painted.clone());
+        self.lay_into(&mut flat, &read);
+        flat
+    }
+
+    /// Brings pictures in one piece up to date that show another state now. Only the squares
+    /// in which they differ are written, as long as nobody else has a share in `flat`.
+    pub fn lay_into(&self, flat: &mut Flat, shown: &Self) {
+        if !self.is_read_as(shown) {
+            *flat = self.flat();
+            return;
+        }
+        if Arc::ptr_eq(&self.tiles, &shown.tiles) {
+            return;
+        }
+        let size = self.size();
+        let tiles = || {
+            let count = self.tiles.len().max(shown.tiles.len());
+            (0..count).map(|tile| (tile, self.tile(tile), shown.tile(tile)))
+        };
+        if let (Some(terrain), Some(read)) = (&mut flat.terrain, &self.terrain) {
+            for (tile, new, _) in tiles().filter(|(_, a, b)| !same(&a.walked, &b.walked)) {
+                let into = Arc::make_mut(terrain).heights_mut().samples_mut();
+                lay(into, &new.walked, read.heights().samples(), size, tile);
+            }
+        }
+        if let (Some(painted), Some(read)) = (&mut flat.painted, &self.painted) {
+            for (tile, new, old) in tiles() {
+                if !same(&new.drawn, &old.drawn) {
+                    let into = Arc::make_mut(painted).ground.samples_mut();
+                    lay(into, &new.drawn, read.ground.samples(), size, tile);
+                }
+                if !same(&new.surface, &old.surface) {
+                    let into = &mut Arc::make_mut(painted).surface.pixels;
+                    lay(into, &new.surface, &read.surface.pixels, size, tile);
+                }
+            }
+        }
     }
 
     /// Writes them. A picture that the map has no more is deleted, and one that is as in
@@ -189,132 +544,54 @@ impl Pictures {
         ground: Option<&Ground>,
     ) -> Result<(), String> {
         let range = ground.map_or([0.0, 1.0], |ground| [ground.low, ground.high]);
-        let heights = |field: &Heightfield| field.to_png(range);
-        let terrain = self.terrain.as_ref().map(|t| heights(t.heights()));
-        let drawn = self.painted.as_ref().map(|p| heights(&p.ground));
-        let surface = self.painted.as_ref().map(|p| p.surface.to_png());
-        let same = |a: &Heightfield, b: &Heightfield| {
-            (a.bounds(), a.size(), a.samples()) == (b.bounds(), b.size(), b.samples())
-        };
-        let walked = self.terrain.as_ref().zip(there.terrain.as_ref());
-        let painted = self.painted.as_ref().zip(there.painted.as_ref());
-        let is_there = [
-            walked.is_some_and(|(a, b)| same(a.heights(), b.heights())),
-            painted.is_some_and(|(a, b)| same(&a.ground, &b.ground)),
-            painted.is_some_and(|(a, b)| a.surface.pixels == b.surface.pixels),
-        ];
-        let pictures = [("height", terrain), ("ground", drawn), ("surface", surface)];
-        for ((ending, picture), is_there) in pictures.into_iter().zip(is_there) {
-            let path = folder.join(format!("{key}.{ending}.png"));
-            if is_there && path.exists() {
-                continue;
-            }
-            let written = match picture.transpose()? {
+        let known = there.differences(self);
+        let walked = known.is_some_and(|d| d.walked.is_none());
+        let drawn = known.is_some_and(|d| d.drawn.is_none());
+        let surface = known.is_some_and(|d| join(d.cover, d.grass).is_none());
+        let path = |ending: &str| folder.join(format!("{key}.{ending}.png"));
+        // A map without them does not differ from itself.
+        let stays = |is_there: bool, ending: &str| is_there && path(ending).exists();
+        let flat = self.flat();
+        let (terrain, painted) = (flat.terrain.as_deref(), flat.painted.as_deref());
+        let write = |ending: &str, png: Option<Result<Vec<u8>, String>>| {
+            let path = path(ending);
+            let written = match png.transpose()? {
                 Some(png) => std::fs::write(&path, png),
                 None if path.exists() => std::fs::remove_file(&path),
                 None => Ok(()),
             };
-            written.map_err(|e| format!("{}: {e}", path.display()))?;
-        }
-        Ok(())
-    }
-}
-
-/// What it takes to get from one state of the pictures to another. Only what differs: a
-/// person takes hundreds of steps, and the pictures of a town have half a million places.
-#[derive(Clone, Debug)]
-pub enum Patch {
-    Whole(Pictures),
-    Part {
-        cells: Cells,
-        walked: Option<Vec<f32>>,
-        drawn: Option<Vec<f32>>,
-        surface: Option<Vec<[u8; 3]>>,
-    },
-}
-
-fn cut<T: Copy>(from: &[T], columns: usize, cells: &Cells) -> Vec<T> {
-    let mut piece = Vec::with_capacity(cells.len());
-    for j in cells.first[1]..=cells.last[1] {
-        let row = &from[j * columns..(j + 1) * columns];
-        piece.extend_from_slice(&row[cells.first[0]..=cells.last[0]]);
-    }
-    piece
-}
-
-fn paste<T: Copy>(into: &mut [T], columns: usize, cells: &Cells, piece: &[T]) {
-    for (j, row) in (cells.first[1]..).zip(piece.chunks(cells.width())) {
-        let start = j * columns + cells.first[0];
-        into[start..start + row.len()].copy_from_slice(row);
-    }
-}
-
-impl Patch {
-    /// From `now` to `then`. None if they are the same.
-    pub fn between(now: &Pictures, then: &Pictures) -> Option<Self> {
-        let changes = now.changes(then);
-        if changes.is_empty() {
-            return None;
-        }
-        let surface = join(changes.cover, changes.grass);
-        let cells = join(changes.heights, surface);
-        let (Some(cells), Some(terrain), false) = (cells, &then.terrain, changes.all) else {
-            return Some(Self::Whole(then.clone()));
+            written.map_err(|e| format!("{}: {e}", path.display()))
         };
-        let columns = terrain.heights().size()[0];
-        let high = |field: &Heightfield| cut(field.samples(), columns, &cells);
-        let painted = then.painted.as_ref();
-        Some(Self::Part {
-            cells,
-            walked: changes.heights.map(|_| high(terrain.heights())),
-            drawn: painted
-                .filter(|_| changes.heights.is_some())
-                .map(|p| high(&p.ground)),
-            surface: painted
-                .filter(|_| surface.is_some())
-                .map(|p| cut(&p.surface.pixels, columns, &cells)),
+        let write = &write;
+        std::thread::scope(|scope| {
+            let mut all = Vec::new();
+            if !stays(walked && terrain.is_some(), "height") {
+                let png = move || terrain.map(|t| t.heights().to_png(range));
+                all.push(scope.spawn(move || write("height", png())));
+            }
+            if !stays(drawn && painted.is_some(), "ground") {
+                let png = move || painted.map(|p| p.ground.to_png(range));
+                all.push(scope.spawn(move || write("ground", png())));
+            }
+            if !stays(surface && painted.is_some(), "surface") {
+                let png = move || painted.map(|p| p.surface.to_png());
+                all.push(scope.spawn(move || write("surface", png())));
+            }
+            let mut all = all.into_iter();
+            all.try_for_each(|one| match one.join() {
+                Ok(written) => written,
+                Err(panic) => std::panic::resume_unwind(panic),
+            })
         })
-    }
-
-    /// The pictures after it.
-    pub fn apply(&self, to: &Pictures) -> Pictures {
-        let (cells, walked, drawn, surface) = match self {
-            Self::Whole(pictures) => return pictures.clone(),
-            Self::Part {
-                cells,
-                walked,
-                drawn,
-                surface,
-            } => (cells, walked, drawn, surface),
-        };
-        let mut after = to.clone();
-        if let (Some(terrain), Some(walked)) = (&mut after.terrain, walked) {
-            let columns = terrain.heights().size()[0];
-            let heights = Arc::make_mut(terrain).heights_mut();
-            paste(heights.samples_mut(), columns, cells, walked);
-        }
-        if let Some(painted) = after
-            .painted
-            .as_mut()
-            .filter(|_| drawn.is_some() || surface.is_some())
-        {
-            let columns = painted.ground.size()[0];
-            let painted = Arc::make_mut(painted);
-            if let Some(drawn) = drawn {
-                paste(painted.ground.samples_mut(), columns, cells, drawn);
-            }
-            if let Some(surface) = surface {
-                paste(&mut painted.surface.pixels, columns, cells, surface);
-            }
-        }
-        after
     }
 }
 
 impl Draft {
-    pub fn set_pictures(&mut self, pictures: Pictures) {
-        self.terrain = pictures.terrain;
-        self.painted = pictures.painted;
+    /// Copies the pictures if something of them was changed: nothing for the window.
+    pub fn set_pictures(&mut self, pictures: &Pictures) {
+        let flat = pictures.flat();
+        self.terrain = flat.terrain;
+        self.painted = flat.painted;
     }
 }
 
@@ -338,71 +615,126 @@ mod tests {
     use crate::map::painted::Surface;
     use crate::TerrainConfig;
 
+    const RANGE: [f32; 2] = [0.0, 20.0];
+    /// More than one square, and none of them whole at the ends.
+    const SIZE: [usize; 2] = [150, 70];
+
     fn pictures() -> Pictures {
-        let size = [9, 7];
-        let heights: Vec<f32> = (0..63).map(|i| i as f32 / 65535.0 * 20.0).collect();
-        let field = Heightfield::new([0.0; 2], [8.0, 6.0], size, heights).unwrap();
-        let surface = Surface::of(size, (0..63).map(|i| [i, 2 * i, 255 - i]).collect());
-        Pictures {
-            terrain: Some(Arc::new(Terrain::new(
+        let count = SIZE[0] * SIZE[1];
+        let heights: Vec<f32> = (0..count).map(|i| i as f32 / 65535.0 * 20.0).collect();
+        let max = [SIZE[0] as f32 - 1.0, SIZE[1] as f32 - 1.0];
+        let field = Heightfield::new([0.0; 2], max, SIZE, heights).unwrap();
+        let pixels = (0..count).map(|i| [i as u8, (i / 2) as u8, 255 - i as u8]);
+        let surface = Surface::of(SIZE, pixels.collect());
+        Pictures::new(
+            Some(Arc::new(Terrain::new(
                 field.clone(),
                 None,
                 &TerrainConfig::default(),
             ))),
-            painted: Some(Arc::new(Painted {
+            Some(Arc::new(Painted {
                 ground: field,
                 surface,
             })),
-        }
+        )
+    }
+
+    /// The same as if they had been read like this.
+    fn read_again(pictures: &Pictures) -> Pictures {
+        let flat = pictures.flat();
+        let deep = |flat: Flat| {
+            let terrain = flat.terrain.map(|t| Arc::new((*t).clone()));
+            Pictures::new(terrain, flat.painted.map(|p| Arc::new((*p).clone())))
+        };
+        deep(flat)
     }
 
     #[test]
-    fn what_differs_is_found_and_can_be_taken_back() {
+    fn what_differs_is_found() {
         let old = pictures();
         assert!(old.changes(&old.clone()).is_empty());
         let mut new = old.clone();
-        let painted = Arc::make_mut(new.painted.as_mut().unwrap());
-        painted.surface.pixels[2 * 9 + 3][0] = 200;
-        painted.surface.pixels[4 * 9 + 5][2] = 1;
+        new.set_pixel([3, 2], [200, 2, 5]);
+        let was = old.pixel([140, 69]).unwrap();
+        new.set_pixel([140, 69], [was[0], was[1], was[2] ^ 1]);
         let changes = old.changes(&new);
         assert_eq!(changes.cover, Some(Cells::of([3, 2])));
-        assert_eq!(changes.grass, Some(Cells::of([5, 4])));
+        assert_eq!(
+            changes.grass,
+            Some(Cells::of([3, 2]).with(Cells::of([140, 69])))
+        );
         assert_eq!((changes.heights, changes.all), (None, false));
-        let terrain = Arc::make_mut(new.terrain.as_mut().unwrap());
-        terrain.heights_mut().samples_mut()[6 * 9 + 1] = 9.0;
+        new.set_walked([70, 6], 9.0, RANGE);
         let changes = old.changes(&new);
-        assert_eq!(changes.heights, Some(Cells::of([1, 6])));
-
-        let back = Patch::between(&new, &old).unwrap();
-        let again = Patch::between(&old, &new).unwrap();
-        assert!(matches!(back, Patch::Part { .. }));
-        assert!(back.apply(&new).changes(&old).is_empty());
-        assert!(again.apply(&old).changes(&new).is_empty());
-
+        assert_eq!(changes.heights, Some(Cells::of([70, 6])));
+        assert!((new.walked([70, 6]) - 9.0).abs() < 1e-3);
+        assert_eq!(old.walked([70, 6]), old.grid().unwrap().sample(70, 6));
+        assert_eq!(new.drawn([70, 6]), old.drawn([70, 6]));
+        // Pictures that were read anew are compared place by place.
+        assert_eq!(old.changes(&read_again(&new)), changes);
+        assert!(read_again(&new).changes(&new).is_empty());
+        // Written back it is as before, though it is another square.
+        let height = old.walked([70, 6]);
+        new.set_walked([70, 6], height, RANGE);
+        assert_eq!(old.changes(&new).heights, None);
         // Pictures that were not there before.
-        new.painted = None;
-        assert!(old.changes(&new).all);
-        let back = Patch::between(&new, &old).unwrap();
-        assert!(back.apply(&new).is(&old));
+        let bare = Pictures::new(old.terrain.clone(), None);
+        assert!(old.changes(&bare).all && bare.changes(&old).all);
+    }
+
+    #[test]
+    fn pictures_in_one_piece_follow_the_squares() {
+        let first = pictures();
+        let mut states = vec![first.clone()];
+        for i in 0..12 {
+            let mut next = states[i].clone();
+            let at = [(i * 47) % SIZE[0], (i * 31) % SIZE[1]];
+            match i % 3 {
+                0 => next.set_walked(at, i as f32, RANGE),
+                1 => next.set_drawn(at, i as f32, RANGE),
+                _ => next.set_pixel(at, [i as u8; 3]),
+            }
+            states.push(next);
+        }
+        let mut flat = first.flat();
+        let mut shown = first;
+        // There and back, also over several at once.
+        for i in [1, 2, 3, 7, 12, 5, 6, 0, 12] {
+            states[i].lay_into(&mut flat, &shown);
+            shown = states[i].clone();
+            let whole = shown.flat();
+            assert_eq!(flat.terrain, whole.terrain);
+            assert_eq!(flat.painted, whole.painted);
+            let heights = whole.terrain.unwrap();
+            for at in [[0.0, 0.0], [47.3, 30.7], [63.5, 63.5], [149.0, 69.0]] {
+                let [x, z] = at;
+                assert_eq!(shown.height_at(x, z), heights.heights().height_at(x, z));
+            }
+        }
+        // Nobody else has a share in it: it is not copied again.
+        let before = Arc::as_ptr(flat.terrain.as_ref().unwrap());
+        states[1].lay_into(&mut flat, &shown);
+        assert_eq!(before, Arc::as_ptr(flat.terrain.as_ref().unwrap()));
     }
 
     #[test]
     fn what_is_written_is_read_again_the_same() {
         let old = pictures();
-        let range = [0.0, 20.0];
         let field = old.grid().unwrap();
-        let png = field.to_png(range).unwrap();
-        let read = Heightfield::from_png(&png, [0.0; 2], [8.0, 6.0], range).unwrap();
+        let (min, max) = field.bounds();
+        let png = field.to_png(RANGE).unwrap();
+        let read = Heightfield::from_png(&png, min, max, RANGE).unwrap();
         assert_eq!(read, *field);
         let surface = &old.painted.as_ref().unwrap().surface;
         let read = Surface::from_png(&surface.to_png().unwrap()).unwrap();
         assert_eq!(read, *surface);
         // Any height becomes one that the picture can hold.
-        let mut rounded = field.clone();
-        rounded.set(3 * 9 + 3, 0.123_456, range);
-        let read =
-            Heightfield::from_png(&rounded.to_png(range).unwrap(), [0.0; 2], [8.0, 6.0], range);
-        assert_eq!(read.unwrap(), rounded);
-        assert!((rounded.sample(3, 3) - 0.123_456).abs() < 2e-4);
+        let mut rounded = old.clone();
+        rounded.set_walked([3, 3], 0.123_456, RANGE);
+        let flat = rounded.flat().terrain.unwrap();
+        let png = flat.heights().to_png(RANGE).unwrap();
+        let read = Heightfield::from_png(&png, min, max, RANGE);
+        assert_eq!(read.unwrap(), *flat.heights());
+        assert!((rounded.walked([3, 3]) - 0.123_456).abs() < 2e-4);
     }
 }

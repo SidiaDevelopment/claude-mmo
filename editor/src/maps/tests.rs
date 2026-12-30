@@ -2,6 +2,7 @@
 //! and without models.
 
 mod beside;
+mod pace;
 mod walking;
 
 use std::path::PathBuf;
@@ -681,6 +682,7 @@ fn a_new_map_can_be_played_at_once() {
             name: "The old mine".to_owned(),
             key: "old_mine".to_owned(),
             side: 80.0,
+            spacing: 0.5,
         });
     }
     window.maps.dialog = None;
@@ -783,7 +785,7 @@ fn a_drag_shows_the_same_as_what_is_worked_out_after_it() {
 
 /// Metres inside cobbles, inside bare earth, and to what keeps grass away.
 fn ground_at(window: &Window, at: [f32; 2]) -> [f32; 3] {
-    let painted = window.doc().ground.painted.as_ref().unwrap();
+    let painted = window.doc().ground.flat().painted.unwrap();
     let (cobbles, earth) = painted.depths(at);
     [cobbles, earth, painted.free(at)]
 }
@@ -907,10 +909,9 @@ fn the_ground_is_shaped_and_things_stand_on_it() {
     let n = window.doc().things()[0];
     let height = |window: &Window| {
         let (stage, ground) = (window.maps.stage().unwrap(), &window.doc().ground);
-        let grid = ground.grid().unwrap().height_at(place[0], place[1]);
+        let grid = ground.height_at(place[0], place[1]);
         assert!((stage.height(place[0], place[1]) - grid).abs() < 1e-4);
-        let drawn = &ground.painted.as_ref().unwrap().ground;
-        assert!((drawn.height_at(place[0], place[1]) - grid).abs() < 0.02);
+        assert!((ground.drawn_at(place[0], place[1]) - grid).abs() < 0.02);
         assert!((stage.placed(n)[0].at[1] - grid).abs() < 0.02);
         grid
     };
@@ -975,7 +976,7 @@ fn a_map_without_painted_ground_gets_it_by_hand() {
     // Two steps back it is as it was, and so are the files.
     window.keys(Modifiers::COMMAND, Key::Z);
     window.keys(Modifiers::COMMAND, Key::Z);
-    assert!(window.doc().ground.painted.is_none());
+    assert!(!window.doc().ground.is_painted());
     window.keys(Modifiers::COMMAND, Key::S);
     window.saved();
     assert!(!window.file("meadow.surface.png").exists());

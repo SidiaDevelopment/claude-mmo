@@ -85,6 +85,9 @@ pub fn real_data() -> GameData {
         stories.files.push(bounty);
         stories.keys.push("bounty".into());
         data.stories = stories.compile().unwrap();
+        // They are about the old town, and every test would build all of the large map.
+        data.maps.retain(|map| map.key != "world");
+        data.game.world.start_map = data.maps["town"].id;
         data
     };
     let mut data = DATA.get_or_init(load).clone();

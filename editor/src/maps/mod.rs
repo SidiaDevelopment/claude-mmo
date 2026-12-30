@@ -193,6 +193,8 @@ pub struct Maps {
     pub note: String,
     pace: Pace,
     script: Option<Script>,
+    /// What is chosen is to be looked at once the stage is there.
+    is_awaited: bool,
     /// Another map to be shown, with the place to look at.
     go_to: Option<(String, [f32; 2])>,
     /// A map that was made or gone to, for the tabs.
@@ -277,6 +279,7 @@ impl Maps {
             note: String::new(),
             pace: Pace::default(),
             script: None,
+            is_awaited: false,
             go_to: None,
             opened: None,
             pictures: Vec::new(),
@@ -427,7 +430,7 @@ impl Maps {
         }
         if let Some(index) = self.store.by_path(path) {
             let doc = &mut self.store.docs[index];
-            let mut fresh = Doc::new(doc.path.clone(), doc.draft.clone());
+            let mut fresh = Doc::of(doc.path.clone(), doc.in_file());
             if let Some(card) = doc.saved_card() {
                 fresh.set_card(card.clone());
             }
@@ -504,7 +507,44 @@ impl Maps {
     }
 
     fn reload(&mut self, all: bool) {
-        match self.store.reload(all) {
+        let read = self.store.reload(all);
+        self.after_read(read);
+    }
+
+    /// The files were read beside the window.
+    fn take_read(&mut self, wait: bool) {
+        let Some((made, outside, kept)) = self.store.keep_reading(wait) else {
+            return;
+        };
+        let failed = kept.as_ref().err().cloned();
+        self.after_read(kept);
+        if let Some(wish) = made {
+            if let Some(problem) = failed {
+                self.note = format!("Not made. {problem}");
+                return;
+            }
+            let path = self.store.maps().join(format!("{}.map", wish.key));
+            if self.open_path(&path) {
+                self.opened = Some(path);
+                self.note = format!("Made {}. It can be walked on already.", wish.name);
+            }
+        }
+        if let Some(walk) = &mut self.walk {
+            walk.stale = true;
+        }
+        if outside.components {
+            self.workshop = None;
+            self.stages.values_mut().for_each(Stage::outdated);
+            if let Some(thumbs) = &mut self.thumbs {
+                thumbs.forget();
+            }
+        } else if outside.pictures {
+            self.stages.values_mut().for_each(Stage::outdated);
+        }
+    }
+
+    fn after_read(&mut self, read: Result<Vec<String>, String>) {
+        match read {
             Ok(kept) => {
                 self.lists = Lists::of(&self.store, self.assets.as_deref());
                 self.note = "The maps were read again, as their files have changed.".to_owned();
@@ -647,12 +687,13 @@ impl Maps {
             let path = self.store.docs[index].path.clone();
             self.open_path(&path);
             self.opened = Some(path);
-            // It may never have been looked at.
-            self.now();
+            self.follow();
         }
         if let Some(item) = item {
             self.store.docs[index].choose(vec![item]);
             self.tree.reveal = Some(item);
+            // It may never have been looked at: then once it is known where that stands.
+            self.is_awaited = self.stage().is_none();
             self.frame_chosen();
         }
     }
@@ -676,21 +717,14 @@ impl Maps {
             return;
         }
         let was = std::mem::replace(&mut doc.grown, doc.map.clone());
-        let Some(painted) = doc.ground.painted.clone() else {
-            return;
-        };
-        if was.things == doc.map.things {
+        if !doc.ground.is_painted() {
             return;
         }
         let components = &self.store.base.components;
         let ground = timed("bare", || {
-            acts::grass_after(&painted, &was, &doc.map, components)
+            acts::grass_after(&doc.ground, &was, &doc.map, components)
         });
         if let Some(ground) = ground {
-            let ground = gamedata::map::pictures::Pictures {
-                painted: Some(ground.into()),
-                ..doc.ground.clone()
-            };
             doc.follow_ground(ground);
         }
     }
@@ -1030,20 +1064,16 @@ impl Maps {
     }
 
     fn make_map(&mut self, wish: &fresh::Wish) {
-        let made = match self.store.free_map() {
-            Some(id) => fresh::make(&self.store.maps(), id, wish),
-            None => Err("There is no free number for another map.".to_owned()),
-        };
-        match made {
-            Ok(()) => {
-                self.reload(false);
-                let path = self.store.maps().join(format!("{}.map", wish.key));
-                if self.open_path(&path) {
-                    self.opened = Some(path);
-                    self.note = format!("Made {}. It can be walked on already.", wish.name);
-                }
+        if self.store.doing().is_some() {
+            "Not made: the maps are being saved or read.".clone_into(&mut self.note);
+            return;
+        }
+        match self.store.free_map() {
+            Some(id) => {
+                let made = Some((id, wish.clone()));
+                self.store.read_again(made, store::Outside::default());
             }
-            Err(problem) => self.note = format!("Not made. {problem}"),
+            None => "There is no free number for another map.".clone_into(&mut self.note),
         }
     }
 
@@ -1080,20 +1110,13 @@ impl Maps {
             self.after_save(saved);
         }
         if let Some(outside) = self.store.changed_outside() {
-            self.reload(false);
-            if let Some(walk) = &mut self.walk {
-                walk.stale = true;
-            }
-            if outside.components {
-                self.workshop = None;
-                self.stages.values_mut().for_each(Stage::outdated);
-                if let Some(thumbs) = &mut self.thumbs {
-                    thumbs.forget();
-                }
-            } else if outside.pictures {
-                self.stages.values_mut().for_each(Stage::outdated);
+            if self.is_bench() {
+                self.reload(false);
+            } else {
+                self.store.read_again(None, outside);
             }
         }
+        self.take_read(false);
         let busy = timed("check", || self.store.keep_checked()) || self.store.doing().is_some();
         let plays = self.play(ctx.input(|input| input.stable_dt));
         let drawing = self.thumbs.as_mut().is_some_and(|t| t.collect(ctx));
@@ -1110,7 +1133,9 @@ impl Maps {
         }
         if let Some((key, at)) = self.go_to.take() {
             self.go(&key, None);
-            let height = self.stage().map_or(0.0, |stage| stage.height(at[0], at[1]));
+            let height = self
+                .doc()
+                .map_or(0.0, |doc| doc.ground.height_at(at[0], at[1]));
             let room = self.room;
             if let Some(view) = self.doc_mut().and_then(|doc| doc.view.as_mut()) {
                 view.frame(Vec3::new(at[0], height, at[1]), 7.0, &room);
@@ -1133,15 +1158,23 @@ impl Maps {
         let resting = self.is_resting();
         let doc = &self.store.docs[index];
         match self.stages.get_mut(&self.open) {
-            Some(stage) => stage.follow(&self.store, doc, self.ghost.as_ref(), resting),
+            Some(stage) => {
+                if let Some(mode) = self.brushes.mode {
+                    stage.expect_brush(mode == Mode::Shape);
+                }
+                stage.follow(&self.store, doc, self.ghost.as_ref(), resting);
+            }
             None => self.await_stage(index, false),
+        }
+        if self.is_awaited && self.stage().is_some() {
+            self.is_awaited = false;
+            self.frame_chosen();
         }
         if self.store.docs[index].view.is_none() {
             let doc = &self.store.docs[index];
             let map = &doc.map;
             let middle = [0, 1].map(|i| (map.min[i] + map.max[i]) / 2.0);
-            let terrain = doc.ground.terrain.as_deref();
-            let height = gamedata::map::place::ground(terrain, middle);
+            let height = doc.ground.height_at(middle[0], middle[1]);
             let view = View::of_map(map.min, map.max, height, &self.room);
             self.store.docs[index].view = Some(view);
         }
@@ -1183,6 +1216,7 @@ impl Maps {
         if let Some(bench) = self.at_work_mut() {
             return bench.catch_up();
         }
+        self.take_read(true);
         if self.is_resting() {
             self.now();
         }
@@ -1311,10 +1345,8 @@ impl Maps {
         let scene = &stage.def.scene;
         let things = &scene.things;
         let grown = gamedata::map::bare::follow(&painted, [], things, things, &scene.waters);
-        let ground = gamedata::map::pictures::Pictures {
-            terrain: Some(terrain),
-            painted: Some(grown.unwrap_or(painted).into()),
-        };
+        let painted = grown.unwrap_or(painted);
+        let ground = gamedata::map::pictures::Pictures::new(Some(terrain), Some(painted.into()));
         if let Some(doc) = self.doc_mut() {
             doc.repaint(ground);
         }
