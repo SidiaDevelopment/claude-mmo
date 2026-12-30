@@ -26,7 +26,7 @@ const ROOFED: f32 = 3.4;
 const HIGH_WALL: f32 = 3.0;
 const OUTLINE: f32 = 0.4;
 
-type Rgb = [f32; 3];
+pub(crate) type Rgb = [f32; 3];
 
 const GRASS: Rgb = [104.0, 128.0, 70.0];
 const FOREST: Rgb = [62.0, 84.0, 50.0];
@@ -68,7 +68,7 @@ impl Chart {
         let pixels = [size.x, size.y].map(|side| ((side * scale) as usize).max(1));
         let step = size / Vec2::new(pixels[0] as f32, pixels[1] as f32);
         let layout = Layout::of(map);
-        let mut marks = marks(map);
+        let mut marks = marks(map, |_| true);
         marks.retain(|mark| {
             let reach = mark.reach + step.max_element();
             (mark.center + reach).cmpgt(min).all() && (mark.center - reach).cmplt(max).all()
@@ -104,6 +104,41 @@ impl Chart {
     /// Where a place of the map is on the picture: 0 to 1 from the left and from the top.
     pub fn part(&self, at: Vec2) -> Vec2 {
         (at - self.min) / self.size
+    }
+}
+
+/// The same colours for whoever makes something else of them than a picture.
+pub(crate) struct Drawing<'a> {
+    map: &'a MapDef,
+    layout: &'a Layout,
+    marks: Vec<Mark>,
+}
+
+impl<'a> Drawing<'a> {
+    /// `is_wanted`: whether to draw what stands at a place.
+    pub fn new(map: &'a MapDef, layout: &'a Layout, is_wanted: impl Fn(Vec2) -> bool) -> Self {
+        Self {
+            map,
+            layout,
+            marks: marks(map, is_wanted),
+        }
+    }
+
+    /// The corners of everything that lies on the ground, in the order of drawing.
+    pub fn areas(&self) -> impl Iterator<Item = (Vec2, Vec2)> + '_ {
+        let marks = self.marks.iter();
+        marks.map(|mark| (mark.center - mark.reach, mark.center + mark.reach))
+    }
+
+    /// At a place, 0 to 255. `on`: the numbers of what may lie there, from low to high.
+    /// `step`: metres to the next place.
+    pub fn color(&self, at: Vec2, step: f32, on: &[usize]) -> Rgb {
+        let ground = ground_color(self.map, self.layout, at);
+        on.iter().fold(ground, |color, i| {
+            let mark = &self.marks[*i];
+            let inside = (0.5 - mark.distance(at) / step).clamp(0.0, 1.0);
+            mix(color, mark.color, inside)
+        })
     }
 }
 
@@ -217,8 +252,9 @@ fn blocks(obstacle: &Obstacle, wider: f32, color: Rgb) -> Mark {
     }
 }
 
-/// Everything that is drawn on the ground, what is on top last.
-fn marks(map: &MapDef) -> Vec<Mark> {
+/// Everything that is drawn on the ground, what is on top last. `is_wanted`: whether to draw
+/// what stands at a place.
+fn marks(map: &MapDef, is_wanted: impl Fn(Vec2) -> bool) -> Vec<Mark> {
     let scene = &map.scene;
     let mut all = Vec::new();
     for water in &scene.waters {
@@ -244,6 +280,9 @@ fn marks(map: &MapDef) -> Vec<Mark> {
     }
     let (mut low, mut outlines, mut roofs, mut trees) = (vec![], vec![], vec![], vec![]);
     for thing in &scene.things {
+        if !is_wanted(Vec2::new(thing.at[0], thing.at[2])) {
+            continue;
+        }
         let category = thing.component.category.as_str();
         let highest = thing.obstacles().map(|b| height(&b.obstacle));
         let is_house = category == "buildings" && highest.fold(0.0, f32::max) >= ROOFED;

@@ -376,8 +376,16 @@ impl People {
     pub fn is_in_water(&self, [x, z]: [f32; 2]) -> bool {
         let on = |b: &file::Bridge| x > b.min[0] && x < b.max[0] && z > b.min[1] && z < b.max[1];
         let within = |w: &Water| {
+            // Ways are searched with millions of places, and a river has many legs.
+            let near = |at: f32, a: f32, b: f32| {
+                at > a.min(b) - w.half_width && at < a.max(b) + w.half_width
+            };
             let mut legs = w.line.iter().zip(w.line.iter().skip(1));
-            legs.any(|(a, b)| from_leg([x, z], *a, *b) < w.half_width)
+            legs.any(|(a, b)| {
+                near(x, a[0], b[0])
+                    && near(z, a[1], b[1])
+                    && from_leg([x, z], *a, *b) < w.half_width
+            })
         };
         self.water.iter().any(within) && !self.bridges.iter().any(on)
     }

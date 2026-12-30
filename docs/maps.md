@@ -235,6 +235,9 @@ Stage 1 (view and place):
 * The scene draws the map as the game does (same models, ground, water,
   light of a chosen hour), with a free camera (orbit, pan, zoom, fly) and
   a top view.
+* A large map is streamed as in the game, up to 440 m around the camera. From
+  higher than 450 m the whole map is shown as a coarse ground with the colours
+  of the minimap; all tools work there as well, and monsters are dots.
 * Pick things by clicking them; move, turn, scale with handles and with
   numbers; snap to grid and angle; things sit on the ground by themselves.
   Multi-select, groups, duplicate, delete, copy and paste, undo for all.

@@ -100,6 +100,8 @@ enum Act {
     Measure(u32),
     /// The same while the chosen are dragged.
     Drag(u32),
+    /// The same while the view goes by so many metres along x and z.
+    Fly([f32; 2], u32),
 }
 
 /// So many pictures are looked at after a drag or a stroke: also those of the check a moment
@@ -267,6 +269,12 @@ impl Act {
             "watch" => Self::Watch(PathBuf::from(rest.join(" "))),
             "wait" => Self::Wait(numbers::<1>(rest)?[0] as u32),
             "measure" => Self::Measure(numbers::<1>(rest)?[0] as u32),
+            "fly" => {
+                let [by, frames] = rest else {
+                    return None;
+                };
+                Self::Fly(numbers(&[by])?, frames.parse().ok()?)
+            }
             "drag" => Self::Drag(numbers::<1>(rest)?[0] as u32),
             _ => return None,
         })
@@ -580,6 +588,22 @@ impl Maps {
                 } else {
                     println!("there is no {name}");
                 }
+            }
+            Act::Fly([_, _], 0) => {
+                script.say_measured("while flying");
+            }
+            Act::Fly(by, left) => {
+                script.wait = 0;
+                let now = Instant::now();
+                if let Some(last) = script.last.replace(now) {
+                    script.measured.push((now - last).as_secs_f32() * 1000.0);
+                }
+                let step = by.map(|by| by / left as f32);
+                if let Some(view) = self.doc_mut().and_then(|doc| doc.view.as_mut()) {
+                    view.look_at += engine::Vec3::new(step[0], 0.0, step[1]);
+                }
+                let rest = [by[0] - step[0], by[1] - step[1]];
+                script.acts.push_front(Act::Fly(rest, left - 1));
             }
             Act::Measure(count) | Act::Drag(count) => {
                 let drags = matches!(act, Act::Drag(_));

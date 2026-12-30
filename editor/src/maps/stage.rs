@@ -15,6 +15,7 @@ use gamedata::map::pictures::{Cells, Flat, Pictures};
 use gamedata::map::place::{blockers, place, Blocker, Placed};
 use gamedata::map::Draft;
 use gamedata::{MapDef, Obstacle, People, Portal};
+use scenery::afar::Afar;
 use scenery::raycast;
 use scenery::scene::{Making, Scenery, SeaClock, Settled, Touched, Workshop};
 
@@ -190,8 +191,10 @@ struct Sheets {
     copying: Option<Receiver<(Flat, Pictures)>>,
 }
 
-/// How many there are besides the front one.
-const SHEETS: usize = 2;
+/// How many there are besides the front one when a brush is taken, and at most: threads that
+/// build still hold those of some pictures before.
+const SHEETS: usize = 3;
+const MOST_SHEETS: usize = 6;
 
 impl Sheets {
     fn new(of: Pictures, front: Flat) -> Self {
@@ -225,10 +228,16 @@ impl Sheets {
         if front.is_own(&of, false) {
             self.keep((front, of));
         }
+        // One more before it is needed, made of one that somebody holds anyway.
+        let is_free = |(flat, of): &(Flat, Pictures)| is_ready(flat, of);
+        let is_short = !self.others.iter().any(is_free) && self.others.len() < MOST_SHEETS;
+        if let Some((flat, of)) = self.others.last().filter(|_| is_short) {
+            self.copy(flat.clone(), of.clone(), heights, 1);
+        }
     }
 
     fn keep(&mut self, sheet: (Flat, Pictures)) {
-        if self.others.len() == SHEETS {
+        if self.others.len() == MOST_SHEETS {
             self.others.remove(0);
         }
         self.others.push(sheet);
@@ -263,10 +272,16 @@ impl Sheets {
         if self.copying.is_some() || own >= SHEETS {
             return;
         }
+        self.copy(self.front.clone(), self.of.clone(), heights, SHEETS);
+    }
+
+    fn copy(&mut self, flat: Flat, of: Pictures, heights: bool, count: usize) {
+        if self.copying.is_some() {
+            return;
+        }
         let (give, take) = channel();
-        let (flat, of) = (self.front.clone(), self.of.clone());
         std::thread::spawn(move || {
-            for _ in 0..SHEETS {
+            for _ in 0..count {
                 if give.send((flat.copied(heights), of.clone())).is_err() {
                     return;
                 }
@@ -318,6 +333,11 @@ pub struct Stage {
     sound: bool,
     defining: Option<Defining>,
     scenery: Option<Scenery>,
+    /// All of the map, if the scenery is built only around the eye.
+    afar: Option<Afar>,
+    /// The map that this shows, and where its ground was changed since.
+    afar_of: Arc<MapFile>,
+    afar_ground: Vec<Area>,
     building: Option<Building>,
     /// All of the picture is to be made again.
     again: bool,
@@ -477,6 +497,9 @@ impl Stage {
             exact: true,
             defining: None,
             scenery: None,
+            afar: None,
+            afar_of: from.of.clone(),
+            afar_ground: Vec::new(),
             building: None,
             again: false,
             drawn: from.of.clone(),
@@ -597,6 +620,21 @@ impl Stage {
     /// A brush was taken. `heights`: one that shapes the ground.
     pub fn expect_brush(&mut self, heights: bool) {
         self.sheets.prepare(heights);
+    }
+
+    /// No brush is in hand. What is only there for the next one takes much room; but grass
+    /// also gives way to a thing that is placed, for which one is enough.
+    pub fn expect_no_brush(&mut self) {
+        let sheets = &mut self.sheets;
+        sheets.take_copies();
+        if sheets.others.is_empty() {
+            sheets.copy(sheets.front.clone(), sheets.of.clone(), false, 1);
+        } else if sheets.others.len() > 1 {
+            sheets.copying = None;
+            let more = sheets.others.split_off(1);
+            // That takes a moment.
+            std::thread::spawn(move || drop(more));
+        }
     }
 
     /// Places only the things that are others now: quick enough for every picture of a drag.
@@ -728,6 +766,8 @@ impl Stage {
         let draws = self.building.is_some()
             || self.scenery.is_none()
             || self.settling.is_some()
+            || self.scenery.as_ref().is_some_and(|s| s.missing() > 0)
+            || self.afar.as_ref().is_some_and(Afar::is_busy)
             || resting && (self.unsettled || self.again || self.is_other());
         defines || drawn && self.problem.is_none() && draws
     }
@@ -801,6 +841,8 @@ impl Stage {
                 self.scenery = Some(scenery);
                 (self.unsettled, self.settling) = (false, None);
                 (self.late_things, self.late_objects) = (false, false);
+                self.afar_ground.clear();
+                self.afar = None;
             }
             Err(error) => self.fail(format!("{error:#}")),
         }
@@ -812,7 +854,9 @@ impl Stage {
     ///
     /// Nothing here takes long: what does is done by threads, which only ask for what goes
     /// to the graphics card.
-    pub fn show(&mut self, ctx: &Context, workshop: &mut Workshop, resting: bool) {
+    ///
+    /// `afar`: all of a large map is looked at, from high above.
+    pub fn show(&mut self, ctx: &Context, workshop: &mut Workshop, resting: bool, afar: bool) {
         let painted = self.ground.is_painted();
         if self.go_on(ctx, workshop) {
             let old = self.building.as_ref().is_some_and(|building| {
@@ -846,9 +890,40 @@ impl Stage {
             }
             return;
         }
-        if let Err(error) = self.change(ctx, resting) {
-            self.fail(error.to_string());
+        // Whatever the map is after some more pictures is built then at once: otherwise the
+        // threads that build would run after it, and hold every state of it.
+        let is_late = !afar && self.scenery.as_ref().is_some_and(Scenery::is_catching_up);
+        if resting || !is_late {
+            if let Err(error) = self.change(ctx, resting) {
+                self.fail(error.to_string());
+            }
         }
+        if resting || afar {
+            timed("afar", || self.show_afar(ctx));
+        }
+    }
+
+    /// Lets the picture of the whole map follow.
+    fn show_afar(&mut self, ctx: &Context) {
+        if !self.scenery.as_ref().is_some_and(Scenery::is_streamed) {
+            return;
+        }
+        let Some(afar) = &mut self.afar else {
+            self.afar = Some(Afar::new(ctx.uploads(), &self.def));
+            self.afar_of = self.of.clone();
+            return;
+        };
+        afar.change(self.afar_ground.drain(..));
+        if !Arc::ptr_eq(&self.afar_of, &self.of) {
+            let (was, is) = others(&self.afar_of, &self.of, Thing::eq);
+            afar.change(was.iter().chain(&is).map(|thing| around(thing.at, STANDS)));
+            self.afar_of = self.of.clone();
+        }
+        afar.go_on(ctx.uploads(), &self.def);
+    }
+
+    pub fn afar(&self) -> Option<&Afar> {
+        self.afar.as_ref()
     }
 
     /// Makes only that again which was changed.
@@ -873,6 +948,7 @@ impl Stage {
         self.grass.extend(area(changes.grass, &ground));
         for (low, high) in touched.heights.into_iter().chain(touched.cover) {
             self.grass.push((low - WANDERS, high + WANDERS));
+            self.afar_ground.push((low - WANDERS, high + WANDERS));
         }
         // What stands on the ground goes up and down with it.
         self.late_things |= touched.heights.is_some();
@@ -944,8 +1020,7 @@ impl Stage {
 
     /// The same once all things stand in it.
     fn standing(&self) -> Option<&Scenery> {
-        self.scenery()
-            .filter(|scenery| !scenery.things().is_empty())
+        self.scenery().filter(|scenery| !scenery.is_bare())
     }
 
     #[cfg(test)]
@@ -975,8 +1050,16 @@ impl Stage {
     /// The thing under the mouse, if no ground is before it.
     pub fn hit(&self, ray: &Ray) -> Option<Hit> {
         let first = match self.standing() {
-            Some(scenery) => scenery.things().first_on(ray),
-            None => self.first_block(ray),
+            Some(scenery) => {
+                let built = scenery.first_on(ray);
+                let farther = scenery.is_streamed().then(|| {
+                    let is_built = |at: [f32; 2]| scenery.is_built(at.into());
+                    self.first_block(ray, is_built)
+                });
+                let all = built.into_iter().chain(farther.flatten());
+                all.min_by(|a, b| a.1.total_cmp(&b.1))
+            }
+            None => self.first_block(ray, |_| false),
         };
         let (thing, distance) = first?;
         let ghost = self.ghost.as_ref().map(|_| self.of.next);
@@ -986,15 +1069,19 @@ impl Stage {
         (before && Some(thing) != ghost).then_some(Hit { thing, distance })
     }
 
-    /// Without a picture: what blocks, and a small ball where something stands.
-    fn first_block(&self, ray: &Ray) -> Option<(u32, f32)> {
+    /// Without a picture: what blocks, and a small ball where something stands. `is_built`:
+    /// whether there is one of what stands at a place.
+    fn first_block(&self, ray: &Ray, is_built: impl Fn([f32; 2]) -> bool) -> Option<(u32, f32)> {
         let solid = self.blockers.iter().filter_map(|blocker| {
             let far = raycast::obstacle(ray, &blocker.obstacle)?;
-            Some((blocker.thing?, far))
+            let (Obstacle::Box { center, .. } | Obstacle::Cylinder { center, .. }) =
+                &blocker.obstacle;
+            (!is_built(*center)).then_some((blocker.thing?, far))
         });
         let small = self.def.scene.things.iter().filter_map(|thing| {
             let far = ray.intersect_sphere(Vec3::from(thing.at), 0.5)?;
-            Some((thing.n, far))
+            let [x, _, z] = thing.at;
+            (!is_built([x, z])).then_some((thing.n, far))
         });
         solid.chain(small).min_by(|a, b| a.1.total_cmp(&b.1))
     }
@@ -1003,7 +1090,7 @@ impl Stage {
     pub fn bounds(&self, n: u32) -> Option<(Vec3, Vec3)> {
         let mut points: Vec<Vec3> = Vec::new();
         if let Some(scenery) = self.standing() {
-            for (place, low, high) in scenery.things().boxes(n) {
+            for (place, low, high) in scenery.boxes(n) {
                 points.extend(corners(low, high).map(|at| place.transform_point3(at)));
             }
         }
@@ -1020,13 +1107,15 @@ impl Stage {
 
     /// The middles of all things and the balls around them, for a frame that is drawn.
     pub fn balls(&self) -> Vec<(u32, Vec3, f32)> {
-        match self.standing() {
-            Some(scenery) => scenery.things().balls().collect(),
-            None => {
-                let things = self.def.scene.things.iter();
-                things.map(|t| (t.n, Vec3::from(t.at), 0.5)).collect()
-            }
-        }
+        let standing = self.standing();
+        let mut balls = standing.map_or_else(Vec::new, Scenery::balls);
+        let is_built = |thing: &Placed| {
+            let at = Vec2::new(thing.at[0], thing.at[2]);
+            standing.is_some_and(|scenery| scenery.is_built(at))
+        };
+        let others = self.def.scene.things.iter().filter(|t| !is_built(t));
+        balls.extend(others.map(|t| (t.n, Vec3::from(t.at), 0.5)));
+        balls
     }
 }
 

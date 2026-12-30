@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::hash::{Hash, Hasher};
 
 use engine::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, Sense, Ui};
-use gamedata::map::file::MapFile;
+use gamedata::map::file::{MapFile, Thing};
 use gamedata::map::problem::At;
 
 use super::bench::CORE;
@@ -88,6 +88,11 @@ pub fn group_name(base: &Base, map: &MapFile, group: u32) -> String {
         return name.clone();
     }
     let things = map.things.iter().filter(|thing| thing.group == Some(group));
+    name_of(base, things)
+}
+
+/// Of a group without one of its own: `things` are those directly in it.
+fn name_of<'a>(base: &Base, things: impl Iterator<Item = &'a Thing>) -> String {
     let first = things.min_by_key(|thing| {
         let component = base.components.get(thing.is);
         let is_main = component.is_some_and(|c| c.behaviour.is_some() || !c.marks.is_empty());
@@ -132,29 +137,20 @@ impl Tree {
             sort => sort.plural(),
         };
         // The instances, each with the heading that it is under.
-        struct Found {
-            n: u32,
-            item: Item,
-            name: String,
-            about: String,
-            group: Option<u32>,
-            category: String,
+        struct Found<'a> {
+            thing: &'a Thing,
+            category: &'a str,
         }
+        // There may be tens of thousands: words are only made of those that are looked at.
+        let named = |thing: &Thing| names::component(base, thing.is, &thing.name);
         let things = map.things.iter();
         let things = things.filter(|thing| !on_bench || thing.n != CORE);
         let things = things.filter_map(|thing| {
-            let name = names::component(base, thing.is, &thing.name);
             let component = base.components.get(thing.is);
             let category = component.map_or("missing", |c| c.category.as_str());
-            let number = thing.n.to_string();
-            fits(&[&name, &thing.name, &number, category]).then(|| Found {
-                n: thing.n,
-                item: Item::Of(At::Thing(thing.n)),
-                name,
-                about: number,
-                group: thing.group,
-                category: names::words(category),
-            })
+            let is_found =
+                !searching || fits(&[&named(thing), &thing.name, &thing.n.to_string(), category]);
+            is_found.then_some(Found { thing, category })
         });
         let things: Vec<Found> = things.collect();
         let head = |rows: &mut Vec<Row>, fold: Fold, name: String, count, depth| {
@@ -170,8 +166,9 @@ impl Tree {
         };
         let list = |rows: &mut Vec<Row>, found: &[&Found], depth: usize| {
             for found in found {
-                let about = found.about.clone();
-                rows.push(one(found.item, found.name.clone(), depth, about));
+                let item = Item::Of(At::Thing(found.thing.n));
+                let about = found.thing.n.to_string();
+                rows.push(one(item, named(found.thing), depth, about));
             }
         };
         if !things.is_empty() || !searching {
@@ -184,9 +181,8 @@ impl Tree {
             );
             if open && !self.by_category {
                 let mut groups: BTreeMap<u32, Vec<&Found>> = BTreeMap::new();
-                let numbers: HashSet<u32> = things.iter().map(|found| found.n).collect();
                 for found in &things {
-                    if let Some(group) = found.group {
+                    if let Some(group) = found.thing.group {
                         groups.entry(group).or_default().push(found);
                     }
                 }
@@ -197,16 +193,29 @@ impl Tree {
                     let outer = map.group(n).and_then(|group| group.within);
                     within.entry(outer).or_default().push(n);
                 }
+                // How many of the found ones are in each, also in the groups in it.
+                let mut counts: BTreeMap<u32, usize> = BTreeMap::new();
+                for (group, found) in &groups {
+                    for around in map.groups_around(Some(*group)) {
+                        *counts.entry(around).or_default() += found.len();
+                    }
+                }
+                let mut grouped: BTreeMap<u32, Vec<&Thing>> = BTreeMap::new();
+                for thing in &map.things {
+                    if let Some(group) = thing.group {
+                        grouped.entry(group).or_default().push(thing);
+                    }
+                }
                 let below = |outer: Option<u32>, depth: usize| {
                     let groups = within.get(&outer).into_iter().flatten().rev();
                     groups.map(move |n| (*n, depth))
                 };
                 let mut next: Vec<(u32, usize)> = below(None, 1).collect();
                 while let Some((group, depth)) = next.pop() {
-                    let name = group_name(base, map, group);
-                    let count = map.things_in(group).into_iter();
-                    let is_found = |n: &u32| numbers.contains(n);
-                    let count = count.filter(is_found).count();
+                    let own = map.group(group).and_then(|group| group.name.clone());
+                    let things = grouped.get(&group).into_iter().flatten().copied();
+                    let name = own.unwrap_or_else(|| name_of(base, things));
+                    let count = counts.get(&group).copied().unwrap_or_default();
                     if head(&mut rows, Fold::Group(group), name, count, depth) {
                         let direct = groups.get(&group).map_or(&[][..], Vec::as_slice);
                         list(&mut rows, direct, depth + 1);
@@ -215,32 +224,49 @@ impl Tree {
                 }
             }
             if open {
-                let mut categories: BTreeMap<&str, Vec<&Found>> = BTreeMap::new();
+                let mut categories: BTreeMap<String, Vec<&Found>> = BTreeMap::new();
+                let mut by_words: BTreeMap<&str, String> = BTreeMap::new();
                 for found in &things {
-                    if self.by_category || found.group.is_none() {
-                        categories.entry(&found.category).or_default().push(found);
+                    if self.by_category || found.thing.group.is_none() {
+                        let category = by_words
+                            .entry(found.category)
+                            .or_insert_with(|| names::words(found.category));
+                        match categories.get_mut(category) {
+                            Some(all) => all.push(found),
+                            None => {
+                                categories.insert(category.clone(), vec![found]);
+                            }
+                        }
                     }
                 }
                 for (category, found) in &categories {
                     let fold = if self.by_category {
-                        Fold::Category((*category).to_owned())
+                        Fold::Category(category.clone())
                     } else {
-                        Fold::Single((*category).to_owned())
+                        Fold::Single(category.clone())
                     };
-                    if !head(&mut rows, fold, (*category).to_owned(), found.len(), 1) {
+                    if !head(&mut rows, fold, category.clone(), found.len(), 1) {
                         continue;
                     }
-                    let mut kinds: BTreeMap<&str, Vec<&Found>> = BTreeMap::new();
+                    let mut same: BTreeMap<_, Vec<&Found>> = BTreeMap::new();
                     for found in found {
-                        kinds.entry(&found.name).or_default().push(found);
+                        let of = (found.thing.is, found.thing.name.as_str());
+                        same.entry(of).or_default().push(found);
+                    }
+                    let mut kinds: BTreeMap<String, Vec<&Found>> = BTreeMap::new();
+                    for found in same.into_values() {
+                        kinds
+                            .entry(named(found[0].thing))
+                            .or_default()
+                            .extend(found);
                     }
                     for (name, found) in &kinds {
                         if found.len() < 6 {
                             list(&mut rows, found, 2);
                             continue;
                         }
-                        let fold = Fold::Component((*category).to_owned(), (*name).to_owned());
-                        if head(&mut rows, fold, (*name).to_owned(), found.len(), 2) {
+                        let fold = Fold::Component(category.clone(), name.clone());
+                        if head(&mut rows, fold, name.clone(), found.len(), 2) {
                             list(&mut rows, found, 3);
                         }
                     }
@@ -358,7 +384,8 @@ impl Maps {
         // A list that has just grown can be scrolled in the next picture only.
         let grown = is_new || self.tree.rows.is_empty();
         if grown {
-            self.tree.rows = self.tree.list(&self.store, &map);
+            let list = || self.tree.list(&self.store, &map);
+            self.tree.rows = assets::laps::timed("tree", list);
             self.tree.of = of;
         }
         let rows = std::mem::take(&mut self.tree.rows);
