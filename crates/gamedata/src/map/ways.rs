@@ -225,11 +225,11 @@ pub fn fingerprint(map: &MapDef, people: &People) -> String {
             &terrain.water_level().unwrap_or(f32::NAN),
             &terrain.wading_depth(),
         ]);
-        m.numbers(terrain.heights().samples());
+        m.numbers(terrain.heights().samples().iter());
     }
     if let Some(painted) = &scene.painted {
-        m.numbers(painted.ground.samples());
-        for pixel in &painted.surface.pixels {
+        m.numbers(painted.ground.samples().iter());
+        for pixel in painted.surface.pixels().iter() {
             // The third colour is for grass.
             m.add(u32::from(pixel[0]) << 8 | u32::from(pixel[1]));
         }

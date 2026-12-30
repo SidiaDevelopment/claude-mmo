@@ -30,6 +30,7 @@ mod people;
 mod places;
 mod registry;
 mod stories;
+mod strips;
 mod terrain;
 
 pub use ids;
@@ -38,6 +39,7 @@ pub use places::{Area, ObjectDef, Shape};
 pub use registry::{Registry, Thing};
 pub use stories::{StoryFiles, StoryProblem};
 pub use story;
+pub use strips::Strips;
 pub use terrain::{sin_cos_degrees, Heightfield, Terrain, TerrainConfig};
 
 #[derive(Debug, thiserror::Error)]

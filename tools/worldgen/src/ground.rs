@@ -444,7 +444,7 @@ impl Ground {
             anyhow::Ok(field)
         };
         let terrain = Terrain::new(field(&self.walked)?, Some(-0.6), &TerrainConfig::default());
-        let surface = Surface::of(self.grid.size, self.cover.clone());
+        let surface = Surface::of(self.grid.size, &self.cover);
         let ground = field(&self.drawn).context("the ground")?;
         Ok((terrain, Painted { ground, surface }))
     }

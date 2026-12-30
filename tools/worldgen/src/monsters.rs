@@ -140,9 +140,7 @@ impl Herds<'_> {
         let away = far(at, GATE);
         if away > NO_BANDITS && sort < 0.10 + 0.12 * (away / 1700.0) {
             "bandit"
-        } else if away < ONLY_WOLVES {
-            "wolf"
-        } else if wild > 0.1 {
+        } else if away < ONLY_WOLVES || wild > 0.1 {
             "wolf"
         } else {
             "boar"

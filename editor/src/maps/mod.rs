@@ -1159,11 +1159,6 @@ impl Maps {
         let doc = &self.store.docs[index];
         match self.stages.get_mut(&self.open) {
             Some(stage) => {
-                if let Some(mode) = self.brushes.mode {
-                    stage.expect_brush(mode == Mode::Shape);
-                } else if resting {
-                    stage.expect_no_brush();
-                }
                 stage.follow(&self.store, doc, self.ghost.as_ref(), resting);
             }
             None => self.await_stage(index, false),
