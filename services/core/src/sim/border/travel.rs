@@ -4,10 +4,12 @@
 //! written for the character at that moment, see [`super::crossing`]; what waits to be written
 //! travels.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
+use gamedata::areas::KEEP_AFTER_HANDOVER_SECS;
 use gamedata::ids::AreaId;
-use protocol::{EntityId, ItemId, ItemRequest, ShopRequest, StoryId, TradeClosed, Vec3};
+use protocol::{EntityId, ItemId, ItemRequest, ShopRequest, StoryId, TradeClosed, Vec3, TICK_HZ};
 use rules::{Item, Place};
 use serde::{Deserialize, Serialize};
 use story::NodeId;
@@ -32,6 +34,8 @@ use crate::store::Possessions;
 /// Ticks for which what somebody was told elsewhere is remembered. Longer than any packet is on
 /// its way.
 const REMEMBER: u32 = 40;
+/// Whoever has neither dealt nor received damage for so long, and is not chased, fights no more.
+const FIGHT_TICKS: u32 = 5 * TICK_HZ;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct ItemState {
@@ -292,21 +296,50 @@ impl Heard {
     }
 }
 
+/// The players that monsters are after, ours or copies. Only looked up if somebody asks.
+#[derive(Default)]
+struct Pursued(Option<HashSet<EntityId>>);
+
+impl Pursued {
+    fn has(&mut self, map: &MapState, player: EntityId) -> bool {
+        let all = self.0.get_or_insert_with(|| {
+            let own = map.monsters.values().filter_map(|m| m.prey());
+            let copies = map.ghosts.values().filter_map(|g| match g.vital {
+                Vital::Monster { prey, .. } => prey,
+                _ => None,
+            });
+            own.chain(copies).collect()
+        });
+        all.contains(&player)
+    }
+}
+
 impl MapState {
-    /// Who has to be handed to another core, and which.
+    /// Who has to be handed to another core, and which. Nobody in the overlap zone, and nobody
+    /// who fights a little beyond it.
     pub(super) fn strays(&self) -> Vec<(EntityId, Uuid, u8)> {
         let Some(area) = &self.area else {
             return Vec::new();
         };
+        let mut pursued = Pursued::default();
         let strays = self.players.iter().filter_map(|(id, player)| {
-            let to = area.strayed_to(player.character.position)?;
+            let at = player.character.position;
+            let to = area.strayed_to(at)?;
             // Without a client nobody walks. Others have to be known to their gateway here
             // before it is sent on.
             let ready = !player.frozen
                 && player.session.as_ref().is_some_and(Session::is_linked)
                 && self.tick >= player.stays_until
                 && area.is_alive(to);
-            ready.then_some((*id, player.character.id, to))
+            if !ready {
+                return None;
+            }
+            let fought = player.fighter.fought_at;
+            let stays = !area.is_too_far(at)
+                && (self.tick < player.settles_until
+                    || fought.is_some_and(|at| self.tick.saturating_sub(at) < FIGHT_TICKS)
+                    || pursued.has(self, *id));
+            (!stays).then_some((*id, player.character.id, to))
         });
         strays.collect()
     }
@@ -471,6 +504,7 @@ impl MapState {
             hop: traveller.hop,
             crossing: false,
             stays_until: self.tick,
+            settles_until: self.tick + KEEP_AFTER_HANDOVER_SECS * TICK_HZ,
             heard: Some(Heard {
                 ticks: traveller.heard,
                 is_new: true,

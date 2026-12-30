@@ -894,6 +894,11 @@ runs whole maps as described above.
 * **Borders:** every core opens a line to every other one (`BorderLink` in
   `proto/core.proto`); world tells them the addresses. The simulation never
   waits for a line.
+* **Overlap zone:** a player keeps its core up to 20 m inside the next area, and
+  up to 60 m while it fights (it dealt or took damage within 5 s, or a monster
+  is after it); for 3 s after a handover there is no other unless it is farther
+  out than 60 m. The depths are in `gamedata::areas`. Copies reach the view
+  distance and 10 m farther than the 60 m, so whoever is kept sees everything.
 * **Crossing:** the old core asks world to move the ownership
   (`HandOverCharacter`, fenced by the epoch like every write), sends the state
   over the border and tells the gateway (`HandedOver`), which attaches the

@@ -22,7 +22,7 @@ impl MapState {
         }
         let ghost = self.ghosts.get(&id)?;
         match ghost.vital {
-            Vital::Monster { hp, returning } if hp > 0 => Some((ghost.position, returning)),
+            Vital::Monster { hp, returning, .. } if hp > 0 => Some((ghost.position, returning)),
             _ => None,
         }
     }

@@ -34,6 +34,8 @@ pub(super) struct Fighter {
     next_mana: u32,
     /// In combat before this tick: no logout can be started.
     pub combat_until: u32,
+    /// When it last dealt or received damage.
+    pub fought_at: Option<u32>,
 }
 
 /// A skill that was used and has not struck yet.
@@ -63,6 +65,7 @@ impl Fighter {
             next_regeneration: tick + REGENERATION_TICKS,
             next_mana: tick + REGENERATION_TICKS,
             combat_until: tick,
+            fought_at: None,
         }
     }
 
@@ -82,6 +85,7 @@ impl Fighter {
             // Unlike the others this is not assumed: everybody who comes
             // through a portal would be refused, and a logout takes longer.
             combat_until: tick,
+            fought_at: None,
         }
     }
 
@@ -89,6 +93,7 @@ impl Fighter {
     pub fn fought(&mut self, tick: u32, until: u32) {
         self.next_regeneration = tick + OUT_OF_COMBAT_TICKS;
         self.combat_until = until;
+        self.fought_at = Some(tick);
     }
 
     /// The tick from which on this is no different from a new one.

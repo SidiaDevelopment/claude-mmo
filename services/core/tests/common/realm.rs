@@ -195,6 +195,8 @@ pub struct Client {
     pub despawns: HashMap<EntityId, u32>,
     pub dropped: Option<DropReason>,
     last_update: u32,
+    /// Metres that it can go in a tick.
+    step: f32,
     /// Most ticks between two movement updates.
     pub longest_gap: u32,
     pub hand_overs: u32,
@@ -349,6 +351,7 @@ impl Realm {
             despawns: HashMap::new(),
             dropped: None,
             last_update: self.tick,
+            step: self.data.game.player.move_speed / 20.0,
             longest_gap: 0,
             hand_overs: 0,
         });
@@ -611,7 +614,7 @@ impl Client {
         let steps = ack.input_seq - self.acked;
         let went = collision::distance(ack.position, self.position);
         assert!(
-            went <= steps as f32 * STEP + 0.01,
+            went <= steps as f32 * self.step + 0.01,
             "{went} m in {steps} steps"
         );
         self.acked = ack.input_seq;

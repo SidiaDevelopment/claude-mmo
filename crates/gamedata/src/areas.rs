@@ -9,6 +9,20 @@ use crate::MapDef;
 /// The key of the one map that is cut into areas, for the test.
 pub const WORLD_KEY: &str = "world";
 
+/// The overlap zone: a player keeps its core while it is not farther than this outside of the
+/// area of that core, whatever it does. So whoever wiggles across a border, or walks along it,
+/// does not go from core to core. After a handover the same holds the other way round.
+///
+/// These depths, the view distance and what a player walks while it is being handed over
+/// have to fit into how far a core knows its neighbours; that is worked out from them in the
+/// core (`sim/border`).
+pub const KEEP: f32 = 20.0;
+/// Somebody in a fight is kept up to here, and handed over when the fight is over.
+pub const KEEP_FIGHTING: f32 = 60.0;
+/// For so long after a handover there is no other, unless the player is farther outside
+/// than [`KEEP_FIGHTING`].
+pub const KEEP_AFTER_HANDOVER_SECS: u32 = 3;
+
 /// How a map is cut into areas. Areas are numbered row by row: `index = row * columns + column`,
 /// column along +x, row along +z.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -51,6 +65,13 @@ impl AreaGrid {
             self.min[1] + depth * f32::from(row),
         ];
         (min, [min[0] + width, min[1] + depth])
+    }
+
+    /// From a place to the nearest ground of an area, 0 within it.
+    pub fn distance_to(&self, area: u8, x: f32, z: f32) -> f32 {
+        let (min, max) = self.rect(area);
+        let beyond = |v: f32, min: f32, max: f32| (min - v).max(v - max).max(0.0);
+        beyond(x, min[0], max[0]).hypot(beyond(z, min[1], max[1]))
     }
 
     /// How far inside its own area a place is: the distance to the nearest edge shared with
@@ -129,5 +150,7 @@ mod tests {
         assert_eq!(grid.near(500.0, 500.0, 80.0).len(), 3);
         assert!(grid.near(256.0, 256.0, 80.0).is_empty());
         assert!((grid.depth_inside(500.0, 256.0) - 12.0).abs() < 0.01);
+        assert_eq!(grid.distance_to(0, 500.0, 500.0), 0.0);
+        assert!((grid.distance_to(4, 509.0, 508.0) - 5.0).abs() < 0.01);
     }
 }

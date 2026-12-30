@@ -259,6 +259,7 @@ impl MapState {
             vital: Vital::Monster {
                 hp: monster.hp,
                 returning: monster.is_returning(),
+                prey: monster.prey(),
             },
         });
         let drops = self.drops.iter().map(|(id, drop)| Own {

@@ -36,21 +36,28 @@ fn walking_across_a_border_goes_unnoticed() {
     ];
     let mut realm = Realm::new(world(SIDE, monsters), &[0, 1]);
     let walker = realm.enter(185.0, 100.0);
-    let (west, east) = (realm.enter(187.0, 90.0), realm.enter(213.0, 90.0));
+    let (west, east) = (realm.enter(192.0, 90.0), realm.enter(213.0, 90.0));
     realm.run(5);
     let seen = realm.clients[walker].seen.clone();
     assert_eq!(seen.len(), 4, "two monsters and two players: {seen:?}");
     let me = realm.clients[walker].me;
 
     realm.walk(walker, [1.0, 0.0]);
-    realm.run(100);
+    // To the end of the overlap zone nothing happens, and then once.
+    while realm.clients[walker].position.x < 219.9 {
+        realm.run(1);
+        assert_eq!(realm.owner(walker), (0, 1));
+    }
+    realm.run(8);
+    assert_eq!(realm.owner(walker), (1, 2));
+    realm.run(150 - realm.clients[walker].seq);
     realm.walk(walker, [0.0; 2]);
     realm.run(10);
     let client = &realm.clients[walker];
     assert_eq!((client.hand_overs, client.entered), (1, 1));
     assert_eq!(realm.owner(walker), (1, 2));
     assert!(
-        close(client.position.x, 185.0 + 100.0 * STEP),
+        close(client.position.x, 185.0 + 150.0 * STEP),
         "{:?}",
         client.position
     );
@@ -65,18 +72,18 @@ fn walking_across_a_border_goes_unnoticed() {
         let client = &realm.clients[watcher];
         assert!(client.despawns.is_empty() && client.spawns.values().all(|n| *n == 1));
         let (_, position) = &client.seen[&me];
-        assert!(close(position.x, 215.0), "{position:?}");
+        assert!(close(position.x, 230.0), "{position:?}");
         assert!(client.longest_gap <= 1);
     }
 
     // And back, although it has been here before.
     realm.walk(walker, [-1.0, 0.0]);
-    realm.run(100);
+    realm.run(200);
     realm.walk(walker, [0.0; 2]);
     realm.run(10);
     let client = &realm.clients[walker];
     assert_eq!((client.hand_overs, client.me), (2, me));
-    assert!(close(client.position.x, 185.0));
+    assert!(close(client.position.x, 170.0));
     assert!(client.despawns.is_empty());
     assert_eq!(realm.owner(walker), (0, 3));
     assert_eq!((realm.refused, realm.nowhere.values().max()), (0, Some(&0)));
@@ -160,13 +167,14 @@ fn a_monster_follows_across_the_border_and_goes_home() {
 
 #[test]
 fn somebody_who_goes_to_the_monster_goes_on_fighting() {
-    let mut realm = Realm::new(wolf_world([206.0, 100.0]), &[0, 1]);
+    // It is handed over before the wolf notices it, with its target.
+    let mut realm = Realm::new(wolf_world([234.0, 100.0]), &[0, 1]);
     let hunter = realm.enter(196.0, 100.0);
     realm.run(3);
     let wolf = realm.clients[hunter].monster().unwrap();
     realm.game(hunter, GameRequest::StartAttack { target: wolf });
     realm.walk(hunter, [1.0, 0.0]);
-    realm.run(27);
+    realm.run(120);
     realm.walk(hunter, [0.0; 2]);
     realm.run(400);
     let client = &realm.clients[hunter];
@@ -226,15 +234,23 @@ fn a_kill_is_shared_with_the_party_on_the_other_side() {
     );
 }
 
-/// Where four areas meet, for a minute, with things in the bag.
+/// Where four areas meet, for a minute.
 #[test]
 fn round_the_corner_of_four_areas_for_a_minute() {
+    // Within the overlap zone nobody changes the core.
+    assert_eq!(round_the_corner(6.0), 0);
+    // Farther out it does so in every one of the four, a little more than once around.
+    let times = round_the_corner(40.0);
+    assert!((4..=6).contains(&times), "{times} times");
+}
+
+fn round_the_corner(radius: f32) -> u32 {
     let mut realm = Realm::new(world(SIDE, vec![]), &[0, 1, 3, 4]);
     realm.job_delay = 1;
-    let walker = realm.enter(206.0, 200.0);
-    let watcher = realm.enter(190.0, 190.0);
+    let walker = realm.enter(200.0 + radius, 200.0);
+    let watcher = realm.enter(198.0, 198.0);
     let character = realm.clients[walker].character;
-    let (radius, turn) = (6.0f32, STEP / 6.0);
+    let turn = STEP / radius;
     for n in 0..1200u32 {
         let angle = n as f32 * turn;
         realm.walk(walker, [-angle.sin(), angle.cos()]);
@@ -249,7 +265,6 @@ fn round_the_corner_of_four_areas_for_a_minute() {
     realm.walk(walker, [0.0; 2]);
     realm.run(20);
     let client = &realm.clients[walker];
-    assert!(client.hand_overs >= 30, "{} times", client.hand_overs);
     assert_eq!((client.acked, client.entered), (client.seq, 1));
     assert!(client.longest_gap <= 4 && client.despawns.is_empty());
     assert!(realm.clients[watcher].despawns.is_empty());
@@ -258,12 +273,149 @@ fn round_the_corner_of_four_areas_for_a_minute() {
     // It was saved now and then, wherever it was.
     let saves = realm.db.get(character).last_save.id;
     assert!(saves > 0);
+    realm.clients[walker].hand_overs
+}
+
+#[test]
+fn wiggling_across_the_line_changes_nothing() {
+    let mut realm = Realm::new(world(SIDE, vec![]), &[0, 1]);
+    let (one, other) = (realm.enter(199.0, 100.0), realm.enter(201.0, 120.0));
+    for n in 0..20 {
+        // 18 m to the other side and back.
+        let there = if n % 2 == 0 { 1.0 } else { -1.0 };
+        realm.walk(one, [there, 0.0]);
+        realm.walk(other, [-there, 0.0]);
+        realm.run(60);
+        assert_eq!((realm.owner(one), realm.owner(other)), ((0, 1), (1, 1)));
+    }
+    for client in [one, other] {
+        let client = &realm.clients[client];
+        assert_eq!((client.hand_overs, client.acked), (0, client.seq));
+    }
+}
+
+/// So far inside of the next area that it was handed over there, and at once back into the zone.
+#[test]
+fn whoever_was_handed_over_stays_for_a_moment() {
+    let mut data = world(SIDE, vec![]);
+    data.game.player.move_speed = 16.0;
+    let mut realm = Realm::new(data, &[0, 1]);
+    let walker = realm.enter(199.0, 100.0);
+    realm.walk(walker, [1.0, 0.0]);
+    while realm.owner(walker).0 == 0 {
+        realm.run(1);
+    }
+    let since = realm.tick;
+    realm.walk(walker, [-1.0, 0.0]);
+    while realm.clients[walker].position.x > 178.0 {
+        realm.run(1);
+    }
+    assert!(realm.tick - since < 58);
+    while realm.owner(walker).0 == 1 {
+        realm.run(1);
+        if realm.clients[walker].position.x < 176.0 {
+            realm.walk(walker, [0.0; 2]);
+        }
+    }
+    // The three seconds began when the state arrived, after the owner had changed.
+    let after = realm.tick - since;
+    assert!((60..70).contains(&after), "{after} ticks");
+}
+
+/// Around the mark at which it would be handed over, with a wolf after it all the time.
+#[test]
+fn nobody_is_handed_over_in_a_fight() {
+    let mut data = wolf_world([222.0, 100.0]);
+    let wolf = data.monsters.by_key_mut("wolf").unwrap();
+    (wolf.max_hp, wolf.leash_radius, wolf.attack) = (1_000_000, 60.0, 1);
+    let mut realm = Realm::new(data, &[0, 1]);
+    let hunter = realm.enter(199.5, 100.0);
+    let sees = realm.enter(199.5, 60.0);
+    realm.run(3);
+    let wolf = realm.clients[hunter].monster().unwrap();
+    realm.game(hunter, GameRequest::StartAttack { target: wolf });
+    realm.walk(hunter, [1.0, 0.0]);
+    realm.run(60);
+    for n in 0..16 {
+        let there = if n % 2 == 0 { 1.0 } else { -1.0 };
+        realm.walk(hunter, [there, 0.0]);
+        realm.run(30);
+        assert_eq!(realm.owner(hunter), (0, 1));
+    }
+    // Some metres beyond it, and the fight goes on.
+    realm.walk(hunter, [1.0, 0.0]);
+    realm.run(30);
+    realm.walk(hunter, [0.0; 2]);
+    realm.run(200);
+    let at = realm.clients[hunter].position;
+    assert!(at.x > 222.0 && at.x < 230.0, "{at:?}");
+    assert_eq!(realm.owner(hunter), (0, 1));
+    assert_eq!(realm.owner(sees), (0, 1));
+    // Away from the wolf, which gives up at last.
+    realm.walk(hunter, [1.0, 0.0]);
+    while realm.owner(hunter).0 == 0 {
+        realm.run(1);
+        assert!(realm.clients[hunter].position.x < 262.0, "kept too long");
+    }
+    let at = realm.clients[hunter].position.x;
+    assert!(
+        at > 259.9,
+        "the wolf was after it, but it was let go at {at}"
+    );
+    assert_eq!(realm.clients[hunter].hand_overs, 1);
+}
+
+/// The same without the wolf at the end: it is handed over when the fight is over.
+#[test]
+fn after_the_fight_one_is_handed_over() {
+    let mut realm = Realm::new(wolf_world([224.0, 100.0]), &[0, 1]);
+    let hunter = realm.enter(199.5, 100.0);
+    realm.run(3);
+    let wolf = realm.clients[hunter].monster().unwrap();
+    realm.game(hunter, GameRequest::StartAttack { target: wolf });
+    realm.walk(hunter, [1.0, 0.0]);
+    realm.run(75);
+    realm.walk(hunter, [0.0; 2]);
+    while realm.clients[hunter].monster().is_some() {
+        assert_eq!(realm.owner(hunter), (0, 1));
+        realm.run(1);
+    }
+    realm.run(90);
+    assert_eq!(realm.owner(hunter), (0, 1), "it may go on");
+    realm.run(20);
+    assert_eq!(realm.owner(hunter), (1, 2));
+}
+
+/// As deep in the next area as a fight can take somebody, it sees as far as anywhere.
+#[test]
+fn whoever_is_kept_sees_everything() {
+    // View distance 48: one just within it from 58 m behind the border, one just not.
+    let far = vec![
+        spawner("dummy", [305.0, 100.0]),
+        spawner("dummy", [307.0, 100.0]),
+        spawner("ogre", [256.0, 104.0]),
+    ];
+    let mut data = world(SIDE, far);
+    let ogre = data.monsters.by_key_mut("ogre").unwrap();
+    (ogre.aggro_radius, ogre.leash_radius, ogre.attack) = (60.0, 90.0, 1);
+    let mut realm = Realm::new(data, &[0, 1]);
+    let walker = realm.enter(199.5, 100.0);
+    realm.walk(walker, [1.0, 0.0]);
+    while realm.clients[walker].position.x < 257.9 {
+        realm.run(1);
+    }
+    realm.walk(walker, [0.0; 2]);
+    realm.run(10);
+    assert_eq!(realm.owner(walker), (0, 1), "the ogre is after it");
+    let seen = realm.clients[walker].seen.values();
+    let dummies = seen.filter(|(_, at)| at.x > 300.0).count();
+    assert_eq!(dummies, 1);
 }
 
 #[test]
 fn what_waits_to_be_written_goes_along() {
     let mut realm = Realm::new(wolf_world([350.0, 100.0]), &[0, 1]);
-    let walker = realm.enter(195.0, 100.0);
+    let walker = realm.enter(199.5, 100.0);
     let character = realm.clients[walker].character;
     let sword = realm.db.give(character, "rusty_sword", Place::Bag(0));
     let herbs = realm.db.give_stack(character, "herb", Place::Bag(1), 5);
@@ -354,7 +506,7 @@ fn copies_of_a_dead_core_vanish() {
 /// The gateway learns late that a character is elsewhere.
 #[test]
 fn what_reaches_the_old_core_counts_once() {
-    let mut realm = Realm::new(wolf_world([212.0, 100.0]), &[0, 1]);
+    let mut realm = Realm::new(wolf_world([231.0, 100.0]), &[0, 1]);
     realm.gateway_delay = 8;
     let walker = realm.enter(195.0, 100.0);
     realm.run(3);
@@ -408,7 +560,7 @@ fn a_client_that_leaves_on_the_way_is_noticed() {
     assert!(realm.node(1).sim.inventory(character).is_none());
     // Saved by its new core.
     let position = realm.db.get(character).position;
-    assert!(position.x > 202.0 && realm.refused == 0, "{position:?}");
+    assert!(position.x > 220.0 && realm.refused == 0, "{position:?}");
 }
 
 #[test]
@@ -418,7 +570,7 @@ fn world_that_does_not_answer_changes_nothing() {
     realm.shared.lock().unwrap().silent = vec![false];
     let walker = realm.enter(195.0, 100.0);
     realm.walk(walker, [1.0, 0.0]);
-    realm.run(35);
+    realm.run(94);
     assert_eq!(
         (realm.owner(walker), realm.clients[walker].dropped),
         ((0, 1), None)
@@ -432,7 +584,7 @@ fn world_that_does_not_answer_changes_nothing() {
     let character = realm.clients[walker].character;
     let sword = realm.db.give(character, "rusty_sword", Place::Bag(0));
     realm.walk(walker, [-1.0, 0.0]);
-    realm.run(150);
+    realm.run(230);
     assert_eq!(
         realm.clients[walker].dropped,
         Some(DropReason::TransferFailed)
@@ -452,7 +604,7 @@ fn a_character_waits_for_the_line_and_is_let_go_of_without_one() {
         realm.shared.lock().unwrap().world_delay = 3;
         let walker = realm.enter(195.0, 100.0);
         realm.walk(walker, [1.0, 0.0]);
-        while realm.clients[walker].position.x <= 202.0 {
+        while realm.clients[walker].position.x <= 220.0 {
             realm.run(1);
         }
         realm.run(2);
@@ -526,7 +678,7 @@ fn whoever_dies_far_away_wakes_up_on_the_core_of_the_spawn() {
 }
 
 #[test]
-fn trades_end_at_the_border() {
+fn trades_end_when_one_is_handed_over() {
     let mut realm = Realm::new(world(SIDE, vec![]), &[0, 1]);
     let (one, other) = (realm.enter(197.5, 100.0), realm.enter(198.0, 100.0));
     let across = realm.enter(201.0, 100.0);
@@ -550,8 +702,14 @@ fn trades_end_at_the_border() {
 
     realm.game(one, trade(TradeRequest::Invite { target: ids[1] }));
     realm.game(other, trade(TradeRequest::Accept { from: ids[0] }));
+    // Both go on trading behind the border.
+    realm.walk(one, [1.0, 0.0]);
     realm.walk(other, [1.0, 0.0]);
-    realm.run(17);
+    realm.run(65);
+    assert_eq!(realm.owner(one), (0, 1));
+    let closes = |e: &TradeEvent| matches!(e, TradeEvent::Closed { .. });
+    assert!(!events(&realm, one).iter().any(closes));
+    realm.run(20);
     let closed = |reason| TradeEvent::Closed { reason };
     let last = |client| events(&realm, client).last().cloned();
     assert_eq!(last(one), Some(closed(TradeClosed::PartnerLeft)));
@@ -562,21 +720,27 @@ fn trades_end_at_the_border() {
 fn loot_is_picked_up_by_one_only_and_not_by_others() {
     // Whatever is on its way at the moment that the hunter crosses.
     for round in 0..40u8 {
-        pick_up_while_crossing(200.4 + f32::from(round % 8) * STEP);
+        pick_up_while_crossing(218.6 + f32::from(round % 8) * STEP);
     }
 }
 
 fn pick_up_while_crossing(from: f32) {
-    let mut realm = Realm::new(wolf_world([203.0, 100.0]), &[0, 1]);
-    // The wolf falls just behind the border: still in reach for somebody who crosses it.
+    let mut data = wolf_world([221.0, 100.0]);
+    data.monsters.by_key_mut("wolf").unwrap().aggro_radius = 0.5;
+    let mut realm = Realm::new(data, &[0, 1]);
+    // The wolf falls where the overlap zone ends: in reach for somebody who is handed over.
     let hunter = realm.enter(199.5, 100.0);
     let thief = realm.enter(198.5, 100.0);
-    realm.run(3);
+    realm.walk(hunter, [1.0, 0.0]);
+    realm.run(65);
+    realm.walk(hunter, [0.0; 2]);
     let wolf = realm.clients[hunter].monster().unwrap();
     realm.game(hunter, GameRequest::StartAttack { target: wolf });
     while realm.clients[hunter].loot().is_none() {
         realm.run(1);
     }
+    // Nobody is handed over in a fight.
+    realm.run(100);
     let drop = realm.clients[hunter].loot().unwrap();
     realm.game(thief, GameRequest::PickUp { drop });
     realm.run(2);
@@ -590,7 +754,7 @@ fn pick_up_while_crossing(from: f32) {
         realm.run(1);
     }
     realm.game(hunter, GameRequest::PickUp { drop });
-    while realm.clients[hunter].position.x < 202.4 {
+    while realm.clients[hunter].position.x < 220.8 {
         realm.run(1);
     }
     realm.walk(hunter, [0.0; 2]);
@@ -610,7 +774,7 @@ fn pick_up_while_crossing(from: f32) {
 
 #[test]
 fn the_debug_view_tells_who_owns_what() {
-    let mut realm = Realm::new(wolf_world([212.0, 100.0]), &[0, 1]);
+    let mut realm = Realm::new(wolf_world([238.0, 100.0]), &[0, 1]);
     let walker = realm.enter(195.0, 100.0);
     realm.run(3);
     let (me, wolf) = {
@@ -628,7 +792,7 @@ fn the_debug_view_tells_who_owns_what() {
     let owners = &realm.clients[walker].owners;
     assert_eq!((owners[&me], owners[&wolf]), (0, 1));
     realm.walk(walker, [1.0, 0.0]);
-    realm.run(40);
+    realm.run(95);
     // The gateway says it again.
     realm.link(walker, on);
     realm.run(1);
@@ -639,11 +803,23 @@ fn the_debug_view_tells_who_owns_what() {
 /// 50 players and 100 monsters in reach of one border, everybody moving.
 #[test]
 fn what_a_crowded_border_costs() {
+    crowded_border(100, 4.0, 8_000);
+}
+
+/// Everybody spread as deep as copies reach: what it costs that they reach so far.
+#[test]
+fn what_a_deep_crowded_border_costs() {
+    crowded_border(240, 24.0, 16_000);
+}
+
+/// `apart`: metres between the players.
+fn crowded_border(count: u16, apart: f32, most_bytes: u64) {
     let mut monsters = Vec::new();
-    for n in 0..100u16 {
+    let columns = count / 10;
+    for n in 0..count {
         let place = [
-            205.0 + f32::from(n % 10) * 5.0,
-            60.0 + f32::from(n / 10) * 8.0,
+            205.0 + f32::from(n % columns) * 5.0,
+            60.0 + f32::from(n / columns) * 8.0,
         ];
         monsters.push(spawner("sparring", place));
     }
@@ -654,7 +830,7 @@ fn what_a_crowded_border_costs() {
     (monster.aggro_radius, monster.leash_radius) = (40.0, 60.0);
     let mut realm = Realm::new(data, &[0, 1]);
     for n in 0..50u16 {
-        let x = 180.0 + f32::from(n % 10) * 4.0;
+        let x = 200.0 + (f32::from(n % 10) - 5.0) * apart;
         realm.enter(x, 60.0 + f32::from(n / 10) * 16.0);
     }
     const TICKS: u32 = 400;
@@ -672,7 +848,7 @@ fn what_a_crowded_border_costs() {
     let shared = realm.shared.lock().unwrap();
     for (line, bytes) in &shared.bytes {
         println!("{line:?}: {} bytes per tick", bytes / u64::from(TICKS));
-        assert!(bytes / u64::from(TICKS) < 8_000);
+        assert!(bytes / u64::from(TICKS) < most_bytes);
     }
     println!("{} hand-overs", shared.hand_overs);
     drop(shared);
@@ -736,7 +912,7 @@ fn nine_cores_and_wanderers() {
     realm.run(20);
     let crossed = realm.shared.lock().unwrap().hand_overs;
     println!("{crossed} hand-overs");
-    assert!(crossed > 20 && realm.refused == 0);
+    assert!(crossed > 10 && realm.refused == 0);
     for client in &realm.clients {
         assert_eq!((client.dropped, client.entered), (None, 1));
         assert_eq!(client.acked, client.seq);
