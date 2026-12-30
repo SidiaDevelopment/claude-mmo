@@ -62,11 +62,11 @@ impl Standing {
 }
 
 /// The same of what is at the sea.
-struct AtSea {
-    roof: Option<(Arc<MeshData>, Mat4)>,
-    lanterns: Vec<Lantern>,
-    casting: Vec<Cast>,
-    shore: Arc<Shore>,
+pub(super) struct AtSea {
+    pub roof: Option<(Arc<MeshData>, Mat4)>,
+    pub lanterns: Vec<Lantern>,
+    pub casting: Vec<Cast>,
+    pub shore: Arc<Shore>,
 }
 
 impl AtSea {
@@ -210,6 +210,18 @@ pub(super) fn make(
     let whole = map;
     let map = &*Coast::land(map);
     let layout = Arc::new(Layout::of(map));
+    if crate::is_large(whole) {
+        return begin_streamed(
+            gpu,
+            props,
+            shared,
+            (whole, map),
+            &layout,
+            sitting,
+            clock,
+            tell,
+        );
+    }
     std::thread::scope(|scope| {
         // What needs the graphics card for nothing does not have to wait for what does.
         let plants = scope.spawn(|| plan::objects(map, &layout));
@@ -278,6 +290,7 @@ pub(super) fn make(
             props: props.clone(),
             ground: flat,
             things: ThingScene::default(),
+            streamed: None,
             ground_beyond,
             cobbles,
             surroundings: None,
@@ -333,6 +346,93 @@ pub(super) fn make(
         laps.done("light");
         Ok(())
     })
+}
+
+/// The same for a map that is built in pieces: only what there is one of. The pieces come
+/// when somebody looks.
+#[allow(clippy::too_many_arguments)]
+fn begin_streamed(
+    gpu: &dyn Maker,
+    props: &Arc<Props>,
+    shared: &Arc<Shared>,
+    (whole, map): (&MapDef, &MapDef),
+    layout: &Arc<Layout>,
+    sitting: &[Vec2],
+    clock: Option<&SeaClock>,
+    tell: &mut dyn FnMut(Part),
+) -> Result<(), ModelError> {
+    let mut laps = Laps::of("scenery");
+    say(gpu, "Water");
+    let shore_files = props.reader();
+    let mut shore = new_shore(gpu, &shore_files, whole)?;
+    let mut inland = None;
+    if let Some((water, flat)) = fresh_water(&whole.scene.waters)? {
+        let flat = gpu.create_mesh(&flat)?;
+        match &mut shore {
+            Some(shore) => shore.add_fresh_water(water, flat),
+            None => inland = Some((without_sea(water), flat)),
+        }
+    }
+    if let (Some(shore), Some(clock)) = (&shore, clock) {
+        shore.catch_up(clock());
+    }
+    laps.done("water");
+    say(gpu, "Models");
+    let files = props.reader();
+    // Whoever sits somewhere does so for as long as the map is there.
+    let all: Vec<&Placed> = whole.scene.things.iter().collect();
+    let near: Vec<&Placed> = things::near_seats(&all, sitting).collect();
+    let seats = ThingScene::new(gpu, (props, &files), &near, &layout.land, sitting, &[])?.seats;
+    let mut things = ThingScene::default();
+    things.open = things::open_ones(all.iter().copied());
+    things.seats = seats;
+    let objects = objects_of(gpu, &files, &layout.land, whole)?;
+    let at_shore = |thing: &Placed| shore.as_ref().is_some_and(|shore| shore.draws(thing));
+    let at_sea = shore.as_ref().map(AtSea::of);
+    let uploads = gpu.for_threads()?;
+    let streamed = Streamed::new(&uploads, props, whole, layout, &at_shore, at_sea)?;
+    laps.done("models, map in pieces");
+    let ground_texture = if map.safe {
+        &props.textures.cobble
+    } else {
+        &props.textures.grass
+    };
+    tell(Part(What::Ground(Box::new(Scenery {
+        map: map.id,
+        look: Look::of(&map.scene.look),
+        land: layout.land.clone(),
+        ground_color: ground::mean_color(ground_texture),
+        props: props.clone(),
+        ground: BTreeMap::new(),
+        things,
+        streamed: Some(streamed),
+        ground_beyond: None,
+        cobbles: None,
+        surroundings: None,
+        casting: (Vec::new(), Vec3::ZERO, Vec3::ONE),
+        layout: layout.clone(),
+        objects,
+        around: Vec::new(),
+        forest: Vec::new(),
+        patches: Vec::new(),
+        tufts: Vec::new(),
+        grass: Field::default(),
+        floors: Vec::new(),
+        undressed: false,
+        rising: Vec::new(),
+        rained_on: Ground::default(),
+        shore,
+        inland,
+        lanterns: Vec::new(),
+        shared: shared.clone(),
+        files,
+        shore_files,
+        sitting: sitting.to_vec(),
+        particles: Cell::new(false),
+        dark: Cell::new(0.0),
+        hour: Cell::new(NOON),
+    }))));
+    Ok(())
 }
 
 /// Adds a part to those that were there before it.
@@ -392,6 +492,8 @@ pub struct Settling {
     objects: Vec<(Mesh, Mat4)>,
     standing: Standing,
     at_sea: Option<AtSea>,
+    /// The map is built in pieces: everything follows there.
+    in_pieces: bool,
 }
 
 /// What [`Settling`] came to, for [`Scenery::settled`].
@@ -399,7 +501,8 @@ pub struct Settled {
     shore: Option<(ShoreScene, Reader)>,
     things: Option<(ThingScene, Reader)>,
     dressed: Option<Dressed>,
-    lit: Lit,
+    /// None: of a map in pieces.
+    lit: Option<Lit>,
 }
 
 impl Settling {
@@ -409,6 +512,14 @@ impl Settling {
     }
 
     pub(super) fn run(mut self, gpu: &dyn Maker) -> Result<Settled, ModelError> {
+        if self.in_pieces {
+            return Ok(Settled {
+                shore: None,
+                things: None,
+                dressed: None,
+                lit: None,
+            });
+        }
         let whole = &self.map;
         let map = &*Coast::land(whole);
         let (mut shore, mut things) = (None, None);
@@ -458,14 +569,14 @@ impl Settling {
             shore,
             things,
             dressed,
-            lit: Lit::new(
+            lit: Some(Lit::new(
                 whole,
                 &self.layout,
                 self.casting,
                 &self.objects,
                 self.standing,
                 self.at_sea,
-            ),
+            )),
         })
     }
 }
@@ -493,6 +604,7 @@ impl Scenery {
             objects: self.objects.clone(),
             standing: Standing::of(&self.things),
             at_sea: shore.map(AtSea::of),
+            in_pieces: self.streamed.is_some(),
         }
     }
 
@@ -513,7 +625,12 @@ impl Scenery {
             self.ground_beyond = dressed.ground_beyond;
             self.undressed = false;
         }
-        self.light(settled.lit);
+        if let Some(lit) = settled.lit {
+            self.light(lit);
+        }
+        if let Some(streamed) = &mut self.streamed {
+            streamed.settle();
+        }
     }
 
     fn wear(&mut self, dress: Dress) {

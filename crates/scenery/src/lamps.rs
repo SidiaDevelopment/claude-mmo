@@ -84,15 +84,21 @@ pub struct Lamps {
 
 struct Shining {
     map: MapId,
+    /// The lanterns may be others now.
+    stale: bool,
     lights: Vec<(LocalLight, Lantern)>,
     lit: f32,
     daylight: f32,
 }
 
 impl Lamps {
-    /// The lanterns of the map are others now.
+    /// The lanterns of the map are others now. Those that are still there go on shining: what
+    /// the engine has worked out for them stays right.
     pub fn forget(&self) {
-        *self.shining.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let mut shining = self.shining.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(shining) = &mut *shining {
+            shining.stale = true;
+        }
     }
 
     /// Call every frame. `lit`: 0 to 1. `daylight`: as of
@@ -119,6 +125,17 @@ impl Lamps {
         };
         match &mut *shining {
             Some(now) if now.map == map => {
+                if std::mem::take(&mut now.stale) {
+                    let mut old = std::mem::take(&mut now.lights);
+                    for lantern in lanterns {
+                        let same = old.iter().position(|(_, known)| known == lantern);
+                        let light = match same {
+                            Some(i) => old.swap_remove(i).0,
+                            None => ctx.create_light(shine(lantern)),
+                        };
+                        now.lights.push((light, *lantern));
+                    }
+                }
                 let changed = (now.lit - lit).abs().max((now.daylight - daylight).abs());
                 if changed > STEP || (changed > 0.0 && [0.0, 1.0].contains(&lit)) {
                     (now.lit, now.daylight) = (lit, daylight);
@@ -133,6 +150,7 @@ impl Lamps {
                 let lights = lanterns.iter();
                 *other = Some(Shining {
                     map,
+                    stale: false,
                     lights: lights
                         .map(|lantern| (ctx.create_light(shine(lantern)), *lantern))
                         .collect(),

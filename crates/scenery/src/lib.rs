@@ -41,6 +41,16 @@ pub mod weather;
 
 use std::f32::consts::TAU;
 
+/// Metres along a side from which on a map is not built as a whole, but in pieces around
+/// whoever looks at it: see [[`scene::streamed`]].
+const LARGE: f32 = 400.0;
+
+/// Whether only what is near somebody is built of a map.
+pub fn is_large(map: &gamedata::MapDef) -> bool {
+    let sides = [0, 1].map(|i| map.max[i] - map.min[i]);
+    sides[0].max(sides[1]) > LARGE
+}
+
 /// Repeatable pseudo-random numbers for decoration (xorshift).
 pub struct Scatter(u32);
 

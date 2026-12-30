@@ -38,6 +38,36 @@ pub trait Maker {
 
     /// What is being made now, for whoever waits for it.
     fn tell(&self, _progress: Progress) {}
+
+    /// For threads of one's own, which go on after this one is done.
+    fn for_threads(&self) -> Result<Uploads, ModelError>;
+}
+
+/// On a thread that somebody has given the engine's [`Uploads`].
+impl Maker for Uploads {
+    fn create_mesh(&self, data: &MeshData) -> Result<Mesh, ModelError> {
+        Self::create_mesh(self, data)
+    }
+
+    fn create_grass(&self, style: &GrassStyle) -> Result<Grass, ModelError> {
+        Self::create_grass(self, style)
+    }
+
+    fn create_grass_patch(
+        &self,
+        grass: &Grass,
+        plants: &[GrassPlant],
+    ) -> Result<GrassPatch, ModelError> {
+        Self::create_grass_patch(self, grass, plants)
+    }
+
+    fn create_animated_model(&self, data: &AnimatedModelData) -> Result<AnimatedModel, ModelError> {
+        Self::create_animated_model(self, data)
+    }
+
+    fn for_threads(&self) -> Result<Uploads, ModelError> {
+        Ok(self.clone())
+    }
 }
 
 impl Maker for Context {
@@ -59,6 +89,10 @@ impl Maker for Context {
         plants: &[GrassPlant],
     ) -> Result<GrassPatch, ModelError> {
         Self::create_grass_patch(self, grass, plants)
+    }
+
+    fn for_threads(&self) -> Result<Uploads, ModelError> {
+        Ok(self.uploads())
     }
 }
 
@@ -111,6 +145,10 @@ impl Maker for Gpu {
 
     fn create_animated_model(&self, data: &AnimatedModelData) -> Result<AnimatedModel, ModelError> {
         self.uploads()?.create_animated_model(data)
+    }
+
+    fn for_threads(&self) -> Result<Uploads, ModelError> {
+        self.uploads().cloned()
     }
 
     fn tell(&self, progress: Progress) {

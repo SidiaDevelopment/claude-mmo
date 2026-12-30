@@ -64,6 +64,8 @@ pub struct FakeServer {
     gold: u64,
     bag: Bag,
     mobs: HashMap<EntityId, Mob>,
+    /// The monsters of each spawner of the map, while the player is near it.
+    awake: Vec<Option<Vec<EntityId>>>,
     next_id: u32,
     target: Option<EntityId>,
     next_attack: u32,
@@ -116,6 +118,7 @@ impl FakeServer {
             gold: 184,
             bag: Bag::new(&data),
             mobs: HashMap::new(),
+            awake: Vec::new(),
             next_id: 100,
             target: None,
             next_attack: 0,
@@ -305,22 +308,42 @@ impl FakeServer {
             };
             self.spawn(kind, portal.center, 0.0);
         }
-        for spawner in self.map.spawner.clone() {
-            for _ in 0..spawner.count {
-                let angle = self.chance() * std::f32::consts::TAU;
-                let far = self.chance().sqrt() * spawner.radius;
-                let at = [
-                    spawner.center[0] + angle.sin() * far,
-                    spawner.center[1] + angle.cos() * far,
-                ];
-                self.spawn_monster(spawner.monster, at, false);
-            }
-        }
+        self.awake = vec![None; self.map.spawner.len()];
+        self.wake_near();
         if self.map.safe {
             let partner = self.spawn_player(PARTNER, 5, "iron_sword", [2.2, 3.4], 3.6);
             self.partner = Some(partner);
             self.spawn_player("Tobias", 2, "rusty_sword", [-5.5, 6.0], 0.8);
             self.spawn_player("Old Henrik", 8, "wolf_fang_blade", [10.0, -3.0], -1.2);
+        }
+    }
+
+    /// As the real server, this one only tells of what is near: a large map has a thousand
+    /// monsters. On small maps all are.
+    fn wake_near(&mut self) {
+        let view = self.data.game.world.view_distance;
+        let is_large = scenery::is_large(&self.map);
+        for (i, spawner) in self.map.spawner.clone().into_iter().enumerate() {
+            let [x, z] = spawner.center;
+            let far = (x - self.position.x).hypot(z - self.position.z) - spawner.radius;
+            let is_awake = self.awake[i].is_some();
+            if is_awake && is_large && far > view * 1.2 {
+                for id in self.awake[i].take().into_iter().flatten() {
+                    self.remove(id);
+                }
+            } else if !is_awake && (!is_large || far < view) {
+                let all = (0..spawner.count).map(|_| {
+                    let angle = self.chance() * std::f32::consts::TAU;
+                    let far = self.chance().sqrt() * spawner.radius;
+                    let at = [
+                        spawner.center[0] + angle.sin() * far,
+                        spawner.center[1] + angle.cos() * far,
+                    ];
+                    self.spawn_monster(spawner.monster, at, false)
+                });
+                let all = all.collect();
+                self.awake[i] = Some(all);
+            }
         }
     }
 
@@ -402,6 +425,7 @@ impl FakeServer {
         }
         self.tick += 1;
         self.move_player();
+        self.wake_near();
         let mut entities = self.move_mobs();
         entities.extend(self.move_folk());
         entities.extend(self.move_followers());

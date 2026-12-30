@@ -231,7 +231,29 @@ impl Sunk {
     }
 }
 
+/// The same ground as far below its usual place as the stones on it are high.
+pub fn sunk(mesh: &MeshData) -> MeshData {
+    let mut mesh = mesh.clone();
+    if let Some(part) = mesh.textured.first() {
+        Sink::of(&part.material).apply(&mut mesh);
+    }
+    mesh
+}
+
 impl Cobbles {
+    /// Without any ground, for whoever draws that himself: only for [`Self::raise`].
+    /// `flat`: the material of the ground.
+    pub fn alone(layout: Arc<Layout>, flat: Material) -> Self {
+        Self {
+            layout,
+            sink: Sink::of(&flat),
+            material: raised(flat),
+            grounds: Vec::new(),
+            tiles: RefCell::default(),
+            mason: RefCell::default(),
+        }
+    }
+
     pub fn new(
         gpu: &dyn Maker,
         layout: Arc<Layout>,
@@ -281,6 +303,12 @@ impl Cobbles {
                 meshes.insert(*at, gpu.create_mesh(&mesh)?);
             }
         }
+        self.relaid(layout, areas);
+        Ok(())
+    }
+
+    /// The ground is another one between these corners: its stones are laid again.
+    pub fn relaid(&mut self, layout: Arc<Layout>, areas: &[(Vec2, Vec2)]) {
         self.layout = layout;
         // Edges wander, and slopes are measured over a little distance.
         const MORE: f32 = 1.5;
@@ -294,7 +322,6 @@ impl Cobbles {
                 corner.cmplt(*high + MORE).all() && (corner + BLOCK).cmpgt(*low - MORE).all()
             });
         }
-        Ok(())
     }
 
     /// Frees the memory of the tiles while nobody wants to see them.
@@ -304,6 +331,21 @@ impl Cobbles {
 
     /// Draws the ground with its stones.
     pub fn draw(&self, ctx: &mut Context) {
+        for (ground, _) in &self.grounds {
+            for piece in ground.values() {
+                ctx.draw(piece, Mat4::IDENTITY, Color::WHITE);
+            }
+        }
+        let grounds = self.grounds.iter();
+        self.raise(
+            ctx,
+            grounds.flat_map(|(_, floor)| floor.paved.iter().map(move |block| (*block, floor))),
+        );
+    }
+
+    /// Draws the stones near the camera. `paved`: the squares that may have some, and the
+    /// ground of each.
+    pub fn raise<'a>(&self, ctx: &mut Context, paved: impl Iterator<Item = (Block, &'a Floor)>) {
         let eye = ctx.camera().position;
         let mut tiles = self.tiles.borrow_mut();
         let mut mason = self.mason.borrow_mut();
@@ -312,21 +354,16 @@ impl Cobbles {
         }
         tiles.retain(|block, _| distance(&self.layout.land, eye, *block) < FADE.1 + AHEAD + KEPT);
         let mut missing = Vec::new();
-        for (ground, floor) in &self.grounds {
-            for piece in ground.values() {
-                ctx.draw(piece, Mat4::IDENTITY, Color::WHITE);
+        for (block, floor) in paved {
+            let distance = distance(&self.layout.land, eye, block);
+            let tile = tiles.get(&block);
+            if let Some(mesh) = tile.and_then(|tile| tile.mesh.as_ref()) {
+                if distance < FADE.1 {
+                    ctx.draw(mesh, Mat4::IDENTITY, Color::WHITE);
+                }
             }
-            for block in &floor.paved {
-                let distance = distance(&self.layout.land, eye, *block);
-                let tile = tiles.get(block);
-                if let Some(mesh) = tile.and_then(|tile| tile.mesh.as_ref()) {
-                    if distance < FADE.1 {
-                        ctx.draw(mesh, Mat4::IDENTITY, Color::WHITE);
-                    }
-                }
-                if tile.is_none_or(|tile| tile.old) && distance < FADE.1 + AHEAD {
-                    missing.push((distance, *block, floor));
-                }
+            if tile.is_none_or(|tile| tile.old) && distance < FADE.1 + AHEAD {
+                missing.push((distance, block, floor));
             }
         }
         if missing.is_empty() {

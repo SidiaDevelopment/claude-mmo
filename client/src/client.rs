@@ -60,6 +60,8 @@ use character::camera::{Around as CameraAround, CameraOptions, OrbitCamera, Stag
 /// Seconds behind the loading screen at most until the light of the lamps is worked out. A
 /// device that takes longer goes on with that while somebody plays.
 const LONGEST_UNSEEN: f64 = 6.0;
+/// The same as long as the world around the character is not built.
+const LONGEST_WITHOUT: f64 = 30.0;
 /// Seconds after a conversation in which its keys do nothing else.
 const KEYS_AFTER_TALK: f64 = 0.4;
 
@@ -230,9 +232,11 @@ impl Client {
         let people = data.people.iter();
         let sitting = people.map(|people| (people.id, townsfolk::sitting(people)));
         let mut sceneries = Sceneries::new(assets.files(), sitting.collect());
+        sceneries.wait_for_pieces(waits);
         let mut backdrop = Backdrop::new(&ctx.egui(), &data, !waits);
         if let Some(map) = backdrop.wanted() {
-            sceneries.begin(map);
+            let [x, z] = map.spawn;
+            sceneries.begin(map, Vec3::new(x, 0.0, z));
         }
         let mut reached = Vec::new();
         if waits {
@@ -1020,7 +1024,8 @@ impl Client {
         }
         if let (Some(map), None) = (map, &arriving.scenery) {
             // If another map is still on its way, this one is next.
-            self.sceneries.begin(map);
+            let at = arriving.entered.position;
+            self.sceneries.begin(map, Vec3::new(at.x, at.y, at.z));
             if self.waits {
                 // One after the other, so that all is made in the same order every time.
                 return true;
@@ -1051,11 +1056,18 @@ impl Client {
         // Its first frame takes longest, and some of its light may be worked out over many:
         // both would be seen as a stop. The first one tells the engine what there is to do.
         let (since, frames) = *arriving.unseen.get_or_insert((now, 0));
-        let finished = frames > 0 && ctx.is_still_light_finished();
-        if !finished && (frames == 0 || now - since < LONGEST_UNSEEN) {
+        let at = arriving.entered.position;
+        let at = Vec3::new(at.x, at.y, at.z);
+        let there = scenery.is_there(at);
+        let finished = frames > 0 && there && ctx.is_still_light_finished();
+        // Without anything to stand on it is not worth seeing.
+        let longest = if there {
+            LONGEST_UNSEEN
+        } else {
+            LONGEST_WITHOUT
+        };
+        if !finished && (frames == 0 || now - since < longest) {
             arriving.unseen = Some((since, frames + 1));
-            let at = arriving.entered.position;
-            let at = Vec3::new(at.x, at.y, at.z);
             ctx.set_camera(engine::Camera::look_at(at + Vec3::new(0.0, 6.0, 10.0), at));
             ctx.prepare_unseen();
             scenery.draw(ctx, at, grass, now);

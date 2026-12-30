@@ -101,7 +101,20 @@ pub fn lay_piece(
     surroundings: f32,
     piece: Block,
 ) -> [Ground; 2] {
-    lay(textures, map, layout, surroundings, Some(piece))
+    let first = (piece.0 * PIECE, piece.1 * PIECE);
+    lay(textures, map, layout, surroundings, Some((first, PIECE)))
+}
+
+/// The same, but only a square of blocks: the first one, and how many there are along each
+/// side.
+pub fn lay_square(
+    textures: &Textures,
+    map: &MapDef,
+    layout: &Layout,
+    surroundings: f32,
+    square: (Block, i32),
+) -> [Ground; 2] {
+    lay(textures, map, layout, surroundings, Some(square))
 }
 
 fn lay(
@@ -109,7 +122,7 @@ fn lay(
     map: &MapDef,
     layout: &Layout,
     surroundings: f32,
-    only: Option<Block>,
+    only: Option<(Block, i32)>,
 ) -> [Ground; 2] {
     let first = ((Vec2::from(map.min) - surroundings) / BLOCK).floor();
     let last = ((Vec2::from(map.max) + surroundings) / BLOCK).ceil();
@@ -121,12 +134,14 @@ fn lay(
     let mut paved = HashSet::new();
     let mut splits = HashMap::new();
     // The blocks beside a piece say how its edge has to be divided.
-    let wanted = |i: i32, piece: i32| (piece * PIECE - 1..=(piece + 1) * PIECE).contains(&i);
-    for ix in first.x as i32..last.x as i32 {
-        for iz in first.y as i32..last.y as i32 {
-            if only.is_some_and(|(x, z)| !wanted(ix, x) || !wanted(iz, z)) {
-                continue;
-            }
+    let range = |first: f32, last: f32, only: Option<(i32, i32)>| {
+        let (first, last) = (first as i32, last as i32);
+        only.map_or(first..last, |(from, side)| {
+            first.max(from - 1)..last.min(from + side + 1)
+        })
+    };
+    for ix in range(first.x, last.x, only.map(|((x, _), side)| (x, side))) {
+        for iz in range(first.y, last.y, only.map(|((_, z), side)| (z, side))) {
             if layout
                 .coast
                 .is_some_and(|c| corner_of((ix, iz)).y >= c.edge)
@@ -160,7 +175,10 @@ fn lay(
         here.retain(|block| {
             let at = corner_of(*block) / BLOCK;
             let is_near = at.cmpge(near[0]).all() && at.cmplt(near[1]).all();
-            is_near == wanted && only.is_none_or(|piece| piece == piece_of(*block))
+            is_near == wanted
+                && only.is_none_or(|((x, z), side)| {
+                    (x..x + side).contains(&block.0) && (z..z + side).contains(&block.1)
+                })
         });
         let mut floor = Floor {
             corner: from * BLOCK,
@@ -247,6 +265,88 @@ pub fn pieces(mesh: &MeshData) -> Vec<(Block, MeshData)> {
     pieces
         .map(|(at, (piece, _))| (at, piece.textured(part.material.clone())))
         .collect()
+}
+
+/// The ground of a square seen from farther away: with a vertex every so many metres, `step`,
+/// and nothing finer. `None` where there is only sea.
+pub fn coarse(
+    material: &Material,
+    layout: &Layout,
+    floor: &Floor,
+    (corner, side): (Vec2, f32),
+    step: f32,
+) -> Option<MeshData> {
+    // The land may end within it.
+    let end = layout.coast.map_or(f32::INFINITY, |coast| coast.edge);
+    let deep = side.min(end - corner.y);
+    if deep <= 0.0 {
+        return None;
+    }
+    let (columns, rows) = ((side / step).ceil() as u32, (deep / step).ceil() as u32);
+    let mut mesh = MeshData::default();
+    for iz in 0..=rows {
+        for ix in 0..=columns {
+            let off = Vec2::new(ix as f32, iz as f32) * step;
+            let at = corner + off.min(Vec2::new(side, deep));
+            let block = (at / BLOCK).floor();
+            let shades = shades(layout, block * BLOCK);
+            let color = blend(&shades, at / BLOCK - block);
+            let mut vertex = floor.vertex(at, color, covers(layout, at));
+            vertex.tangent = TANGENT;
+            layout.land.raise(&mut vertex);
+            mesh.vertices.push(vertex);
+            if ix < columns && iz < rows {
+                let a = iz * (columns + 1) + ix;
+                let quad = two_triangles(a, a + 1, a + columns + 1, a + columns + 2);
+                mesh.indices.extend(quad);
+            }
+        }
+    }
+    Some(mesh.textured(material.clone()))
+}
+
+/// Lets the edges of a square of ground hang down by so many metres: beside one that is
+/// coarser or finer there would be gaps.
+pub fn hem(mesh: &mut MeshData, (corner, side): (Vec2, f32), depth: f32) {
+    let high = corner + side;
+    // Bits: on which of the four edges a vertex is.
+    let edges = |i: u32| {
+        let [x, _, z] = mesh.vertices[i as usize].position;
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        let on = [
+            near(x, corner.x),
+            near(x, high.x),
+            near(z, corner.y),
+            near(z, high.y),
+        ];
+        (0..4).filter(|e| on[*e]).fold(0u32, |all, e| all | 1 << e)
+    };
+    let mut along = Vec::new();
+    for [a, b, c] in mesh.indices.as_chunks::<3>().0 {
+        for (from, to) in [(*a, *b), (*b, *c), (*c, *a)] {
+            if edges(from) & edges(to) != 0 {
+                along.push((from, to));
+            }
+        }
+    }
+    let mut lowered: HashMap<u32, u32> = HashMap::new();
+    let mut more = Vec::new();
+    for (from, to) in along {
+        let [a, b] = [from, to].map(|i| {
+            *lowered.entry(i).or_insert_with(|| {
+                let mut vertex = mesh.vertices[i as usize];
+                vertex.position[1] -= depth;
+                mesh.vertices.push(vertex);
+                mesh.vertices.len() as u32 - 1
+            })
+        });
+        more.extend([from, a, to, to, a, b]);
+    }
+    mesh.indices.extend(&more);
+    // All of it is of one material.
+    if let [part] = mesh.textured.as_mut_slice() {
+        part.indices.end += more.len() as u32;
+    }
 }
 
 /// `has_cliffs`: as of [`has_cliffs`].

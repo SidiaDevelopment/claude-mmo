@@ -2,11 +2,13 @@
 //! them.
 
 mod making;
+pub mod streamed;
 
 use ids::MapId;
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::{Rc, Weak};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -36,9 +38,10 @@ use super::shore::{Seaside, ShoreScene};
 use super::skies::Ground;
 use super::smoke::{Chimneys, Rising};
 use super::things::{Moment as ThingsMoment, Seat, ThingScene};
-use super::{beyond, forest, ground};
+use super::{beyond, forest, ground, things};
 use crate::weather::lamps_at;
 pub use making::{Making, SeaClock, Settled, Settling, Workshop};
+use streamed::{Streamed, View};
 
 /// Plants are drawn up to this distance and shrink away from the first on.
 /// The ground texture has grass of its own farther out.
@@ -89,7 +92,11 @@ pub struct Scenery {
     ground: BTreeMap<(usize, Block), Mesh>,
     /// Around both, for those who see far.
     ground_beyond: Option<Mesh>,
+    /// Of a map in pieces: none, but where somebody sits and what one sees through.
     things: ThingScene,
+    /// What is there of a map that is not built as a whole. Then there is nothing in the
+    /// fields for ground, things and all that grows.
+    streamed: Option<Streamed>,
     /// Takes the place of `ground` if stones are to stand out of it.
     cobbles: Option<Cobbles>,
     /// The objects that stories use, and the portals.
@@ -133,6 +140,8 @@ pub struct Scenery {
 /// What goes on from one map to the next.
 #[derive(Default)]
 struct Shared {
+    /// Pictures wait until all of a map that is built in pieces is there.
+    patient: AtomicBool,
     chimneys: Chimneys,
     clock: Clock,
     lamps: Lamps,
@@ -251,10 +260,18 @@ impl Sceneries {
         self.loading.as_ref().map(|(map, ..)| *map)
     }
 
+    /// Of a large map only what is near is built, and more while somebody moves. `wait`:
+    /// nothing is drawn before all that belongs into the picture is there. For scripts, whose
+    /// pictures are to be the same every time.
+    pub fn wait_for_pieces(&self, wait: bool) {
+        self.shared.patient.store(wait, Ordering::Relaxed);
+    }
+
     /// Begins to build the scenery of a map, on another thread. Only one at a time:
-    /// returns whether this one is being built now.
-    pub fn begin(&mut self, map: &MapDef) -> bool {
-        self.build(map, false)
+    /// returns whether this one is being built now. `at`: where somebody is about to look at
+    /// it from; of a large map only that part is there in the end.
+    pub fn begin(&mut self, map: &MapDef, at: Vec3) -> bool {
+        self.build(map, at, false)
     }
 
     /// Files have changed. Only what was made of them is made again, in the sceneries
@@ -289,10 +306,13 @@ impl Sceneries {
         for id in maps {
             let scenery = self.ready(id);
             let touched = scenery.is_some_and(|s| trees || s.is_made_of(changed));
-            if !touched && !whole {
+            // A map in pieces has read far more than what it has a list of.
+            let is_large = data.maps.get(id).is_some_and(crate::is_large);
+            if !touched && !whole && !is_large {
                 continue;
             }
-            let Some(map) = data.maps.get(id).filter(|_| !whole) else {
+            let small = |map: &&MapDef| !crate::is_large(map);
+            let Some(map) = data.maps.get(id).filter(|_| !whole).filter(small) else {
                 self.build_again(id);
                 continue;
             };
@@ -354,7 +374,8 @@ impl Sceneries {
             let Some(map) = map.filter(|map| self.ready(map.id).is_some()) else {
                 continue;
             };
-            self.build(map, true);
+            let [x, z] = map.spawn;
+            self.build(map, Vec3::new(x, 0.0, z), true);
             return;
         }
     }
@@ -370,7 +391,7 @@ impl Sceneries {
         self.loading.is_none() && self.again.is_empty()
     }
 
-    fn build(&mut self, map: &MapDef, again: bool) -> bool {
+    fn build(&mut self, map: &MapDef, at: Vec3, again: bool) -> bool {
         if let Some(loading) = self.loading() {
             return loading == map.id;
         }
@@ -391,6 +412,9 @@ impl Sceneries {
                 }
             };
             let scenery = Scenery::new(gpu, &props, &shared, &whole, &sitting)?;
+            if let Some(streamed) = &scenery.streamed {
+                streamed.wait_for(at);
+            }
             Ok((props, scenery))
         });
         self.loading = Some((map.id, loading, Instant::now(), again));
@@ -520,6 +544,10 @@ impl Scenery {
         let map = &*Coast::land(map);
         self.layout = timed("layout", || Arc::new(Layout::of(map)));
         self.land = self.layout.land.clone();
+        if let Some(streamed) = &mut self.streamed {
+            streamed.set_ground(map, &self.layout, touched);
+            return Ok(());
+        }
         let areas: Vec<_> = touched.heights.into_iter().chain(touched.cover).collect();
         let mut squares: Vec<Block> = Vec::new();
         for (low, high) in &areas {
@@ -581,6 +609,11 @@ impl Scenery {
     /// The things of the map were changed. Cheap enough for every picture of a drag: light,
     /// shade, smoke and the shore stay as they were until [`Self::settle`].
     pub fn set_things(&mut self, gpu: &dyn Maker, map: &MapDef) -> Result<(), ModelError> {
+        if let Some(streamed) = &mut self.streamed {
+            streamed.set_things(map, &self.layout);
+            self.things.open = things::open_ones(map.scene.things.iter());
+            return Ok(());
+        }
         let sorted = sort(map, self.shore.as_ref());
         let from = (&*self.props, &self.files);
         let things = stand(gpu, from, &sorted, &self.layout.land, &self.sitting)?;
@@ -612,6 +645,65 @@ impl Scenery {
     /// The things that stand there.
     pub fn things(&self) -> &ThingScene {
         &self.things
+    }
+
+    /// Whether only what is near somebody is built of this map; see [`streamed`].
+    pub fn is_streamed(&self) -> bool {
+        self.streamed.is_some()
+    }
+
+    /// Whether what somebody at this place sees first is built: always on a map that is
+    /// built as a whole. Drawing it from there brings it.
+    pub fn is_there(&self, at: Vec3) -> bool {
+        self.streamed.as_ref().is_none_or(|s| s.is_there(at))
+    }
+
+    /// How many parts of pieces are being built.
+    pub fn missing(&self) -> usize {
+        self.streamed.as_ref().map_or(0, Streamed::missing)
+    }
+
+    /// Calls `ask` with the things of the whole map, or of every piece that there is.
+    fn each_things(&self, mut ask: impl FnMut(&ThingScene)) {
+        ask(&self.things);
+        if let Some(streamed) = &self.streamed {
+            streamed.each_things(ask);
+        }
+    }
+
+    /// Whether nothing stands on what there is of the map.
+    pub fn is_bare(&self) -> bool {
+        let mut bare = true;
+        self.each_things(|things| bare &= things.is_empty());
+        bare
+    }
+
+    /// The first thing that a ray meets and how far away it is, on whatever map; see
+    /// [`ThingScene::first_on`].
+    pub fn first_on(&self, ray: &Ray) -> Option<(u32, f32)> {
+        let mut first: Option<(u32, f32)> = None;
+        self.each_things(|things| {
+            let hit = things.first_on(ray);
+            first = first
+                .into_iter()
+                .chain(hit)
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+        });
+        first
+    }
+
+    /// See [`ThingScene::boxes`].
+    pub fn boxes(&self, n: u32) -> Vec<(Mat4, Vec3, Vec3)> {
+        let mut boxes = Vec::new();
+        self.each_things(|things| boxes.extend(things.boxes(n)));
+        boxes
+    }
+
+    /// See [`ThingScene::balls`].
+    pub fn balls(&self) -> Vec<(u32, Vec3, f32)> {
+        let mut balls = Vec::new();
+        self.each_things(|things| balls.extend(things.balls()));
+        balls
     }
 
     pub fn land(&self) -> &Land {
@@ -655,11 +747,17 @@ impl Scenery {
 
     /// Whether there is a roof over somebody with ears here.
     pub fn has_roof(&self, ears: Vec3) -> bool {
-        self.rained_on.has_roof(ears)
+        match &self.streamed {
+            Some(streamed) => streamed.has_roof(ears),
+            None => self.rained_on.has_roof(ears),
+        }
     }
 
     /// Where the fires of forges burn.
     pub fn forges(&self) -> Vec<Vec3> {
+        if let Some(streamed) = &self.streamed {
+            return streamed.forges();
+        }
         let sparks = self.rising.iter().filter(|(r, _)| *r == Rising::Sparks);
         sparks.map(|(_, at)| *at).collect()
     }
@@ -681,11 +779,36 @@ impl Scenery {
         let shared = &self.shared;
         let moment = shared.moment(ctx, &grass);
         self.hour.set(moment.map_or(NOON, |_| shared.clock.hour()));
+        let clear = eyes.reach * self.streamed.as_ref().map_or(1.0, |_| streamed::FARTHER);
         self.look
-            .apply(ctx, self.ground_color, &grass, moment.as_ref(), eyes.reach);
+            .apply(ctx, self.ground_color, &grass, moment.as_ref(), clear);
         scene.apply(ctx);
+        // Without fog one sees to the end of the world, or of what is built of it.
+        let horizon = if ctx.effects().fog {
+            HORIZON * scene.view.fog() * clear + 8.0
+        } else {
+            f32::INFINITY
+        };
+        if let Some(streamed) = &self.streamed {
+            let view = View {
+                eye: ctx.camera().position,
+                horizon,
+                options: &grass,
+                patient: shared.patient.load(Ordering::Relaxed),
+            };
+            if timed("pieces", || streamed.follow(ctx, &view)) {
+                shared.lamps.forget();
+                shared.chimneys.forget();
+            }
+        }
+        let now = self.streamed.as_ref().map(Streamed::now);
+        let lit = now.as_ref().and_then(|now| now.lit.as_ref());
+        let rained_on = lit.map_or(&self.rained_on, |lit| &lit.rained_on);
+        let lanterns = lit.map_or(&self.lanterns, |lit| &lit.lanterns);
+        let rising = now.as_ref().map_or(&self.rising, |now| &now.rising);
+        let surroundings = lit.map(|lit| &lit.surroundings);
         let night = moment.map_or(0.0, |m| m.lamps());
-        self.rained_on.show(ctx, &grass, night);
+        rained_on.show(ctx, &grass, night);
         // Under dark clouds lanterns are lit as well.
         let clouded = if scene.calculated_sky(ctx) {
             lamps_at(grass.weather.numbers.gloom)
@@ -700,13 +823,12 @@ impl Scenery {
         self.dark.set(lamps.unwrap_or(0.0).abs());
         let daylight = moment.map_or(1.0, |m| m.daylight());
         let light = (self.dark(), daylight);
-        shared.lamps.show(ctx, self.map, &self.lanterns, light);
+        shared.lamps.show(ctx, self.map, lanterns, light);
         self.particles.set(scene.particles);
-        shared
-            .chimneys
-            .show(ctx, self.map, &self.rising, scene.particles);
+        shared.chimneys.show(ctx, self.map, rising, scene.particles);
         ctx.set_grass_pushers([]);
-        ctx.set_surroundings(self.surroundings.as_ref());
+        ctx.set_surroundings(surroundings.or(self.surroundings.as_ref()));
+        drop(now);
         let raised = ctx.effects().surface_detail == SurfaceDetail::Displacement;
         match &self.cobbles {
             Some(cobbles) if raised => cobbles.draw(ctx),
@@ -762,60 +884,78 @@ impl Scenery {
             lit: lamps,
             wind: self.look.wind().max(grass.weather.numbers.wind),
             passed,
+            // On a map of this size houses are seen from everywhere.
+            horizon: if self.streamed.is_some() {
+                horizon
+            } else {
+                f32::INFINITY
+            },
         };
+        if let Some(streamed) = &self.streamed {
+            streamed.draw(ctx, &now, &grass);
+            return;
+        }
         self.things.draw(ctx, &now);
-        let horizon = HORIZON * scene.view.fog() * eyes.reach + 8.0;
-        self.draw_forest(ctx, &sight, distance, horizon);
-        self.draw_plants(ctx, eye, &self.patches, scene.view);
+        let props = &self.props;
+        draw_forest(props, ctx, self.forest.iter(), &sight, distance, horizon);
+        draw_plants(props, ctx, eye, self.patches.iter(), scene.view);
         if !self.grass.draw(ctx, &grass) {
-            self.draw_plants(ctx, eye, &self.tufts, scene.view);
+            draw_plants(props, ctx, eye, self.tufts.iter(), scene.view);
         }
     }
+}
 
-    fn draw_forest(&self, ctx: &mut Context, sight: &Ray, distance: f32, horizon: f32) {
-        // Without fog one sees to the end of the world.
-        let farthest = if ctx.effects().fog {
-            horizon
-        } else {
-            f32::INFINITY
-        };
-        for kind in [Prop::Conifer, Prop::Broadleaf, Prop::Oak] {
-            let trees = self.forest.iter().filter(|tree| {
-                let at = tree.transform.w_axis.truncate();
-                tree.prop == kind
-                    && at.distance(sight.origin) < farthest
-                    && !forest::covers(tree, sight, distance)
-            });
-            ctx.draw_instanced(
-                &self.props.mesh(kind),
-                trees.map(|tree| (tree.transform, Color::WHITE.scaled(tree.light))),
-            );
-        }
+/// `horizon`: metres, from which on nothing is seen.
+fn draw_forest<'a>(
+    props: &Props,
+    ctx: &mut Context,
+    forest: impl Iterator<Item = &'a Object> + Clone,
+    sight: &Ray,
+    distance: f32,
+    horizon: f32,
+) {
+    for kind in [Prop::Conifer, Prop::Broadleaf, Prop::Oak] {
+        let trees = forest.clone().filter(|tree| {
+            let at = tree.transform.w_axis.truncate();
+            tree.prop == kind
+                && at.distance(sight.origin) < horizon
+                && !forest::covers(tree, sight, distance)
+        });
+        ctx.draw_instanced(
+            &props.mesh(kind),
+            trees.map(|tree| (tree.transform, Color::WHITE.scaled(tree.light))),
+        );
     }
+}
 
-    fn draw_plants(&self, ctx: &mut Context, eye: Vec3, patches: &[Patch], view: ViewDistance) {
-        let (from, to) = PLANTS_FADE;
-        let (from, to) = (from * view.plants(), to * view.plants());
-        // Half the diagonal of a patch.
-        let near = |p: &&Patch| p.middle.distance(eye) < to + PATCH * 0.71;
-        let near: Vec<&Patch> = patches.iter().filter(near).collect();
-        for kind in [
-            Prop::GrassTuft,
-            Prop::GrassTall,
-            Prop::FlowersRed,
-            Prop::FlowersBlue,
-            Prop::Bush,
-        ] {
-            let plants = near.iter().flat_map(|p| &p.plants);
-            let plants = plants.filter(|(prop, ..)| *prop == kind);
-            let visible = plants.filter_map(|(_, at, transform, look)| {
-                let distance = at.distance(eye);
-                let size = ((to - distance) / (to - from)).min(1.0);
-                (size > 0.05 && distance > PLANTS_FROM)
-                    .then(|| (*transform * Mat4::from_scale(Vec3::splat(size)), *look))
-            });
-            ctx.draw_instanced(&self.props.mesh(kind), visible);
-        }
+fn draw_plants<'a>(
+    props: &Props,
+    ctx: &mut Context,
+    eye: Vec3,
+    patches: impl Iterator<Item = &'a Patch>,
+    view: ViewDistance,
+) {
+    let (from, to) = PLANTS_FADE;
+    let (from, to) = (from * view.plants(), to * view.plants());
+    // Half the diagonal of a patch.
+    let near = |p: &&Patch| p.middle.distance(eye) < to + PATCH * 0.71;
+    let near: Vec<&Patch> = patches.filter(near).collect();
+    for kind in [
+        Prop::GrassTuft,
+        Prop::GrassTall,
+        Prop::FlowersRed,
+        Prop::FlowersBlue,
+        Prop::Bush,
+    ] {
+        let plants = near.iter().flat_map(|p| &p.plants);
+        let plants = plants.filter(|(prop, ..)| *prop == kind);
+        let visible = plants.filter_map(|(_, at, transform, look)| {
+            let distance = at.distance(eye);
+            let size = ((to - distance) / (to - from)).min(1.0);
+            (size > 0.05 && distance > PLANTS_FROM)
+                .then(|| (*transform * Mat4::from_scale(Vec3::splat(size)), *look))
+        });
+        ctx.draw_instanced(&props.mesh(kind), visible);
     }
 }
 

@@ -57,29 +57,41 @@ pub struct Chart {
 
 impl Chart {
     pub fn of(map: &MapDef) -> Self {
-        let min = Vec2::from(map.min) - MARGIN;
-        let size = Vec2::from(map.max) + MARGIN - min;
+        let (min, max) = (Vec2::from(map.min), Vec2::from(map.max));
+        Self::between(map, min - MARGIN, max + MARGIN)
+    }
+
+    /// Of a part of a map: a large one is not fine as a whole.
+    pub fn between(map: &MapDef, min: Vec2, max: Vec2) -> Self {
+        let size = max - min;
         let scale = FINE.min(MOST_PIXELS / size.max_element());
         let pixels = [size.x, size.y].map(|side| ((side * scale) as usize).max(1));
         let step = size / Vec2::new(pixels[0] as f32, pixels[1] as f32);
         let layout = Layout::of(map);
-        let marks = marks(map);
+        let mut marks = marks(map);
+        marks.retain(|mark| {
+            let reach = mark.reach + step.max_element();
+            (mark.center + reach).cmpgt(min).all() && (mark.center - reach).cmplt(max).all()
+        });
         let rows: Vec<usize> = (0..pixels[1]).collect();
         let rows = all_side_by_side(&rows, |&row| {
             let z = min.y + (row as f32 + 0.5) * step.y;
             let near = |mark: &&Mark| (mark.center.y - z).abs() <= mark.reach + step.y;
-            let marks: Vec<&Mark> = marks.iter().filter(near).collect();
-            let colors = (0..pixels[0]).map(|column| {
-                let at = Vec2::new(min.x + (column as f32 + 0.5) * step.x, z);
-                let mut color = ground_color(map, &layout, at);
-                for mark in &marks {
+            let place = |column: usize| Vec2::new(min.x + (column as f32 + 0.5) * step.x, z);
+            let colors = (0..pixels[0]).map(|column| ground_color(map, &layout, place(column)));
+            let mut colors: Vec<Rgb> = colors.collect();
+            for mark in marks.iter().filter(near) {
+                let column = |x: f32| ((x - min.x) / step.x).clamp(0.0, pixels[0] as f32) as usize;
+                let reach = mark.reach + step.x;
+                let columns = column(mark.center.x - reach)..column(mark.center.x + reach + step.x);
+                for column in columns {
                     // Edges are soft over the width of a pixel.
-                    let inside = (0.5 - mark.distance(at) / step.x).clamp(0.0, 1.0);
-                    color = mix(color, mark.color, inside);
+                    let inside = (0.5 - mark.distance(place(column)) / step.x).clamp(0.0, 1.0);
+                    colors[column] = mix(colors[column], mark.color, inside);
                 }
-                color.map(|c| c.clamp(0.0, 255.0) as u8)
-            });
-            colors.collect::<Vec<_>>()
+            }
+            let bytes = colors.iter().map(|c| c.map(|c| c.clamp(0.0, 255.0) as u8));
+            bytes.collect::<Vec<_>>()
         });
         Self {
             min,

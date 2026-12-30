@@ -137,16 +137,35 @@ pub struct Plants {
 /// Plants, everywhere but on stones, on paths and in walls. `beyond`: how far
 /// outside the playable area they grow as well.
 pub fn plants(map: &MapDef, layout: &Layout, beyond: f32) -> Plants {
+    let (min, max) = (Vec2::from(map.min), Vec2::from(map.max));
+    let size = max - min + 2.0 * beyond;
+    scattered(map, layout, beyond, (min - beyond, size), layout.random(3))
+}
+
+/// The same for a square of a large map: its corner, and its side in metres. It is the same
+/// whenever it is made, whatever is around it.
+pub fn plants_on(map: &MapDef, layout: &Layout, beyond: f32, square: (Vec2, f32)) -> Plants {
+    let (corner, side) = square;
+    let random = layout.random_at(3, corner);
+    scattered(map, layout, beyond, (corner, Vec2::splat(side)), random)
+}
+
+fn scattered(
+    map: &MapDef,
+    layout: &Layout,
+    beyond: f32,
+    (from, size): (Vec2, Vec2),
+    mut random: Scatter,
+) -> Plants {
     /// One try for each square of this many metres.
     const STEP: f32 = 1.45;
-    let mut random = layout.random(3);
     let (min, max) = (Vec2::from(map.min), Vec2::from(map.max));
-    let count = ((max - min + 2.0 * beyond) / STEP).ceil();
+    let count = (size / STEP).ceil();
     let mut plants = Plants::default();
     for ix in 0..count.x as u32 {
         for iz in 0..count.y as u32 {
             let jitter = Vec2::new(random.unit(), random.unit());
-            let at = min - beyond + (Vec2::new(ix as f32, iz as f32) + jitter) * STEP;
+            let at = from + (Vec2::new(ix as f32, iz as f32) + jitter) * STEP;
             // Always the same amount of numbers, so that a change at one place
             // does not move everything behind it.
             let [chance, what, size, light] = [0; 4].map(|_| random.unit());
@@ -154,7 +173,7 @@ pub fn plants(map: &MapDef, layout: &Layout, beyond: f32) -> Plants {
             let outside = (min - at).max(at - max).max_element();
             let thick = layout.noise(at, 9.0, 31);
             let near_path = layout.on_way(at);
-            if near_path > -0.15 || !is_open(map, layout, at) {
+            if near_path > -0.15 || outside > beyond || !is_open(map, layout, at) {
                 continue;
             }
             // In patches, a little more beside the paths.

@@ -45,8 +45,18 @@ impl Things {
         layout: Arc<Layout>,
         roofs: impl Iterator<Item = (Arc<MeshData>, Mat4)>,
     ) -> Self {
-        let corner = Vec2::from(map.min) - AROUND;
-        let size = (Vec2::from(map.max) + AROUND - corner) / CELL;
+        let corners = (Vec2::from(map.min) - AROUND, Vec2::from(map.max) + AROUND);
+        Self::between(map, layout, roofs, corners)
+    }
+
+    /// The same for a part of the map only: its corners.
+    pub fn between(
+        map: &MapDef,
+        layout: Arc<Layout>,
+        roofs: impl Iterator<Item = (Arc<MeshData>, Mat4)>,
+        (corner, high): (Vec2, Vec2),
+    ) -> Self {
+        let size = (high - corner) / CELL;
         let size = size.ceil().clamp(Vec2::ONE, Vec2::splat(2048.0));
         Self {
             corner,

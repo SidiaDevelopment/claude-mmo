@@ -21,7 +21,7 @@ use super::raycast;
 use super::smoke::Rising;
 pub use models::Models;
 use models::{ThingModel, Wanted};
-pub use seats::Seat;
+pub use seats::{near as near_seats, Seat};
 
 /// Radians in a second without and with the strongest wind.
 const TURNING: (f32, f32) = (0.22, 1.5);
@@ -97,6 +97,8 @@ pub struct Moment {
     pub wind: f32,
     /// Seconds since the last picture; 0 while time stands still.
     pub passed: f32,
+    /// Metres from which on not even houses are seen.
+    pub horizon: f32,
 }
 
 /// What makes things look the same: a model, how it moves in the wind, and what it does.
@@ -118,6 +120,15 @@ pub fn transform(thing: &Placed) -> Mat4 {
         * Mat4::from_rotation_y(thing.yaw.to_radians())
         * climb
         * Mat4::from_scale(Vec3::new(scale * thing.stretch, scale, scale))
+}
+
+/// Where things stand that one sees through: over the counter of a stall, below its cloth.
+pub fn open_ones<'a>(things: impl Iterator<Item = &'a Placed>) -> Vec<Vec2> {
+    let open = things.filter(|thing| {
+        let does = thing.behaviour;
+        matches!(does, Some(Behaviour::Stall | Behaviour::MarketStall))
+    });
+    open.map(stands_at).collect()
 }
 
 pub fn stands_at(thing: &Placed) -> Vec2 {
@@ -184,12 +195,7 @@ impl ThingScene {
             known.find_map(|(model, w)| model.shape.as_ref().filter(|_| **w.model == *name))
         };
         let seats = seats::measure(&near, land, sitting, shape);
-        let open = things.iter().filter(|thing| {
-            // Over the counter of a stall, below its cloth.
-            let does = thing.behaviour;
-            matches!(does, Some(Behaviour::Stall | Behaviour::MarketStall))
-        });
-        let open = open.map(|thing| stands_at(thing)).collect();
+        let open = open_ones(things.iter().copied());
         let kinds = models.into_iter().zip(&placed);
         let kinds = kinds.map(|(model, ((_, _, does), things))| {
             let places = things.iter().map(|thing| Stands::new(thing, &model));
@@ -372,9 +378,13 @@ impl ThingScene {
     }
 
     pub fn draw(&self, ctx: &mut Context, now: &Moment) {
-        let speed = TURNING.0 + (TURNING.1 - TURNING.0) * now.wind.clamp(0.0, 1.0);
-        let angle = (self.angle.get() + speed * now.passed) % std::f32::consts::TAU;
+        let angle = turned_on(self.angle.get(), now);
         self.angle.set(angle);
+        self.draw_turned(ctx, now, angle);
+    }
+
+    /// `angle`: of the sails, see [`turned_on`].
+    pub fn draw_turned(&self, ctx: &mut Context, now: &Moment, angle: f32) {
         let turned = Mat4::from_rotation_z(angle);
         let glass_look = lamps::glass_look(ctx, now.lit);
         let night = now.lit.unwrap_or(0.0).abs();
@@ -406,6 +416,51 @@ impl ThingScene {
     }
 }
 
+/// How far sails are turned that were at this angle in the picture before.
+pub fn turned_on(angle: f32, now: &Moment) -> f32 {
+    let speed = TURNING.0 + (TURNING.1 - TURNING.0) * now.wind.clamp(0.0, 1.0);
+    (angle + speed * now.passed) % std::f32::consts::TAU
+}
+
+/// The models of all these things, loaded at once and kept as long as somebody has the
+/// list: what stands there later has not to wait for them.
+pub fn all_models(
+    gpu: &dyn Maker,
+    (props, files): (&Props, &Reader),
+    things: &[Placed],
+) -> Result<AllModels, ModelError> {
+    let mut looks: BTreeMap<Look, Vec<usize>> = BTreeMap::new();
+    for (i, thing) in things.iter().enumerate() {
+        if let Some(look) = look(thing) {
+            looks.entry(look).or_default().push(i);
+        }
+    }
+    let wanted = looks.keys().map(|(model, moves, _)| Wanted {
+        model,
+        sway: moves.map(sway),
+        shape: false,
+    });
+    let wanted: Vec<Wanted> = wanted.collect();
+    let models = props.models.get(gpu, files, &wanted)?;
+    let mut forges = Vec::new();
+    for (model, places) in models.iter().zip(looks.values()) {
+        for at in model.marked("sparks") {
+            let places = places.iter().map(|i| transform(&things[*i]));
+            forges.extend(places.map(|place| place.transform_point3(at)));
+        }
+    }
+    Ok(AllModels {
+        forges,
+        _models: models,
+    })
+}
+
+pub struct AllModels {
+    /// Where sparks rise.
+    pub forges: Vec<Vec3>,
+    _models: Vec<Arc<ThingModel>>,
+}
+
 fn sway(numbers: [u32; 3]) -> Sway {
     let [strength, flutter, root] = numbers.map(f32::from_bits);
     Sway {
@@ -418,11 +473,12 @@ fn sway(numbers: [u32; 3]) -> Sway {
 
 /// How large a thing is drawn, as a part of its size. `None`: not at all.
 fn shown(placed: &Stands, now: &Moment) -> Option<f32> {
+    let distance = placed.middle.distance(now.sight.origin);
     if placed.radius > ALWAYS {
-        return Some(1.0);
+        return (distance < now.horizon + placed.radius).then_some(1.0);
     }
     let reach = (placed.radius * SEEN).clamp(SEEN_METRES.0, SEEN_METRES.1) * now.farther;
-    let part = placed.middle.distance(now.sight.origin) / reach;
+    let part = distance / reach;
     let size = (1.0 - part) / (1.0 - SHRINKS);
     (size > 0.05).then_some(size.min(1.0))
 }
@@ -474,6 +530,7 @@ mod tests {
             lit: None,
             wind: 0.0,
             passed: 0.0,
+            horizon: f32::INFINITY,
         };
         let barrel = placed(0.6);
         assert_eq!(shown(&barrel, &from(20.0)), Some(1.0));

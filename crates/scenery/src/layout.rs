@@ -69,6 +69,16 @@ impl Layout {
         Scatter((self.seed ^ salt.wrapping_mul(0x9e37_79b9)).max(1))
     }
 
+    /// The same for a square of the map alone, by its corner.
+    pub fn random_at(&self, salt: u32, corner: Vec2) -> Scatter {
+        // Close numbers must not give similar plants.
+        let place = (corner.x as i32 as u32)
+            .wrapping_mul(0x9e37_79b1)
+            .rotate_left(13)
+            ^ (corner.y as i32 as u32).wrapping_mul(0x85eb_ca77);
+        self.random(salt ^ place)
+    }
+
     /// Metres inside the cobbles and inside bare earth, below 0 outside of them.
     pub fn depths(&self, at: Vec2) -> (f32, f32) {
         let moved = self.wander(at);

@@ -179,6 +179,27 @@ impl Field {
         })
     }
 
+    /// The grass on a square of a large map: its corner and its side in metres. On this
+    /// thread alone, for others work on other squares.
+    pub fn on_square(
+        gpu: &dyn Maker,
+        grass: &Grass,
+        turf: &Turf,
+        square: (Vec2, f32),
+    ) -> Result<Self, ModelError> {
+        let mut patches = Vec::new();
+        for corner in turf.squares_on(square) {
+            for sward in turf.grow(corner) {
+                let patch = gpu.create_grass_patch(grass, &sward.plants)?;
+                patches.push((corner, patch));
+            }
+        }
+        Ok(Self {
+            patches,
+            ..Self::default()
+        })
+    }
+
     /// Lets it grow again where something was changed between these corners.
     pub fn regrow(
         &mut self,
@@ -216,16 +237,33 @@ impl Field {
     /// Whether there is grass at this level; otherwise something else has to
     /// make the ground look like a meadow.
     pub fn draw(&self, ctx: &mut Context, options: &GrassOptions) -> bool {
-        let farther = options.scene.view.plants();
-        let Some((density, view)) = options.level.view(farther) else {
+        let Some(density) = begin(ctx, options) else {
             return false;
         };
-        ctx.set_grass_view(view);
+        self.draw_all(ctx, density);
+        true
+    }
+
+    /// `density`: from [`begin`].
+    pub fn draw_all(&self, ctx: &mut Context, density: f32) {
         for (_, patch) in &self.patches {
             ctx.draw_grass(patch, density);
         }
-        true
     }
+}
+
+/// Says how far grass is drawn from now on. Returns which part of all plants, or `None` if
+/// there is to be no grass.
+pub fn begin(ctx: &mut Context, options: &GrassOptions) -> Option<f32> {
+    let (density, view) = options.level.view(options.scene.view.plants())?;
+    ctx.set_grass_view(view);
+    Some(density)
+}
+
+/// Metres from the eye at which the last of it ends; 0 if there is none.
+pub fn farthest(options: &GrassOptions) -> f32 {
+    let view = options.level.view(options.scene.view.plants());
+    view.map_or(0.0, |(_, view)| view.fade_end)
 }
 
 fn planted(

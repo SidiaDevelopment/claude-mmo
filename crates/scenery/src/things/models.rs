@@ -119,6 +119,11 @@ impl Models {
         let all = found.into_iter().filter_map(|model| {
             model.or_else(|| {
                 let (model, wanted) = loaded.next()?;
+                // Another thread may have loaded the same meanwhile: one of them is enough.
+                let other = known.get(&key(wanted)).and_then(Weak::upgrade);
+                if let Some(other) = other.filter(|m| !wanted.shape || m.shape.is_some()) {
+                    return Some(other);
+                }
                 let model = Arc::new(model);
                 known.insert(key(wanted), Arc::downgrade(&model));
                 Some(model)

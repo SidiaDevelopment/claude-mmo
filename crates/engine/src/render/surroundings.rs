@@ -9,6 +9,9 @@
 //!    sun lights. That is done again when the sun has moved, a layer in each
 //!    frame.
 //!
+//! If there is light of another part of the same world already, the new one is worked out
+//! beside it over some frames ([`Coming`]), and takes its place when it is finished.
+//!
 //! The scene reads one picture with all results; `ambient_at` in `sky.wgsl` knows
 //! what is where in it. They are parts of light, not light: how bright sun and
 //! sky are is multiplied when a pixel is drawn.
@@ -117,6 +120,23 @@ impl Volume {
     }
 }
 
+/// Frames in which the cells look for the sky, while others are shown.
+const SEE_FRAMES: u32 = 8;
+
+/// What has to be done for a new place before the sun is looked for.
+struct Coming {
+    volume: Volume,
+    result: wgpu::TextureView,
+    /// For the two below; in it is the first layer of cells.
+    start: wgpu::Buffer,
+    fill: Vec<(wgpu::BindGroup, wgpu::BindGroup, UVec3)>,
+    see: [wgpu::BindGroup; 2],
+    spread: wgpu::BindGroup,
+    rays: [u32; 2],
+    /// Next frame of this.
+    frame: u32,
+}
+
 pub(super) struct SurroundingsPass {
     /// Made when they are first needed.
     pipelines: Option<Box<Steps>>,
@@ -124,6 +144,8 @@ pub(super) struct SurroundingsPass {
     nothing: wgpu::TextureView,
     result: Option<wgpu::TextureView>,
     volume: Option<Volume>,
+    /// Takes its place.
+    coming: Option<Box<Coming>>,
     pub sampler: wgpu::Sampler,
 }
 
@@ -149,6 +171,7 @@ impl SurroundingsPass {
             nothing: nothing.create_view(&Default::default()),
             result: None,
             volume: None,
+            coming: None,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("surroundings"),
                 mag_filter: wgpu::FilterMode::Linear,
@@ -166,7 +189,9 @@ impl SurroundingsPass {
 
     /// Number and bytes.
     pub fn textures(&self) -> (usize, u64) {
-        self.volume.as_ref().map_or((0, 0), |v| (6, v.bytes))
+        let coming = self.coming.as_ref().map(|coming| &coming.volume);
+        let all = self.volume.iter().chain(coming);
+        all.fold((0, 0), |(n, bytes), v| (n + 6, bytes + v.bytes))
     }
 
     pub fn stats(&self) -> SurroundingsStats {
@@ -214,12 +239,48 @@ impl SurroundingsPass {
         place: Option<&Surroundings>,
         lighting: Lighting,
         to_light: Vec3,
+        at_once: bool,
         timer: &GpuTimer,
     ) -> bool {
         let Some(place) = place else {
-            self.volume = None;
+            (self.volume, self.coming) = (None, None);
             return self.result.take().is_some();
         };
+        let wanted = (place.id(), lighting);
+        let is = |volume: &Volume| (volume.place, volume.lighting) == wanted;
+        self.coming = self.coming.take().filter(|coming| is(&coming.volume));
+        let beside = |v: &Volume| !is(v) && v.lighting == lighting && !at_once;
+        if let (Some(old), Some(steps)) =
+            (self.volume.as_mut().filter(|v| beside(v)), &self.pipelines)
+        {
+            let Some(coming) = &mut self.coming else {
+                let coming = steps.begin(
+                    device,
+                    encoder,
+                    &self.sampler,
+                    &self.nothing,
+                    place,
+                    lighting,
+                );
+                self.coming = Some(Box::new(coming));
+                return false;
+            };
+            if coming.frame <= SEE_FRAMES + 1 {
+                steps.go_on(queue, encoder, coming);
+                steps.follow_sun(queue, encoder, old, to_light, false, timer);
+                return false;
+            }
+            steps.follow_sun(queue, encoder, &mut coming.volume, to_light, false, timer);
+            if coming.volume.step < coming.volume.steps() {
+                return false;
+            }
+            if let Some(coming) = self.coming.take() {
+                self.volume = Some(coming.volume);
+                self.result = Some(coming.result);
+            }
+            return true;
+        }
+        self.coming = None;
         let known = self.volume.as_ref();
         let new = known.is_none_or(|v| (v.place, v.lighting) != (place.id(), lighting));
         if new {
@@ -228,7 +289,7 @@ impl SurroundingsPass {
             let steps = self
                 .pipelines
                 .get_or_insert_with(|| Box::new(Steps::new(device, textures)));
-            let (volume, result) = steps.build(
+            let coming = steps.begin(
                 device,
                 encoder,
                 &self.sampler,
@@ -236,8 +297,9 @@ impl SurroundingsPass {
                 place,
                 lighting,
             );
-            self.volume = Some(volume);
-            self.result = Some(result);
+            steps.finish(encoder, &coming);
+            self.volume = Some(coming.volume);
+            self.result = Some(coming.result);
         }
         if let (Some(volume), Some(steps)) = (&mut self.volume, &self.pipelines) {
             steps.follow_sun(queue, encoder, volume, to_light, new, timer);
@@ -379,8 +441,8 @@ impl Steps {
         }
     }
 
-    /// All that does not depend on the sun, at once: some milliseconds.
-    fn build(
+    /// Draws a place into its cells, and prepares what follows from them.
+    fn begin(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
@@ -388,7 +450,7 @@ impl Steps {
         nothing: &wgpu::TextureView,
         place: &Surroundings,
         lighting: Lighting,
-    ) -> (Volume, wgpu::TextureView) {
+    ) -> Coming {
         let limits = device.limits();
         let (low, high) = place.corners();
         let cells = Cells::new(
@@ -495,33 +557,21 @@ impl Steps {
         let views = views.each_ref();
         let (seen, shone, result) = (whole(&seen), whole(&shone), whole(&result));
 
-        let mut pass = encoder.begin_compute_pass(&Default::default());
-        let mut run = |pipeline, [a, b]: [&wgpu::BindGroup; 2], cells: UVec3| {
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, a, &[]);
-            pass.set_bind_group(1, b, &[]);
-            let [x, y, z] = groups(cells);
-            pass.dispatch_workgroups(x, y, z);
-        };
         let empty = [nothing; 3];
-        let fill = read(&start, &sums, empty, [nothing; 2]);
-        run(&self.fill, [&fill, &write(&levels(0))], count);
+        let all = read(&start, &sums, empty, [nothing; 2]);
+        let mut fill = vec![(all, write(&levels(0)), count)];
         for level in 1..LEVELS {
             let from = levels(level - 1);
             let from = read(&start, &no_sums, from.each_ref(), [nothing; 2]);
             let size = UVec3::from_array(count.to_array().map(|n| (n >> level).max(1)));
-            run(&self.shrink, [&from, &write(&levels(level))], size);
+            fill.push((from, write(&levels(level)), size));
         }
-        let see = read(&start, &no_sums, views, [nothing; 2]);
-        run(
-            &self.see,
-            [&see, &write(std::slice::from_ref(&seen))],
-            count,
-        );
+        let see = [
+            read(&start, &no_sums, views, [nothing; 2]),
+            write(std::slice::from_ref(&seen)),
+        ];
         let spread = read(&start, &no_sums, empty, [&seen, nothing]);
         let out_result = write(std::slice::from_ref(&result));
-        run(&self.spread, [&spread, &out_result], count);
-        drop(pass);
 
         let settings = settings(0);
         let volume = Volume {
@@ -537,7 +587,62 @@ impl Steps {
             to_sun: Vec3::ZERO,
             step: u32::MAX,
         };
-        (volume, result)
+        Coming {
+            volume,
+            result,
+            start,
+            fill,
+            see,
+            spread,
+            rays: [lighting.sky_rays(), lighting.sun_rays()],
+            frame: 0,
+        }
+    }
+
+    /// All that does not depend on the sun, at once: some milliseconds.
+    fn finish(&self, encoder: &mut wgpu::CommandEncoder, coming: &Coming) {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        self.fill(&mut pass, coming);
+        let count = coming.volume.cells.count;
+        let [see, seen] = &coming.see;
+        run(&mut pass, &self.see, [see, seen], count);
+        let spread = [&coming.spread, &coming.volume.out_result];
+        run(&mut pass, &self.spread, spread, count);
+    }
+
+    /// The same, a part in each frame.
+    fn go_on(&self, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, coming: &mut Coming) {
+        let cells = coming.volume.cells;
+        let count = cells.count;
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        let layers = count.z.div_ceil(SEE_FRAMES).next_multiple_of(4);
+        match coming.frame {
+            0 => self.fill(&mut pass, coming),
+            frame if frame <= SEE_FRAMES => {
+                let first = (frame - 1) * layers;
+                if first < count.z {
+                    let [sky, sun] = coming.rays;
+                    let settings = cells.settings(0, Vec3::ZERO, [sky, sun, first]);
+                    queue.write_buffer(&coming.start, 0, bytemuck::bytes_of(&settings));
+                    let [see, seen] = &coming.see;
+                    let some = UVec3::new(count.x, count.y, layers.min(count.z - first));
+                    run(&mut pass, &self.see, [see, seen], some);
+                }
+            }
+            _ => {
+                let spread = [&coming.spread, &coming.volume.out_result];
+                run(&mut pass, &self.spread, spread, count);
+            }
+        }
+        drop(pass);
+        coming.frame += 1;
+    }
+
+    fn fill(&self, pass: &mut wgpu::ComputePass, coming: &Coming) {
+        for (i, (from, to, size)) in coming.fill.iter().enumerate() {
+            let pipeline = if i == 0 { &self.fill } else { &self.shrink };
+            run(pass, pipeline, [from, to], *size);
+        }
     }
 
     fn draw_solid(
@@ -701,6 +806,19 @@ impl Steps {
         }
         volume.step += 1;
     }
+}
+
+fn run(
+    pass: &mut wgpu::ComputePass,
+    pipeline: &wgpu::ComputePipeline,
+    [a, b]: [&wgpu::BindGroup; 2],
+    cells: UVec3,
+) {
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, a, &[]);
+    pass.set_bind_group(1, b, &[]);
+    let [x, y, z] = groups(cells);
+    pass.dispatch_workgroups(x, y, z);
 }
 
 /// Layers of cells in which the sun is looked for in one frame: whole groups.

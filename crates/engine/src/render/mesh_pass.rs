@@ -775,6 +775,7 @@ impl MeshPass {
             scene.surroundings.as_ref(),
             scene.lighting,
             -sun.direction.normalize_or(Vec3::NEG_Y),
+            scene.unseen,
             timer,
         );
         // The first two cascades reach about as far as the grass.

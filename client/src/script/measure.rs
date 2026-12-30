@@ -73,8 +73,8 @@ impl Sample {
     }
 }
 
-/// Two lines: the mean of the fastest tenth, which another program on the card
-/// disturbs least, and the median.
+/// Four lines: the mean of the fastest tenth, which another program on the card
+/// disturbs least, the median, what one frame of a hundred takes longer than, and the worst.
 pub fn table(name: &str, samples: &[Sample]) -> String {
     let samples = samples.get(SKIPPED..).unwrap_or_default();
     if samples.is_empty() {
@@ -97,7 +97,10 @@ pub fn table(name: &str, samples: &[Sample]) -> String {
         line
     };
     let median = line("median", &|c| c[c.len() / 2]);
-    format!("{}\n{median} frames {}", line("best", &best), samples.len())
+    let rare = line("99%", &|c| c[c.len() * 99 / 100]);
+    let worst = line("worst", &|c| c[c.len() - 1]);
+    let best = line("best", &best);
+    format!("{best}\n{rare}\n{worst}\n{median} frames {}", samples.len())
 }
 
 #[cfg(test)]

@@ -111,6 +111,10 @@ impl Maker for Refusing {
     ) -> Result<AnimatedModel, ModelError> {
         self.refuse()
     }
+
+    fn for_threads(&self) -> Result<engine::Uploads, ModelError> {
+        self.refuse()
+    }
 }
 
 #[cfg(test)]

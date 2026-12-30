@@ -35,10 +35,20 @@ const PARTY: Color32 = Color32::from_rgb(110, 235, 120);
 /// So close to the mouse, a marker says its name.
 const TOUCH: f32 = 9.0;
 
+/// Of a large map there is a second picture with more detail, of so many metres to each side
+/// of the player, and another one when the player is so far from its middle.
+const NEAR: f32 = 130.0;
+const NEAR_OFF: f32 = 50.0;
+
 /// What is kept between frames.
 struct Minimap {
     map: Option<MapId>,
+    /// Of the whole map.
     picture: Picture,
+    /// Of what is near the player, on a large map. The old one stays until the new one is
+    /// there.
+    near: Picture,
+    next: Option<Picture>,
     reach: usize,
     /// When they were worked out, and the goals.
     goals: Option<(f64, Arc<[Goal]>)>,
@@ -73,36 +83,68 @@ impl Minimap {
         if self.map != Some(world.map.id) {
             self.map = Some(world.map.id);
             self.goals = None;
-            let (done, coming) = channel();
-            let (map, ctx) = (world.map.clone(), ctx.clone());
-            let work = move || {
-                // Nobody waits for it if the map was left meanwhile.
-                let _ = done.send(Chart::of(&map));
-                ctx.request_repaint();
-            };
-            let thread = std::thread::Builder::new().name("minimap".into());
-            self.picture = match thread.spawn(work) {
-                Ok(_) => Picture::Coming(coming),
-                Err(problem) => {
-                    tracing::warn!(%problem, "no picture for the minimap");
-                    Picture::Missing
-                }
-            };
+            self.picture = Picture::begin(ctx, world, Chart::of);
+            (self.near, self.next) = (Picture::Missing, None);
         }
-        let Picture::Coming(coming) = &self.picture else {
+        self.picture.take(ctx, "minimap");
+        if !scenery::is_large(&world.map) {
+            return;
+        }
+        let me = engine::Vec2::new(world.own_drawn.x, world.own_drawn.z);
+        let is_near = |at: engine::Vec2| (at - me).abs().max_element() < NEAR_OFF;
+        if let Some(next) = &mut self.next {
+            next.take(ctx, "minimap near");
+            if !matches!(next, Picture::Coming(_)) {
+                self.near = self.next.take().unwrap_or(Picture::Missing);
+            }
+        } else if !matches!(&self.near, Picture::There(chart, _) if is_near(chart.min + chart.size * 0.5))
+        {
+            let part = move |map: &gamedata::MapDef| Chart::between(map, me - NEAR, me + NEAR);
+            self.next = Some(Picture::begin(ctx, world, part));
+        }
+    }
+}
+
+impl Picture {
+    /// Has it made on a thread.
+    fn begin(
+        ctx: &egui::Context,
+        world: &World,
+        make: impl FnOnce(&gamedata::MapDef) -> Chart + Send + 'static,
+    ) -> Self {
+        let (done, coming) = channel();
+        let (map, ctx) = (world.map.clone(), ctx.clone());
+        let work = move || {
+            // Nobody waits for it if the map was left meanwhile.
+            let _ = done.send(make(&map));
+            ctx.request_repaint();
+        };
+        let thread = std::thread::Builder::new().name("minimap".into());
+        match thread.spawn(work) {
+            Ok(_) => Self::Coming(coming),
+            Err(problem) => {
+                tracing::warn!(%problem, "no picture for the minimap");
+                Self::Missing
+            }
+        }
+    }
+
+    /// Takes it when it is done.
+    fn take(&mut self, ctx: &egui::Context, name: &str) {
+        let Self::Coming(coming) = self else {
             return;
         };
-        self.picture = match coming.try_recv() {
+        *self = match coming.try_recv() {
             Ok(chart) => {
                 let image = egui::ColorImage::from_rgb(chart.pixels, chart.colors.as_flattened());
                 let options = egui::TextureOptions::LINEAR;
-                let texture = ctx.load_texture("minimap", image, options);
-                Picture::There(chart, texture)
+                let texture = ctx.load_texture(name, image, options);
+                Self::There(chart, texture)
             }
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => {
                 tracing::warn!("no picture for the minimap");
-                Picture::Missing
+                Self::Missing
             }
         };
     }
@@ -116,6 +158,8 @@ fn kept(ctx: &egui::Context) -> Arc<Mutex<Minimap>> {
             Arc::new(Mutex::new(Minimap {
                 map: None,
                 picture: Picture::Missing,
+                near: Picture::Missing,
+                next: None,
                 reach: USUAL,
                 goals: None,
             }))
@@ -224,7 +268,12 @@ pub fn show(ctx: &egui::Context, world: &World, social: &Social, place: &Placed,
             whole: None,
         };
         let painter = ui.painter();
-        ground(painter, &view, &kept.picture);
+        let picture = match &kept.near {
+            // Only if all that is shown is on it.
+            Picture::There(chart, _) if shows(chart, &view) => &kept.near,
+            _ => &kept.picture,
+        };
+        ground(painter, &view, picture);
         north(painter, &view);
         let goals = kept.goals(world, now);
         let markers = draw(painter, &view, world, social, &goals, now);
@@ -345,6 +394,13 @@ impl View {
         let most = self.radius - size * 0.5;
         self.center + offset * (most / offset.length().max(most))
     }
+}
+
+/// Whether all that is in this view is on a picture.
+fn shows(chart: &Chart, view: &View) -> bool {
+    let middle = engine::Vec2::new(view.middle.x, view.middle.z);
+    (middle - view.reach).cmpge(chart.min).all()
+        && (middle + view.reach).cmple(chart.min + chart.size).all()
 }
 
 fn ground(painter: &Painter, view: &View, picture: &Picture) {

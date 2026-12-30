@@ -30,7 +30,7 @@ pub const PLANT_RADIUS: f32 = 0.05;
 /// The grass on one square, on one of the two grounds.
 pub struct Sward {
     /// Index of the ground.
-    #[cfg_attr(not(test), expect(dead_code))]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub floor: usize,
     pub plants: Vec<GrassPlant>,
 }
@@ -76,6 +76,8 @@ pub struct Turf<'a> {
     layout: &'a Layout,
     near: &'a Floor,
     wildness: Wildness,
+    /// Of a map on which one walks far out of where people live.
+    wide: bool,
     /// Middle and radius of what stands around without being an obstacle.
     things: Vec<(Vec2, f32)>,
     /// The things of the map, each with a circle around it.
@@ -103,10 +105,21 @@ impl<'a> Turf<'a> {
             layout,
             near,
             wildness: Wildness::of(map.safe),
+            wide: super::is_large(map),
             things,
             solids: solids(map),
             trodden: trodden(map),
         }
+    }
+
+    /// The corners of the squares in a larger one, on which something may grow.
+    pub fn squares_on(&self, (corner, side): (Vec2, f32)) -> Vec<Vec2> {
+        let count = (side / SQUARE).round() as i32;
+        let all = (0..count).flat_map(|x| (0..count).map(move |z| (x, z)));
+        let all = all.map(|(x, z)| corner + Vec2::new(x as f32, z as f32) * SQUARE);
+        let (min, max) = (Vec2::from(self.map.min), Vec2::from(self.map.max));
+        all.filter(|at| at.cmplt(max + BEYOND).all() && (*at + SQUARE).cmpgt(min - BEYOND).all())
+            .collect()
     }
 
     /// The corners of all squares on which something may grow.
@@ -200,6 +213,7 @@ impl<'a> Turf<'a> {
             None => (near.to_solid(at, false), soft),
         };
         // Behind the wall nobody mows.
+        let border = outside;
         let outside = self.layout.outside(at).max(outside);
         let things = near
             .things
@@ -223,11 +237,12 @@ impl<'a> Turf<'a> {
         // Tufts of an arm's length, each a little higher in its middle.
         let fine = smooth(0.15, 0.85, noise(0.9, 43));
         let length = self.wildness.length(self.layout, at, &site, fine);
-        let reachable = smooth(0.0, UNREACHED, blocked.min(-outside));
+        let walked = if self.wide { border } else { outside };
+        let reachable = smooth(0.0, UNREACHED, blocked.min(-walked));
         let highest = self.wildness.highest + (1.0 - reachable) * TALLER;
 
         // Seen from afar only, and between trees.
-        let far = 1.0 - 0.6 * smooth(1.0, 16.0, outside) - 0.4 * smooth(16.0, BEYOND, outside);
+        let far = 1.0 - 0.6 * smooth(1.0, 16.0, outside) - 0.4 * smooth(16.0, BEYOND, walked);
         // Lawn is a fresher green.
         let warm = noise(7.0, 44) * 0.35 - 0.28 + 0.34 * length.long;
         let light = 0.66 + noise(3.2, 45) * 0.2 + fine * 0.16 + 0.34 * length.long;
