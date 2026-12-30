@@ -10,7 +10,6 @@ use uuid::Uuid;
 
 use super::harness::*;
 use super::{data_dir, input, Event};
-use core_service::store::StoredCharacter;
 
 pub const DUMMY: Vec3 = Vec3::new(-60.0, 0.0, -60.0);
 pub const OGRE: Vec3 = Vec3::new(60.0, 0.0, -60.0);
@@ -63,7 +62,7 @@ impl Stage {
         session: &'static str,
         map: &str,
         position: Vec3,
-        change: impl FnOnce(&mut StoredCharacter),
+        change: impl FnOnce(&mut Row),
     ) -> Actor {
         let character = Uuid::new_v4();
         self.h.db.insert(character, map, position, 100);

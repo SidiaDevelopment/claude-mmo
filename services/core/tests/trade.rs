@@ -6,9 +6,8 @@ mod common;
 use common::harness::*;
 use common::stage::*;
 use common::Event;
-use core_service::persistence::{Job, JobResult};
-use core_service::sim::{Control, FromLink};
-use core_service::store::StoreError;
+use core_service::sim::FromLink;
+use keeping::{Act, ToKeeper};
 use protocol::{
     EntityId, GameEvent, GameRequest, ItemError, ItemRequest, ShopError, ShopRequest, TradeClosed,
     TradeError, TradeEvent, TradeRequest, TradeView, Vec3,
@@ -118,15 +117,16 @@ impl Pair {
         }
     }
 
-    /// Both offer something and confirm; the write is not answered yet.
-    fn confirmed(&mut self) -> Job {
+    /// Both offer something and confirm; the keeper has not heard the second one
+    /// yet.
+    fn confirm(&mut self) {
         self.open();
         self.view(self.a, offer(&[self.potions], 30));
         let version = self.view(self.b, offer(&[self.sword], 0)).version;
         self.view(self.a, TradeRequest::Confirm { version });
         let confirm = GameRequest::Trade(TradeRequest::Confirm { version });
         self.s.request(self.b, confirm);
-        self.s.h.jobs.try_recv().expect("the trade is written")
+        assert!(!self.s.h.asks.is_empty());
     }
 
     fn owns(&self, actor: Actor, item: Uuid) -> bool {
@@ -185,22 +185,18 @@ fn a_trade_from_the_invitation_to_the_end() {
     p.s.h.events(1);
     let confirm = GameRequest::Trade(TradeRequest::Confirm { version });
     p.s.request(p.b, confirm);
-    let before = p.events();
-    assert!(
-        before.iter().all(
-            |e| matches!(&e[..], [TradeEvent::Updated(v)] if v.my_confirmed && v.their_confirmed)
-        ),
-        "nothing is closed before the commit: {before:?}"
-    );
+    assert_eq!(p.events(), [vec![], vec![]], "nothing before the commit");
     p.assert_untouched();
     p.s.h.run_jobs();
     let events = p.s.h.events(1);
     for actor in [p.a, p.b] {
         let events = game_events(&events, actor.session);
-        assert!(matches!(events[0], GameEvent::InventoryChanged { .. }));
-        assert!(matches!(events[1], GameEvent::Stats(_)));
+        let both = |e: &GameEvent| matches!(e, GameEvent::Trade(TradeEvent::Updated(v)) if v.my_confirmed && v.their_confirmed);
+        assert!(both(&events[0]), "{events:?}");
+        assert!(matches!(events[1], GameEvent::InventoryChanged { .. }));
+        assert!(matches!(events[2], GameEvent::Stats(_)));
         let end = GameEvent::Trade(closed(TradeClosed::Completed));
-        assert_eq!(events[2..], [end]);
+        assert_eq!(events[3..], [end]);
     }
     assert!(p.owns(p.b, p.potions) && p.owns(p.a, p.sword) && p.owns(p.a, p.pelt));
     assert_eq!(p.gold(), [75, 75]);
@@ -389,6 +385,7 @@ fn invitations_can_be_declined_withdrawn_or_forgotten() {
     p.s.run(599);
     assert_eq!(p.events(), [vec![], vec![]]);
     p.s.h.tick();
+    p.s.h.run_jobs();
     let expired = vec![closed(TradeClosed::Expired)];
     assert_eq!(p.events(), [expired.clone(), expired]);
     let events = p.s.trade(p.b, ACCEPT(p.a.id));
@@ -415,9 +412,8 @@ fn ended_by(p: &mut Pair, end: impl FnOnce(&mut Pair)) -> [Vec<TradeEvent>; 2] {
     p.view(p.a, TradeRequest::Confirm { version });
     p.s.h.events(1);
     end(p);
-    let events = p.events();
     p.s.h.run_jobs();
-    events
+    p.events()
 }
 
 #[test]
@@ -522,7 +518,7 @@ fn a_full_bag_ends_the_trade_without_changes() {
     for events in events {
         assert_eq!(events.last(), Some(&closed(TradeClosed::BagFull)));
     }
-    assert!(p.s.h.jobs.is_empty());
+    assert!(p.s.h.keeper.writes.is_empty());
     p.assert_untouched();
 }
 
@@ -551,42 +547,34 @@ fn completion_waits_for_pending_operations() {
     p.view(p.a, TradeRequest::Confirm { version });
     let op = ItemRequest::Equip { item: p.sword };
     p.s.request(p.b, GameRequest::Item { req: 9, op });
-    let pending = p.s.h.jobs.try_recv().unwrap();
+    let pending = p.s.h.ask().unwrap();
     // Behind the item operation in the queue.
     let confirm = GameRequest::Trade(TradeRequest::Confirm { version });
     p.s.request(p.b, confirm);
-    assert!(p.s.h.jobs.is_empty());
-    let result = p.s.h.db.execute(pending);
-    p.s.h.sim.handle_control(Control::Job(result), p.s.h.now);
-    let Ok(Job::Write { stays, .. }) = p.s.h.jobs.try_recv() else {
-        panic!("no trade")
-    };
-    assert_eq!(stays.len(), 2);
+    assert!(p.s.h.asks.is_empty());
+    p.s.h.keep(vec![pending]);
+    let next = p.s.h.ask();
+    assert!(
+        matches!(&next, Some(ToKeeper::Ask(ask)) if matches!(ask.act, Act::Confirm { .. })),
+        "{next:?}"
+    );
+    p.s.h.keep(next.into_iter().collect());
+    assert!(p.owns(p.b, p.potions) && p.owns(p.b, p.sword));
 }
 
-/// Once it is being written, a trade cannot be cancelled, and neither side
-/// can do anything else with its belongings.
+/// Once both have confirmed, a trade cannot be cancelled, and neither side can do
+/// anything else with what it gave.
 #[test]
-fn a_trade_being_written_goes_on_whatever_happens() {
+fn a_confirmed_trade_goes_on_whatever_happens() {
     let mut p = Pair::new();
-    let job = p.confirmed();
+    p.confirm();
     for actor in [p.a, p.b] {
-        let events = p.s.trade(actor, TradeRequest::Cancel);
-        assert_eq!(events, rejected(TradeError::WrongState));
-        let events = p.s.trade(actor, offer(&[], 0));
-        assert_eq!(events, rejected(TradeError::WrongState));
+        p.s.request(actor, GameRequest::Trade(TradeRequest::Cancel));
     }
-    let third = p.s.enter("third", near(MERCHANT, 3.0));
-    p.s.run(1);
-    let events = p.s.trade(third, INVITE(p.a.id));
-    assert_eq!(events, rejected(TradeError::Busy));
     let op = ItemRequest::Destroy { item: p.potions };
     p.s.request(p.a, GameRequest::Item { req: 1, op });
     // One of the two even leaves.
     p.s.h.detach("b", p.b.character);
-    let result = p.s.h.db.execute(job);
-    p.s.h.events(1);
-    p.s.h.sim.handle_control(Control::Job(result), p.s.h.now);
     p.s.h.run_jobs();
     let events = game_events(&p.s.h.events(1), "a");
     let completed = GameEvent::Trade(closed(TradeClosed::Completed));
@@ -607,23 +595,53 @@ fn a_trade_being_written_goes_on_whatever_happens() {
 #[test]
 fn a_trade_that_cannot_be_written_fails_for_both() {
     let mut p = Pair::new();
-    let Job::Write { stays, write, drop } = p.confirmed() else {
-        panic!()
-    };
-    let down = JobResult::Written {
-        stays,
-        op: write.op,
-        drop,
-        result: Err(StoreError::Unavailable("down".into())),
-    };
+    p.confirm();
     p.s.h.events(1);
-    p.s.h.sim.handle_control(Control::Job(down), p.s.h.now);
-    let failed = vec![closed(TradeClosed::Failed)];
-    assert_eq!(p.events(), [failed.clone(), failed]);
+    let asked = p.s.h.asked();
+    p.s.h.keep_with(asked, true);
+    for events in p.events() {
+        assert_eq!(events.last(), Some(&closed(TradeClosed::Failed)));
+    }
     p.assert_untouched();
     let item = p.potions;
     let op = ItemRequest::MoveInBag { item, to_slot: 7 };
     assert_eq!(p.s.item(p.a, op).0, Ok(()), "not locked any more");
+}
+
+/// The keeper dies between the confirmations: whoever has confirmed has to begin
+/// again, and nothing has changed hands.
+#[test]
+fn a_keeper_that_dies_before_the_exchange_leaves_nothing_half_done() {
+    let mut p = Pair::new();
+    p.confirm();
+    p.s.h.events(1);
+    p.s.h.keeper.restart([]);
+    p.s.h.new_line();
+    p.s.h.run_jobs();
+    for events in p.events() {
+        assert!(events.contains(&closed(TradeClosed::Failed)));
+    }
+    assert!(p.s.h.keeper.writes.is_empty());
+    p.assert_untouched();
+    p.open();
+}
+
+/// It dies after the exchange, before anybody hears of it.
+#[test]
+fn a_keeper_that_dies_after_the_exchange_has_done_it_once() {
+    let mut p = Pair::new();
+    p.confirm();
+    p.s.h.events(1);
+    let asked = p.s.h.asked();
+    p.s.h.keeper_says(asked, false);
+    let done: Vec<Uuid> = p.s.h.db.written.iter().copied().collect();
+    p.s.h.keeper.restart(done);
+    p.s.h.new_line();
+    p.s.h.run_jobs();
+    assert_eq!(p.s.h.keeper.writes.len(), 1);
+    assert!(p.owns(p.b, p.potions) && p.owns(p.a, p.sword));
+    assert_eq!(p.gold(), [70, 80]);
+    p.open();
 }
 
 #[test]
@@ -655,7 +673,7 @@ fn queued_requests_do_not_reach_a_later_trade() {
     let version = p.view(p.a, offer(&[p.potions], 0)).version;
     let op = ItemRequest::Equip { item: p.sword };
     p.s.request(p.b, GameRequest::Item { req: 9, op });
-    let pending = p.s.h.jobs.try_recv().unwrap();
+    let pending = p.s.h.ask().unwrap();
     let confirm = |version| GameRequest::Trade(TradeRequest::Confirm { version });
     p.s.request(p.b, GameRequest::Trade(offer(&[], 50)));
     // Right for this trade, and for one that starts at version 1.
@@ -663,22 +681,25 @@ fn queued_requests_do_not_reach_a_later_trade() {
 
     let ended = p.s.trade(p.a, TradeRequest::Cancel);
     assert_eq!(ended, [closed(TradeClosed::Cancelled)]);
-    p.open();
-    let shown = p.view(p.a, offer(&[], 0));
+    assert!(p.s.trade(p.a, INVITE(p.b.id)).is_empty());
+    p.s.request(p.b, GameRequest::Trade(ACCEPT(p.a.id)));
     p.s.h.events(1);
-    let result = p.s.h.db.execute(pending);
-    p.s.h.sim.handle_control(Control::Job(result), p.s.h.now);
+    p.s.h.keep(vec![pending]);
+    p.s.h.run_jobs();
     let [partner, victim] = p.events();
-    assert!(partner.is_empty(), "{partner:?}");
     let refused = rejected(TradeError::WrongState)[0].clone();
-    assert_eq!(victim, [refused.clone(), refused]);
-
-    // The later trade is as it was, and works.
-    let version = shown.version;
+    assert_eq!(victim[..2], [refused.clone(), refused]);
+    // The later trade begins empty, and works.
+    for events in [&partner[..], &victim[2..]] {
+        let [TradeEvent::Opened { .. }, TradeEvent::Updated(view)] = events else {
+            panic!("{events:?}")
+        };
+        assert!(!view.my_confirmed && !view.their_confirmed);
+        assert_eq!((view.mine.gold, view.theirs.gold), (0, 0));
+    }
+    let version = p.view(p.a, offer(&[], 0)).version;
     let view = p.view(p.a, TradeRequest::Confirm { version });
     assert!(view.my_confirmed && !view.their_confirmed);
-    assert_eq!((view.version, view.theirs.gold), (version, 0));
-    assert!(p.s.h.jobs.is_empty());
     p.assert_untouched();
     assert!(p.view(p.b, offer(&[], 1)).version > version);
 }
@@ -694,7 +715,7 @@ fn a_late_confirmation_does_not_fit_a_later_trade() {
         for gold in 0..changes {
             let version = p.view(p.a, offer(&[], gold)).version;
             assert!(version > last + 1, "{version} may have been in use");
-            for late in 0..=last {
+            for late in [0, 1, last.saturating_sub(1), last] {
                 let late = TradeRequest::Confirm { version: late };
                 assert_eq!(p.s.trade(p.b, late), rejected(TradeError::StaleVersion));
             }

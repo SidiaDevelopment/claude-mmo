@@ -302,6 +302,7 @@ fn a_disconnect_cancels_the_trade_at_once() {
     let opened = s.trade(b, TradeRequest::Accept { from: a.id });
     assert!(matches!(opened[0], TradeEvent::Opened { .. }));
     s.h.detach("a", a.character);
+    s.h.run_jobs();
     let reason = TradeClosed::PartnerLeft;
     let told = trades(&game_events(&s.h.events(1), "b"));
     assert_eq!(told, [TradeEvent::Closed { reason }]);
@@ -318,11 +319,10 @@ fn a_write_under_way_is_finished_during_the_wait() {
     s.h.join(1, "a", a.character, 1);
     let op = ItemRequest::Equip { item: sword };
     s.request(a, GameRequest::Item { req: 1, op });
-    let job = s.h.jobs.try_recv().unwrap();
+    let asked = s.h.asked();
     s.h.detach("a", a.character);
-    s.run(1);
-    let result = s.h.db.execute(job);
-    s.h.sim.handle_control(Control::Job(result), s.h.now);
+    s.h.tick();
+    s.h.keep(asked);
     let place = |s: &Stage| {
         s.h.sim
             .inventory(a.character)

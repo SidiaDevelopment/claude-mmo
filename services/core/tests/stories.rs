@@ -11,11 +11,12 @@ use common::tale::*;
 use common::*;
 use core_service::persistence::Job;
 use core_service::sim::Control;
-use core_service::store::{
-    CharacterSave, PgStore, Progress, Store, StoreError, StoredStories, Write,
-};
+use core_service::store::{CharacterSave, PgStore, Store, StoreError};
 use core_service::world::TransferOutcome;
 use gamedata::Spawner;
+use keeper_service::ledger::Ledger;
+use keeper_service::write::{Owner, Write, WriteError};
+use keeping::{Progress, StoredStories};
 use protocol::{
     EntityId, EntityKind, GameEvent, GameRequest, QuestPhase, ShopRequest, TradeRequest, Vec3,
 };
@@ -430,7 +431,7 @@ fn a_party_shares_its_kills() {
     let own = t.character;
     let mine = db.characters[&character].clone();
     t.h.db.characters.extend(db.characters);
-    t.enter_again(|row| row.stories = mine.stories);
+    t.enter_again(|row| row.stories = mine.of_core.stories);
     t.h.join(1, "friend", friend, 1);
     t.h.party(&[own, friend]);
     t.run(1);
@@ -820,6 +821,8 @@ fn with_every_trouble(
         Trouble::Fail,
         Trouble::LoseWrite,
         Trouble::LoseAnswer,
+        Trouble::KeeperDiesBefore,
+        Trouble::KeeperDiesAfter,
     ] {
         for at in 0.. {
             let what = format!("{trouble:?} at {at}");
@@ -892,24 +895,27 @@ fn another_try_gives_the_same_amounts() {
         let mut t = Tale::new();
         let hunt = (story("bounty"), in_stage(3, &[0]));
         t.enter_again(|row| row.stories.quests = vec![hunt]);
-        t.writes.clear();
+        t.h.keeper.writes.clear();
         (t.trouble, t.spare_saves) = (Some((0, trouble)), true);
         t.kill_wolf();
         t.run(250);
         assert_eq!(t.trouble, None, "nothing was written");
         assert_eq!(t.quest("bounty").unwrap().0, QuestPhase::Done);
-        let of = |write: &core_service::store::Write| {
+        let of = |write: &Write| {
             let (_, progress) = write.progress.clone().unwrap();
             let vars = progress.stories.unwrap().vars;
             (write.gold.clone(), progress.xp, vars)
         };
-        let first = of(&t.writes[0]);
+        let first = of(&t.h.keeper.writes[0]);
         assert!(
-            t.writes.iter().all(|write| of(write) == first),
+            t.h.keeper.writes.iter().all(|write| of(write) == first),
             "{trouble:?}"
         );
-        if trouble != Trouble::LoseAnswer {
-            assert!(t.writes.len() > 1, "{trouble:?} was not tried again");
+        if trouble == Trouble::Fail {
+            assert!(
+                t.h.keeper.writes.len() > 1,
+                "{trouble:?} was not tried again"
+            );
         }
         let paid = u64::try_from(t.var("bounty", 1)).unwrap();
         assert_eq!(t.h.sim.gold(t.character), Some(paid));
@@ -926,20 +932,19 @@ fn leaving_during_an_exchange() {
         t.talk("baker");
         t.choose(0);
         t.h.game(t.character, SESSION, GameRequest::TalkContinue);
-        let write = t.h.jobs.try_recv().unwrap();
-        assert!(matches!(write, Job::Write { .. }));
+        let reward = t.h.asked();
+        assert_eq!(reward.len(), 1);
         t.h.detach(SESSION, t.character);
         t.h.tick();
         let save = t.h.jobs.try_recv().unwrap();
         assert!(matches!(save, Job::Save { .. }), "{save:?}");
-        let jobs = if reward_first {
-            [write, save]
-        } else {
-            [save, write]
-        };
-        for job in jobs {
-            let result = t.h.db.execute(job);
-            t.h.sim.handle_control(Control::Job(result), t.h.now);
+        if reward_first {
+            t.h.keep(reward.clone());
+        }
+        let result = t.h.db.execute(save);
+        t.h.sim.handle_control(Control::Job(result), t.h.now);
+        if !reward_first {
+            t.h.keep(reward);
         }
         t.enter_again(|_| {});
         let phase = t.quest("flour").unwrap().0;
@@ -1051,6 +1056,7 @@ fn progress(rev: i64, xp: u64, quests: &[(u16, Quest)]) -> Progress {
 async fn only_what_is_newer_is_written(pool: PgPool) {
     let character = create_character(&pool, "Robin", Vec3::default(), 1).await;
     let store = PgStore::new(pool.clone(), CORE_ID);
+    let mut ledger = Ledger::new((*pool.connect_options()).clone());
     let loaded = store.load(character, 1).await.unwrap();
     assert_eq!(
         (loaded.progress_rev, loaded.stories),
@@ -1079,7 +1085,13 @@ async fn only_what_is_newer_is_written(pool: PgPool) {
     };
     let write = |progress| Write {
         op: Uuid::new_v4(),
-        owners: vec![(character, 1)],
+        owners: vec![(
+            character,
+            Owner {
+                core: CORE_ID.into(),
+                epoch: 1,
+            },
+        )],
         items: vec![],
         gold: vec![],
         progress: Some((character, progress)),
@@ -1096,15 +1108,13 @@ async fn only_what_is_newer_is_written(pool: PgPool) {
 
     // A reward that is nothing but experience.
     let reward = progress(2, 90, &[(2, done.clone())]);
-    store.write(write(reward.clone())).await.unwrap();
+    ledger.write(&[write(reward.clone())]).await.unwrap();
     assert_eq!(stored().await, expected(&reward));
-    let truth = store.truth(character, 1, Uuid::new_v4()).await.unwrap();
-    assert_eq!((truth.progress_rev, truth.written), (2, false));
 
     // The same again, one from before, and a save from before.
     for old in [reward.clone(), first.clone()] {
-        let refused = store.write(write(old)).await;
-        assert!(matches!(refused, Err(StoreError::AlreadyWritten)));
+        let refused = ledger.write(&[write(old)]).await;
+        assert!(matches!(refused, Err(WriteError::Outdated)));
     }
     store.save(save(first.clone(), None)).await.unwrap();
     assert_eq!(stored().await, expected(&reward));
@@ -1116,8 +1126,8 @@ async fn only_what_is_newer_is_written(pool: PgPool) {
     // cannot be any more.
     let later = progress(5, 30, &[(2, active.clone())]);
     store.save(save(later.clone(), Some(4))).await.unwrap();
-    let late = store.write(write(progress(4, 999, &[]))).await;
-    assert!(matches!(late, Err(StoreError::AlreadyWritten)));
+    let late = ledger.write(&[write(progress(4, 999, &[]))]).await;
+    assert!(matches!(late, Err(WriteError::Outdated)));
     assert_eq!(stored().await, expected(&later));
 
     // Another core has the character.
@@ -1128,8 +1138,8 @@ async fn only_what_is_newer_is_written(pool: PgPool) {
     let newest = progress(9, 1000, &[]);
     let refused = store.save(save(newest.clone(), None)).await;
     assert!(matches!(refused, Err(StoreError::NotOwner)));
-    let refused = store.write(write(newest)).await;
-    assert!(matches!(refused, Err(StoreError::NotOwner)));
+    let refused = ledger.write(&[write(newest)]).await;
+    assert!(matches!(refused, Err(WriteError::NotOwner)));
     let (rev, xp): (i64, i64) =
         sqlx::query_as("SELECT progress_rev, xp FROM characters WHERE id = $1")
             .bind(character)
@@ -1224,8 +1234,9 @@ async fn flour_in_the_real_database(pool: PgPool) {
         ..Quest::default()
     };
     assert_eq!(row.stories.quests, [(story("flour"), done)]);
-    assert_eq!((row.xp, row.possessions.gold), (80, 40));
-    let items: Vec<_> = row.possessions.items.iter().map(|i| i.quantity).collect();
+    assert_eq!((row.xp, gold_of(&pool, character).await), (80, 40));
+    let items = stack_rows(&pool, character).await;
+    let items: Vec<_> = items.values().map(|(.., quantity)| *quantity).collect();
     assert_eq!(items, [3], "three potions, and no flour");
     assert_audit_clean(&pool).await;
 }

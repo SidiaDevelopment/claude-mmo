@@ -193,7 +193,10 @@ pub async fn run(
         ended = &mut server => anyhow::bail!("the gRPC server stopped unexpectedly: {ended:?}"),
     };
     let _ = stop_serving.send(());
-    if tokio::time::timeout(CLOSE_LIMIT, &mut server).await.is_err() {
+    if tokio::time::timeout(CLOSE_LIMIT, &mut server)
+        .await
+        .is_err()
+    {
         server.abort();
     }
     tracing::info!("stopped");
@@ -216,7 +219,8 @@ impl Desk {
         mut incoming: mpsc::Receiver<Event>,
         mut stop: oneshot::Receiver<()>,
     ) -> anyhow::Result<()> {
-        let (read, mut reads) = mpsc::unbounded_channel::<(Lookup, Result<Option<Stored>, String>)>();
+        let (read, mut reads) =
+            mpsc::unbounded_channel::<(Lookup, Result<Option<Stored>, String>)>();
         let mut sweep = tokio::time::interval(SWEEP);
         sweep.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut cleaned = Instant::now();

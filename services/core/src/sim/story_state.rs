@@ -11,7 +11,7 @@ use story::{
 };
 
 use super::wire;
-use crate::store::StoredStories;
+use keeping::StoredStories;
 
 /// Runs that may wait for an exchange to be written. Only a story that makes
 /// itself begin over and over comes near it.
@@ -70,10 +70,6 @@ pub(super) struct Pending {
     pub run: Run,
     #[serde(with = "wire::order")]
     pub order: Arc<Order>,
-    /// Set if the exchange could not be written: when to try again. It is
-    /// tried until it works or proves impossible, since the run cannot tell
-    /// the player anything sensible about it.
-    pub retry_at: Option<u32>,
     /// As it was before the turn that asked for the exchange, and after it.
     origin: Option<Origin>,
     pub left: Option<Origin>,
@@ -308,7 +304,6 @@ impl StoryState {
         self.pending = Some(Pending {
             run,
             order,
-            retry_at: None,
             origin,
             left,
             before,

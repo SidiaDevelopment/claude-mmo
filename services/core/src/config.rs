@@ -19,6 +19,7 @@ pub struct Config {
     pub advertise_url: String,
     pub world_url: String,
     pub social_url: String,
+    pub keeper_url: String,
     pub database_url: String,
     pub secret: String,
     pub data_dir: PathBuf,
@@ -38,6 +39,7 @@ impl Config {
             advertise_url: svc_common::env_or("CORE_ADVERTISE_URL", "http://127.0.0.1:50053"),
             world_url: svc_common::env_or("WORLD_GRPC_URL", "http://127.0.0.1:50052"),
             social_url: svc_common::env_or("SOCIAL_GRPC_URL", "http://127.0.0.1:50055"),
+            keeper_url: svc_common::env_or("KEEPER_GRPC_URL", "http://127.0.0.1:50057"),
             database_url: svc_common::env_required("DATABASE_URL")?,
             secret: svc_common::internal_secret()?,
             data_dir: GameData::locate_dir()

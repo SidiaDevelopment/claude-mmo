@@ -3,6 +3,7 @@
 #![allow(dead_code)]
 
 pub mod harness;
+pub mod keeper;
 pub mod process;
 pub mod realm;
 pub mod stage;
@@ -17,11 +18,10 @@ use std::time::Duration;
 
 use core_service::config::{Config, Timings};
 use core_service::service;
-use core_service::store::{
-    BoxFuture, CharacterSave, PgStore, Store, StoreError, StoredCharacter, Truth, Write,
-};
+use core_service::store::{BoxFuture, CharacterSave, PgStore, Store, StoreError, StoredCharacter};
 use gamedata::ids::InvalidId;
 use gamedata::GameData;
+use keeper_service::ledger::{Ledger, Reader};
 use protocol::{
     EnteredWorld, GameEvent, GameRequest, ItemId, MapId, MonsterId, MoveInput, MoveInputs,
     MoveUpdate, NpcId, ServerMsg, SkillId, Vec3,
@@ -325,23 +325,32 @@ pub async fn start_world(listener: TcpListener) -> Arc<WorldLog> {
 
 // ---------------------------------------------------------- faulty store ---
 
+/// What goes wrong between a core, the keeper and the database.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Fault {
     None,
-    /// Nothing is written, and the core is told so.
+    /// The database is gone: nothing is written, and that is known.
     Fail,
+    /// Nobody answers.
     Hang,
-    /// Item writes happen, but the answer gets lost.
+    /// The line to the keeper is cut after it was asked for something, before it
+    /// has answered.
     LoseAnswer,
-    /// Item writes do not happen, and the core cannot tell.
+    /// The same, but before it has heard it.
     LoseWrite,
-    /// The same, but only for the next write.
+    /// The same, and there is a new line at once.
     LoseOneWrite,
 }
 
-/// The real store with a switch to break it.
+/// The real store with a switch to break it, and the keeper's side of the
+/// database for tests that have the keeper's book themselves.
 pub struct TestStore {
     inner: PgStore,
+    pub ledger: tokio::sync::Mutex<Ledger>,
+    pub reader: Reader,
+    pool: PgPool,
+    /// The keeper for a real core, if it is not the usual one of the database.
+    pub keeper: Option<String>,
     pub fault: Mutex<Fault>,
     pub saves_started: AtomicUsize,
 }
@@ -352,12 +361,16 @@ impl TestStore {
     }
 
     pub fn of_core(pool: &PgPool, core_id: &str) -> Self {
-        Self::around(PgStore::new(pool.clone(), core_id))
+        Self::around(PgStore::new(pool.clone(), core_id), pool)
     }
 
-    pub fn around(inner: PgStore) -> Self {
+    pub fn around(inner: PgStore, pool: &PgPool) -> Self {
         Self {
             inner,
+            ledger: Ledger::new((*pool.connect_options()).clone()).into(),
+            reader: Reader::new(pool.clone()),
+            pool: pool.clone(),
+            keeper: None,
             fault: Mutex::new(Fault::None),
             saves_started: AtomicUsize::new(0),
         }
@@ -393,34 +406,6 @@ impl Store for TestStore {
             self.saves_started.fetch_add(1, Ordering::SeqCst);
             self.trip().await?;
             self.inner.save(save).await
-        })
-    }
-    fn write(&self, write: Write) -> BoxFuture<'_, Result<(), StoreError>> {
-        Box::pin(async move {
-            self.trip().await?;
-            let fault = *self.fault.lock().unwrap();
-            if fault == Fault::LoseOneWrite {
-                self.set(Fault::None);
-            }
-            if matches!(fault, Fault::LoseWrite | Fault::LoseOneWrite) {
-                return Err(StoreError::Uncertain("injected".into()));
-            }
-            self.inner.write(write).await?;
-            match fault {
-                Fault::LoseAnswer => Err(StoreError::Uncertain("injected".into())),
-                _ => Ok(()),
-            }
-        })
-    }
-    fn truth(
-        &self,
-        character: Uuid,
-        epoch: i64,
-        op: Uuid,
-    ) -> BoxFuture<'_, Result<Truth, StoreError>> {
-        Box::pin(async move {
-            self.trip().await?;
-            self.inner.truth(character, epoch, op).await
         })
     }
     fn owns(&self, character: Uuid, epoch: i64) -> BoxFuture<'_, Result<bool, StoreError>> {
@@ -491,6 +476,10 @@ impl TestCore {
     ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
+        let keeper_url = match &store.keeper {
+            Some(url) => url.clone(),
+            None => keeper::of(&store.pool).await,
+        };
         let config = Config {
             core_id: core_id.into(),
             maps: maps.iter().map(|m| m.to_string()).collect(),
@@ -498,6 +487,7 @@ impl TestCore {
             advertise_url: format!("http://{address}"),
             world_url,
             social_url: social_url.into(),
+            keeper_url,
             database_url: String::new(),
             secret: SECRET.into(),
             data_dir: data_dir(),

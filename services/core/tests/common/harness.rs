@@ -2,18 +2,18 @@
 //! either played by [`FakeDb`] or the real one (see `run_jobs_on`).
 
 use std::collections::{HashMap, HashSet};
+use std::ops::{Deref, DerefMut};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use core_service::config::Timings;
 use core_service::persistence::{self, Job, JobResult, StayId};
 use core_service::sim::{Control, FromLink, Outputs, Sim};
 use core_service::social::{Parties, PartyChange};
-use core_service::store::{
-    LastSave, Possessions, Progress, Store, StoreError, StoredCharacter, StoredStories, Truth,
-    Write,
-};
+use core_service::store::{LastSave, StoreError, StoredCharacter};
 use core_service::world::{Release, TransferCall, TransferOutcome};
 use gamedata::{GameData, MapDef};
+use keeper_service::write::{Owner, Stored, Write, WriteError};
+use keeping::{Progress, StoredStories, ToKeeper};
 use protocol::{
     EnteredWorld, EntityId, EntitySpawn, GameEvent, GameRequest, MapId, MoveInput, MoveUpdate,
     ServerMsg, Vec3,
@@ -24,15 +24,44 @@ use tokio::sync::{mpsc, oneshot};
 use tonic::Status;
 use uuid::Uuid;
 
-use super::{data_dir, timings, Event};
+use super::keeper::{is_ask, FakeKeeper};
+use super::{data_dir, timings, Event, Fault, TestStore, CORE_ID};
 
 type LinkReceiver = mpsc::Receiver<Result<CoreToGateway, Status>>;
+
+#[derive(Debug, Clone, Default)]
+pub struct Possessions {
+    pub items: Vec<Item>,
+    pub gold: i64,
+}
+
+/// What is stored of a character: what the cores write, and what the keeper does.
+#[derive(Debug, Clone)]
+pub struct Row {
+    pub of_core: StoredCharacter,
+    pub possessions: Possessions,
+}
+
+impl Deref for Row {
+    type Target = StoredCharacter;
+    fn deref(&self) -> &StoredCharacter {
+        &self.of_core
+    }
+}
+
+impl DerefMut for Row {
+    fn deref_mut(&mut self) -> &mut StoredCharacter {
+        &mut self.of_core
+    }
+}
 
 /// Characters and what they own in memory, with the checks of the real tables.
 #[derive(Default)]
 pub struct FakeDb {
-    pub characters: HashMap<Uuid, StoredCharacter>,
-    written: HashSet<Uuid>,
+    pub characters: HashMap<Uuid, Row>,
+    /// Which core has a character, for the keeper.
+    pub owners: HashMap<Uuid, Owner>,
+    pub written: HashSet<Uuid>,
     /// The answer to `Job::Owns`.
     pub disowned: HashSet<Uuid>,
 }
@@ -49,13 +78,16 @@ impl FakeDb {
             xp: 0,
             progress_rev: 0,
             stories: StoredStories::default(),
-            possessions: Possessions::default(),
             last_save: LastSave { id: 0, age: None },
         };
-        self.characters.insert(character, stored);
+        let row = Row {
+            of_core: stored,
+            possessions: Possessions::default(),
+        };
+        self.characters.insert(character, row);
     }
 
-    pub fn get(&mut self, character: Uuid) -> &mut StoredCharacter {
+    pub fn get(&mut self, character: Uuid) -> &mut Row {
         self.characters.get_mut(&character).unwrap()
     }
 
@@ -80,14 +112,49 @@ impl FakeDb {
         id
     }
 
-    fn write(&mut self, write: Write) -> Result<(), StoreError> {
-        if !self.written.insert(write.op) {
-            return Err(StoreError::AlreadyWritten);
-        }
-        if let Some((character, progress)) = write.progress {
-            if self.get(character).progress_rev >= progress.rev {
-                return Err(StoreError::AlreadyWritten);
+    /// What the keeper reads.
+    pub fn stored(&self, character: Uuid) -> Option<Stored> {
+        let row = self.characters.get(&character)?;
+        let owner = self.owners.get(&character);
+        let owner = owner.filter(|_| !self.disowned.contains(&character));
+        Some(Stored {
+            name: row.name.clone(),
+            owner: owner.cloned(),
+            items: row.possessions.items.clone(),
+            gold: row.possessions.gold,
+        })
+    }
+
+    /// Everything that the keeper writes at once, or nothing.
+    pub fn write_all(&mut self, writes: Vec<Write>) -> Result<(), WriteError> {
+        for write in &writes {
+            if self.written.contains(&write.op) {
+                return Err(WriteError::Repeated);
             }
+            let Some((character, progress)) = &write.progress else {
+                continue;
+            };
+            let owner = self.stored(*character).and_then(|s| s.owner);
+            if !write
+                .owners
+                .iter()
+                .any(|(id, o)| id == character && Some(o) == owner.as_ref())
+            {
+                return Err(WriteError::NotOwner);
+            }
+            if self.get(*character).progress_rev >= progress.rev {
+                return Err(WriteError::Outdated);
+            }
+        }
+        for write in writes {
+            self.write(write);
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, write: Write) {
+        assert!(self.written.insert(write.op), "the same twice in one batch");
+        if let Some((character, progress)) = write.progress {
             self.write_progress(character, progress);
         }
         for item in write.items {
@@ -129,7 +196,6 @@ impl FakeDb {
             *balance += gold.delta;
             assert!(*balance == gold.balance_after && *balance >= 0);
         }
-        Ok(())
     }
 
     fn write_progress(&mut self, character: Uuid, progress: Progress) {
@@ -147,7 +213,7 @@ impl FakeDb {
                 result: self
                     .characters
                     .get(&stay.character)
-                    .cloned()
+                    .map(|row| row.of_core.clone())
                     .ok_or(StoreError::NotFound),
             },
             Job::Save { stay, save } => {
@@ -168,21 +234,6 @@ impl FakeDb {
                     result: Ok(row.last_save.id),
                 }
             }
-            Job::Write { stays, write, drop } => JobResult::Written {
-                stays,
-                op: write.op,
-                drop,
-                result: self.write(write),
-            },
-            Job::Truth { stay, op, .. } => JobResult::Truth {
-                stay,
-                op,
-                result: Ok(Truth {
-                    possessions: self.characters[&stay.character].possessions.clone(),
-                    written: self.written.contains(&op),
-                    progress_rev: self.characters[&stay.character].progress_rev,
-                }),
-            },
             Job::Owns { stay, .. } => JobResult::Owns {
                 stay,
                 result: Ok(!self.disowned.contains(&stay.character)),
@@ -195,6 +246,11 @@ pub struct Harness {
     pub sim: Sim,
     pub now: Instant,
     pub jobs: mpsc::UnboundedReceiver<Job>,
+    /// What the keeper is told and asked.
+    pub asks: mpsc::UnboundedReceiver<ToKeeper>,
+    pub keeper: FakeKeeper,
+    /// There is no line to the keeper.
+    is_cut: bool,
     pub releases: mpsc::UnboundedReceiver<Release>,
     pub transfers: mpsc::UnboundedReceiver<TransferCall>,
     pub links: HashMap<u64, (LinkReceiver, oneshot::Receiver<()>)>,
@@ -236,10 +292,12 @@ impl Harness {
         let (jobs_out, jobs) = mpsc::unbounded_channel();
         let (releases_out, releases) = mpsc::unbounded_channel();
         let (transfers_out, transfers) = mpsc::unbounded_channel();
+        let (keeper_out, asks) = mpsc::unbounded_channel();
         let outputs = Outputs {
             jobs: jobs_out,
             releases: releases_out,
             transfers: transfers_out,
+            keeper: keeper_out,
         };
         let maps: Vec<MapId> = data.maps.iter().map(|map| map.id).collect();
         let sim = Sim::starting_at(world_time, data, &maps, timings, outputs).unwrap();
@@ -247,6 +305,9 @@ impl Harness {
             sim,
             now: Instant::now(),
             jobs,
+            asks,
+            keeper: FakeKeeper::new(data),
+            is_cut: false,
             releases,
             transfers,
             links: HashMap::new(),
@@ -326,19 +387,123 @@ impl Harness {
         self.sim.handle_control(change, self.now);
     }
 
-    /// Lets the fake database answer all jobs.
+    /// Lets the fake database answer all jobs, and the keeper everything that it
+    /// is asked.
     pub fn run_jobs(&mut self) {
-        while let Ok(job) = self.jobs.try_recv() {
-            let result = self.db.execute(job);
-            self.sim.handle_control(Control::Job(result), self.now);
+        loop {
+            let mut idle = true;
+            while let Ok(job) = self.jobs.try_recv() {
+                let result = self.db.execute(job);
+                self.sim.handle_control(Control::Job(result), self.now);
+                idle = false;
+            }
+            let asks = self.asked();
+            // Also when nothing is asked: invitations expire.
+            idle &= asks.is_empty();
+            self.keep(asks);
+            if idle {
+                return;
+            }
         }
     }
 
-    /// Lets a real store answer all jobs, through the real persistence code.
-    pub async fn run_jobs_on(&mut self, store: &dyn Store) {
-        while let Ok(job) = self.jobs.try_recv() {
-            let result = persistence::execute(store, job).await;
-            self.sim.handle_control(Control::Job(result), self.now);
+    /// Everything that the keeper was told and asked since the last time.
+    pub fn asked(&mut self) -> Vec<ToKeeper> {
+        std::iter::from_fn(|| self.asks.try_recv().ok()).collect()
+    }
+
+    /// The next request to the keeper, if that is what it was told.
+    pub fn ask(&mut self) -> Option<ToKeeper> {
+        let ask = self.asks.try_recv().ok();
+        assert!(ask.as_ref().is_none_or(is_ask), "{ask:?}");
+        ask
+    }
+
+    /// Lets the keeper handle this, on the fake database.
+    pub fn keep(&mut self, asks: Vec<ToKeeper>) {
+        self.keep_with(asks, false);
+    }
+
+    /// The same. `fails`: nothing can be written.
+    pub fn keep_with(&mut self, asks: Vec<ToKeeper>, fails: bool) {
+        for reply in self.keeper_says(asks, fails) {
+            self.sim.handle_control(Control::Keeper(reply), self.now);
+        }
+    }
+
+    /// Lets the keeper handle this, and returns what it answers.
+    pub fn keeper_says(&mut self, asks: Vec<ToKeeper>, fails: bool) -> Vec<keeping::FromKeeper> {
+        for ask in &asks {
+            // Whoever is admitted is the owner.
+            if let ToKeeper::Enter {
+                character, epoch, ..
+            } = ask
+            {
+                let core = CORE_ID.into();
+                let owner = Owner {
+                    core,
+                    epoch: *epoch,
+                };
+                self.db.owners.insert(*character, owner);
+            }
+        }
+        let core: std::sync::Arc<str> = CORE_ID.into();
+        let asks = asks.into_iter().map(|ask| (core.clone(), ask));
+        let asks = asks.collect();
+        let replies = self.keeper.serve(&mut self.db, asks, self.now, fails);
+        replies.into_iter().map(|(_, reply)| reply).collect()
+    }
+
+    /// The line to the keeper was cut, and there is a new one.
+    pub fn new_line(&mut self) {
+        while self.asks.try_recv().is_ok() {}
+        self.sim.handle_control(Control::KeeperBack, self.now);
+    }
+
+    /// Lets a real store answer all jobs, through the real persistence code, and
+    /// the keeper with its real ledger everything else.
+    pub async fn run_jobs_on(&mut self, store: &TestStore) {
+        loop {
+            let mut idle = true;
+            while let Ok(job) = self.jobs.try_recv() {
+                let result = persistence::execute(store, job).await;
+                self.sim.handle_control(Control::Job(result), self.now);
+                idle = false;
+            }
+            let fault = *store.fault.lock().unwrap();
+            let loses = matches!(
+                fault,
+                Fault::LoseAnswer | Fault::LoseWrite | Fault::LoseOneWrite
+            );
+            if self.is_cut && !loses {
+                self.is_cut = false;
+                self.new_line();
+            }
+            if fault == Fault::Hang {
+                return;
+            }
+            let asks = self.asked();
+            idle &= asks.is_empty();
+            // Nothing is lost on a line that stays: it is cut.
+            let cuts = loses && asks.iter().any(is_ask);
+            if self.is_cut || (cuts && fault != Fault::LoseAnswer) {
+                self.is_cut = true;
+                if fault == Fault::LoseOneWrite {
+                    store.set(Fault::None);
+                }
+            } else {
+                let replies = self.keeper.serve_on(store, asks, self.now).await;
+                if cuts {
+                    self.is_cut = true;
+                } else {
+                    for reply in replies {
+                        self.sim.handle_control(Control::Keeper(reply), self.now);
+                    }
+                }
+            }
+            if idle {
+                return;
+            }
         }
     }
 

@@ -1,14 +1,15 @@
 //! How a player gets from the core of one area to that of another.
 //!
 //! ```text
-//!  Draining ─nothing is written─▶ Asking ─moved─▶ Owned ─▶ gone, a copy stays
+//!  Draining ───nothing is saved───▶ Asking ─moved─▶ Owned ─▶ gone, a copy stays
 //!   │ came back, or the             │ └ no answer ─▶ Checking ─ not ours ─▶ dropped
 //!   ▼ other core is silent          ▼                   │ ours
 //!  as before ◀────────────────── not possible ◀─────────┘
 //! ```
 //!
-//! The character plays on here all the time; only its items and gold are not written meanwhile,
-//! which takes no longer than one call to world. Once the database names the other core as the
+//! The character plays on here all the time. What the keeper of items and gold has been asked
+//! meanwhile and has not answered is asked again by the other core, which does nothing twice; a
+//! trade goes on as if nothing had happened. Once the database names the other core as the
 //! owner, this one can write nothing any more, and the other one gets the character with the
 //! next packet. So at any time one core at most can write it, and one at most simulates it.
 //! Should this core die before the packet is out, or the line break, the character is entered
@@ -18,7 +19,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use protocol::{ActionError, EntityId, GameRequest, TradeClosed, TICK_HZ};
+use protocol::{ActionError, EntityId, TICK_HZ};
 use rpc::core::DropReason;
 use uuid::Uuid;
 
@@ -26,8 +27,8 @@ use super::travel::{Papers, Traveller};
 use super::{Message, Packet, Said};
 use crate::area::{HandOverAnswer, HandOverCall, HandOverOutcome};
 use crate::persistence::{Job, StayId};
-use crate::sim::belongings::Check;
 use crate::sim::outbox::{LinkId, Session};
+use crate::sim::transfer::Check;
 use crate::sim::{Phase, Saving, Sim, Stay};
 use crate::store::StoreError;
 
@@ -50,7 +51,7 @@ pub(in crate::sim) struct Crossing {
 }
 
 enum Step {
-    /// Something is still being written.
+    /// A save is still under way.
     Draining,
     /// World has been asked.
     Asking,
@@ -93,7 +94,7 @@ impl Sim {
         }
     }
 
-    /// Whether a character is about to be handed to another core. Nothing it has is written then.
+    /// Whether a character is about to be handed to another core.
     pub(in crate::sim) fn is_crossing(&self, character: Uuid) -> bool {
         self.stays.get(&character).is_some_and(|stay| {
             matches!(
@@ -150,9 +151,6 @@ impl Sim {
         let step = Step::Draining;
         *crossing = Some(Crossing { to, step });
         let state = &mut self.maps[map];
-        // Not completed any more, so nothing has to wait for it.
-        let closed = [TradeClosed::PartnerLeft, TradeClosed::Cancelled];
-        state.leave_deal(entity, closed[0], Some(closed[1]));
         if let Some(player) = state.player_mut(entity) {
             player.crossing = true;
         }
@@ -200,7 +198,7 @@ impl Sim {
             return self.stop_crossing(character, 0);
         }
         // A save that is late would be refused, and the character with it.
-        if stay.saving.in_flight || player.character.belongings.running.is_some() {
+        if stay.saving.in_flight {
             return;
         }
         let call = HandOverCall {
@@ -242,7 +240,6 @@ impl Sim {
             player.crossing = false;
             player.stays_until = tick.saturating_add(wait);
         }
-        self.run(character);
     }
 
     fn hand_over_answered(&mut self, answer: HandOverAnswer, now: Instant) {
@@ -399,7 +396,7 @@ impl Sim {
         }
         for map in 0..self.maps.len() {
             for player in self.maps[map].tired_of_waiting() {
-                self.maps[map].pick_up_refused(player, ActionError::InvalidTarget);
+                self.maps[map].pick_up_refused(player, ActionError::Busy);
             }
         }
     }
@@ -440,22 +437,18 @@ impl Sim {
                 xp,
                 gold,
             } => state.reward(character, monster, xp, gold),
-            Message::WantDrop { drop, character } => state.give_drop(from, drop, character),
-            Message::NoDrop { drop } => {
-                if let Some(player) = state.refused_drop(drop) {
-                    state.pick_up_refused(player, ActionError::InvalidTarget);
-                }
-            }
-            Message::Drop(drop) => {
-                let id = drop.id;
-                if let Some(player) = state.receive_drop(drop) {
-                    let owner = state.player(player).map(|p| p.character.id);
-                    self.pick_up(map, player, id);
-                    if let Some(character) = owner {
-                        self.run(character);
-                    }
-                }
-            }
+            Message::PickUp {
+                drop,
+                player,
+                character,
+            } => state.pick_up_for(from, drop, player, character),
+            Message::Picked { drop } => state.answer_wish(drop),
+            Message::NotPicked {
+                drop,
+                player,
+                character,
+                reason,
+            } => state.tell_picker(drop, player, None, character, reason),
             Message::Handover(traveller) => self.take_over(map, *traveller, now),
             Message::Client {
                 character,
@@ -476,7 +469,6 @@ impl Sim {
             self.discard(character, DropReason::Evicted);
         }
         let (entity, epoch) = (traveller.entity, traveller.epoch);
-        let wishes = traveller.wishes.clone();
         let after = |ms: u32| now + Duration::from_millis(ms.into());
         let saving = Saving {
             in_flight: false,
@@ -502,7 +494,7 @@ impl Sim {
         if self.stop_by.is_some() {
             leaves_at = Some(now);
         }
-        if !self.maps[map].take_in(traveller, session, map) {
+        if !self.maps[map].take_in(traveller, session) {
             tracing::error!(%character, "a character that was handed over makes no sense");
             return;
         }
@@ -525,9 +517,7 @@ impl Sim {
         };
         self.stays.insert(character, stay);
         tracing::debug!(%character, epoch, "taken over");
-        for drop in wishes {
-            self.request(character, map, entity, GameRequest::PickUp { drop });
-        }
+        self.maps[map].ask_after_arrival(entity);
         self.run(character);
         if let Some((session, said)) = said {
             for said in said {

@@ -15,28 +15,26 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use keeping::{template_rules, Act, Progress, Refusal};
 use protocol::{EntityId, GameEvent, ItemId, MonsterId, MAX_TALK_TEXT, TICK_HZ};
 use rules::{Inventory, Place, Reason};
+use serde::{Deserialize, Serialize};
 use story::{
     advance, Change, Effect, Entry, Event, Exchange, Happened, NodeId, Phase, QuestStatus,
     QuestStep, Run, Stories, StoryId, Target, VarId, View, Waits, Weather, Who,
 };
 use uuid::Uuid;
 
-use super::belongings::{Kind, Request, MAX_GOLD};
+use super::belongings::{Kind, Request};
 use super::hints::Hints;
-use super::map::{ticks, Character, MapState};
-use super::operations::{template_rules, Plan, Refusal};
+use super::map::{Character, MapState};
 use super::story_state::{Memory, Order, Origin};
-use crate::store::{GoldReason, Progress};
 
 /// Runs that one thing can cause before it is taken for an endless chain.
 const MAX_RUNS: usize = 256;
-/// When to try again to write an exchange.
-const RETRY_MS: u32 = 5000;
 
 /// A kind of item of which a character has more or fewer than before.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Recount {
     pub item: ItemId,
     /// More altogether, not only taken off.
@@ -495,10 +493,10 @@ impl MapState {
 
     // ------------------------------------------------------------- exchanges
 
-    /// Checks an exchange and works out everything that it writes.
-    pub(super) fn plan_exchange(&mut self, id: EntityId, order: &Order) -> Result<Plan, Refusal> {
+    /// Works out what the keeper is asked for: what changes hands, and everything
+    /// that is remembered with it. The keeper checks whether that is possible.
+    pub(super) fn plan_exchange(&mut self, id: EntityId, order: &Order) -> Result<Act, Refusal> {
         let data = self.data.clone();
-        let offered = self.offered_gold(id);
         let now = self.story_time();
         let player = self.players.get_mut(&id).ok_or(Refusal::Story)?;
         let character = &mut player.character;
@@ -509,19 +507,11 @@ impl MapState {
             give_gold,
             give_xp,
         } = &order.exchange;
-        // Gold in an open offer is spoken for, like the items in it.
-        let left = character.belongings.gold().checked_sub(offered);
-        left.and_then(|left| left.checked_sub((*take_gold).into()))
-            .ok_or(Refusal::Story)?;
-        let gold = i64::from(*give_gold) - i64::from(*take_gold);
-        let balance = character.belongings.gold().checked_add_signed(gold);
-        if balance.is_none_or(|gold| gold > MAX_GOLD) {
-            return Err(Refusal::Story);
-        }
-        let inventory = character.belongings.inventory();
-        let plan = inventory
+        // The counts of a stage that is entered are those of the bag afterwards.
+        let mut items = character.belongings.inventory().clone();
+        let plan = items
             .plan_exchange(
-                Uuid::new_v4(),
+                Uuid::nil(),
                 take,
                 give,
                 Reason::Story,
@@ -529,7 +519,6 @@ impl MapState {
                 Uuid::new_v4,
             )
             .map_err(|_| Refusal::Story)?;
-        let mut items = inventory.clone();
         items.apply(&plan.changes).map_err(|_| Refusal::Story)?;
         let mut after: Memory = character.stories.now.clone();
         let carried = |item| in_bag(&items, item);
@@ -548,12 +537,14 @@ impl MapState {
                 .stories
                 .take_for_write(&data.stories, &after, ready),
         };
-        Ok(Plan {
-            gold,
-            gold_reason: GoldReason::Story,
-            progress: Some(progress),
-            ..plan.into()
-        })
+        Ok(Act::Exchange(Box::new(keeping::Exchange {
+            seen: character.belongings.rev,
+            take: take.clone(),
+            take_gold: *take_gold,
+            give: give.clone(),
+            give_gold: *give_gold,
+            progress,
+        })))
     }
 
     /// An exchange is written, and the items and the gold are in place: the
@@ -565,24 +556,18 @@ impl MapState {
         }
     }
 
-    /// The outcome of the exchange that a run waits for.
+    /// The outcome of the exchange that a run waits for. As long as it cannot be
+    /// written there is none: the run could not tell the player anything sensible
+    /// about that.
     pub(super) fn exchanged(&mut self, id: EntityId, outcome: Result<(), Refusal>) {
-        let retry = self.tick.saturating_add(ticks(RETRY_MS));
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
-        let state = &mut player.character.stories;
         let happened = match outcome {
             Ok(()) => Happened::ExchangeOk,
-            Err(Refusal::Story) => Happened::ExchangeFailed,
-            Err(_) => {
-                if let Some(pending) = &mut state.pending {
-                    pending.retry_at = Some(retry);
-                }
-                return;
-            }
+            Err(_) => Happened::ExchangeFailed,
         };
-        if let Some(pending) = state.pending.take() {
+        if let Some(pending) = player.character.stories.pending.take() {
             let moved = |change: &Change| matches!(change, Change::Quest(_));
             let origin = match happened {
                 Happened::ExchangeOk if pending.order.with.iter().any(moved) => None,
@@ -591,23 +576,6 @@ impl MapState {
             };
             self.take(id, pending.run, happened, origin);
             self.go_on(id);
-        }
-    }
-
-    /// Tries exchanges again that could not be written.
-    pub(super) fn retry_exchanges(&mut self) {
-        let tick = self.tick;
-        for player in self.players.values_mut() {
-            let character = &mut player.character;
-            let Some(pending) = &mut character.stories.pending else {
-                continue;
-            };
-            if pending.retry_at.is_some_and(|at| tick >= at) {
-                pending.retry_at = None;
-                let order = pending.order.clone();
-                character.belongings.wait_for_story(order);
-                self.stirred.push(character.id);
-            }
         }
     }
 }

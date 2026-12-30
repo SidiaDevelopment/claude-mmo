@@ -1,221 +1,145 @@
 //! Everything that is known about a player, on its way to another core.
 //!
-//! What cannot travel is ended: a trade, a conversation, somebody who follows. Nothing is being
-//! written for the character at that moment, see [`super::crossing`]; what waits to be written
-//! travels.
+//! What cannot travel is ended: a conversation, somebody who follows. What the keeper of items
+//! and gold was asked, or will be, travels, and so does a trade.
 
 use std::sync::Arc;
 
 use gamedata::ids::AreaId;
-use protocol::{EntityId, ItemId, ItemRequest, ShopRequest, StoryId, TradeClosed, Vec3};
-use rules::{Item, Place};
+use keeping::{Ask, ItemState};
+use protocol::{EntityId, ItemId, ItemRequest, ShopRequest, StoryId, Vec3};
+use rules::Item;
 use serde::{Deserialize, Serialize};
 use story::NodeId;
 use uuid::Uuid;
 
 use super::copies::PATIENCE;
-use super::{Ghost, Shape, Vital};
-use crate::persistence::PickedDrop;
-use crate::sim::belongings::{Assets, Belongings, Kind, Request};
+use super::{Ghost, Shape};
+use crate::sim::belongings::{Assets, Belongings, Kind, Request, Running};
 use crate::sim::combat::{BlastState, Fighter};
 use crate::sim::grid::GridEntry;
 use crate::sim::hints::Hints;
 use crate::sim::input::InputQueue;
-use crate::sim::loot::Drop;
 use crate::sim::map::{Character, MapState, Player};
 use crate::sim::offers::Offer;
 use crate::sim::outbox::Session;
+use crate::sim::stories::Recount;
 use crate::sim::story_state::{Order, StoryState};
+use crate::sim::trade::{DealCopy, Ended};
 use crate::sim::wire;
-use crate::store::Possessions;
 
 /// Ticks for which what somebody was told elsewhere is remembered. Longer than any packet is on
 /// its way.
 const REMEMBER: u32 = 40;
 
-#[derive(Debug, Serialize, Deserialize)]
-struct ItemState {
-    id: Uuid,
-    template: ItemId,
-    equipped: bool,
-    slot: u16,
-    quantity: u16,
-}
-
-impl ItemState {
-    fn of(item: &Item) -> Self {
-        let (equipped, slot) = match item.place {
-            Place::Bag(slot) => (false, slot),
-            Place::Equipped(slot) => (true, slot),
-        };
-        Self {
-            id: item.id,
-            template: item.template,
-            equipped,
-            slot,
-            quantity: item.quantity,
-        }
-    }
-
-    fn item(&self) -> Item {
-        let place = if self.equipped {
-            Place::Equipped(self.slot)
-        } else {
-            Place::Bag(self.slot)
-        };
-        Item {
-            id: self.id,
-            template: self.template,
-            place,
-            quantity: self.quantity,
-        }
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct AssetsState {
-    items: Vec<ItemState>,
-    gold: u64,
-}
-
-impl AssetsState {
-    fn of(assets: &Assets) -> Self {
-        Self {
-            items: assets.inventory.items().map(ItemState::of).collect(),
-            gold: assets.gold,
-        }
-    }
-
-    fn assets(&self) -> Option<Assets> {
-        let stored = Possessions {
-            items: self.items.iter().map(ItemState::item).collect(),
-            gold: i64::try_from(self.gold).ok()?,
-        };
-        Assets::restore(stored).ok()
-    }
-}
-
-/// Something that waits for its turn, or is being written.
+/// Something that waits for its turn, or for the answer of the keeper.
 #[derive(Debug, Serialize, Deserialize)]
 enum Asked {
     Item { req: u32, op: ItemRequest },
-    PickUp { entity: EntityId, drop_id: Uuid },
     Shop { req: u32, op: ShopRequest },
-    Gold { op: Uuid, amount: u32, failures: u8 },
+    Gold(u32),
     Story(#[serde(with = "wire::order")] Arc<Order>),
+    Invite(Uuid),
+    Accept(u64),
+    Offer(u64, Vec<Uuid>, u64),
+    Confirm(u64, u32),
 }
 
-impl Asked {
-    fn of(kind: &Kind) -> Option<Self> {
-        Some(match kind {
-            Kind::Item { req, op } => Asked::Item {
-                req: *req,
-                op: op.clone(),
-            },
-            Kind::PickUp { drop } => Asked::PickUp {
-                entity: drop.entity,
-                drop_id: drop.drop_id,
-            },
-            Kind::Shop { req, op } => Asked::Shop {
-                req: *req,
-                op: op.clone(),
-            },
-            Kind::Gold {
-                op,
-                amount,
-                failures,
-            } => Asked::Gold {
-                op: *op,
-                amount: *amount,
-                failures: *failures,
-            },
-            // Of a trade that is over.
-            Kind::Offer { .. } | Kind::Confirm { .. } => return None,
-            Kind::Story { order } => Asked::Story(order.clone()),
-            // Never waits.
-            Kind::Trade => return None,
-        })
-    }
+/// And whether the client is told what comes of it.
+type Asking = (Asked, bool);
 
-    fn kind(self, map: usize) -> Kind {
-        match self {
-            Asked::Item { req, op } => Kind::Item { req, op },
-            Asked::PickUp { entity, drop_id } => Kind::PickUp {
-                drop: PickedDrop {
-                    map,
-                    entity,
-                    drop_id,
-                },
-            },
-            Asked::Shop { req, op } => Kind::Shop { req, op },
-            Asked::Gold {
-                op,
-                amount,
-                failures,
-            } => Kind::Gold {
-                op,
-                amount,
-                failures,
-            },
-            Asked::Story(order) => Kind::Story { order },
-        }
-    }
+fn pack(request: Request) -> Asking {
+    let asked = match request.kind {
+        Kind::Item { req, op } => Asked::Item { req, op },
+        Kind::Shop { req, op } => Asked::Shop { req, op },
+        Kind::Gold { amount } => Asked::Gold(amount),
+        Kind::Story { order } => Asked::Story(order),
+        Kind::Invite { partner } => Asked::Invite(partner),
+        Kind::Accept { deal } => Asked::Accept(deal),
+        Kind::Offer { deal, items, gold } => Asked::Offer(deal, items, gold),
+        Kind::Confirm { deal, version } => Asked::Confirm(deal, version),
+    };
+    (asked, request.answer)
 }
 
-/// A drop, whole: whoever has this has the only one.
+fn unpack((asked, answer): Asking) -> Request {
+    let kind = match asked {
+        Asked::Item { req, op } => Kind::Item { req, op },
+        Asked::Shop { req, op } => Kind::Shop { req, op },
+        Asked::Gold(amount) => Kind::Gold { amount },
+        Asked::Story(order) => Kind::Story { order },
+        Asked::Invite(partner) => Kind::Invite { partner },
+        Asked::Accept(deal) => Kind::Accept { deal },
+        Asked::Offer(deal, items, gold) => Kind::Offer { deal, items, gold },
+        Asked::Confirm(deal, version) => Kind::Confirm { deal, version },
+    };
+    Request { kind, answer }
+}
+
+/// What the keeper has been asked and has not answered. The next core asks the same again.
 #[derive(Debug, Serialize, Deserialize)]
-pub(in crate::sim) struct DropState {
-    pub id: EntityId,
-    pub hop: u32,
-    drop_id: Uuid,
-    template: ItemId,
-    owner: Uuid,
-    position: Vec3,
-    expires: u32,
-    reserved: bool,
+struct Unanswered {
+    ask: Ask,
+    request: Asking,
+    used: Option<ItemId>,
+    asked: u32,
+    by_story: Vec<Recount>,
+    others: Vec<Recount>,
 }
 
-impl DropState {
-    /// After one more hop.
-    pub fn of(id: EntityId, drop: Drop) -> Self {
+/// The copy of its belongings, which is as old as it may be: the next core asks the keeper for
+/// everything.
+#[derive(Debug, Serialize, Deserialize)]
+struct Bag {
+    items: Vec<ItemState>,
+    gold: u64,
+    rev: u64,
+    running: Option<Unanswered>,
+    waiting: Vec<Asking>,
+    is_stuck: bool,
+}
+
+impl Bag {
+    fn of(belongings: Belongings) -> Self {
+        let running = belongings.running.map(|running| Unanswered {
+            ask: running.ask,
+            request: pack(running.request),
+            used: running.used,
+            asked: running.asked,
+            by_story: running.by_story,
+            others: running.others,
+        });
+        let items = belongings.assets.inventory.items();
         Self {
-            id,
-            hop: drop.hop.saturating_add(1),
-            drop_id: drop.drop_id,
-            template: drop.template,
-            owner: drop.owner,
-            position: drop.position,
-            expires: drop.expires,
-            reserved: drop.reserved,
+            items: items.map(ItemState::from).collect(),
+            gold: belongings.assets.gold,
+            rev: belongings.rev,
+            running,
+            waiting: belongings.waiting.into_iter().map(pack).collect(),
+            is_stuck: belongings.is_stuck,
         }
     }
 
-    pub fn into_drop(self) -> Drop {
-        Drop {
-            drop_id: self.drop_id,
-            template: self.template,
-            owner: self.owner,
-            position: self.position,
-            expires: self.expires,
-            reserved: self.reserved,
-            hop: self.hop,
-        }
-    }
-
-    /// The copy that stays, until so many ticks later its new owner has shown it.
-    pub fn ghost(&self, area: u8, confirm_by: u32) -> Ghost {
-        Ghost {
-            area,
-            hop: self.hop,
-            position: self.position,
-            yaw: 0.0,
-            shape: Shape::Loot {
-                item: self.template,
-                owner: self.owner,
+    /// `epoch`: of the core that it comes to.
+    fn belongings(self, epoch: i64, tick: u32) -> Option<Belongings> {
+        let items = self.items.into_iter().map(Item::from);
+        let assets = Assets::of(items, self.gold).ok()?;
+        let mut belongings = Belongings::with(assets, self.rev);
+        belongings.running = self.running.map(|running| Running {
+            ask: Ask {
+                epoch,
+                ..running.ask
             },
-            vital: Vital::Still,
-            confirm_by: Some(confirm_by),
-        }
+            request: unpack(running.request),
+            used: running.used,
+            asked: running.asked,
+            sent: tick,
+            by_story: running.by_story,
+            others: running.others,
+        });
+        belongings.waiting = self.waiting.into_iter().map(unpack).collect();
+        belongings.is_stuck = self.is_stuck;
+        Some(belongings)
     }
 }
 
@@ -242,13 +166,9 @@ pub(in crate::sim) struct Traveller {
     hp: u32,
     mana: u32,
     xp: u64,
-    assets: AssetsState,
-    waiting: Vec<(Asked, bool)>,
-    /// Drops of other cores that it has asked for. The next core asks again: what comes here
-    /// now is of no use to it.
-    pub wishes: Vec<EntityId>,
-    /// What waiting requests want to pick up.
-    drops: Vec<DropState>,
+    bag: Bag,
+    deal: Option<DealCopy>,
+    ended: Option<Ended>,
     stories: StoryState,
     input: InputQueue,
     fighter: Fighter,
@@ -319,15 +239,13 @@ impl MapState {
         papers: Papers,
     ) -> Option<(Traveller, Option<Session>)> {
         // What cannot travel.
-        let closed = [TradeClosed::PartnerLeft, TradeClosed::Cancelled];
-        self.leave_deal(id, closed[0], Some(closed[1]));
         self.end_talk(id, None);
         self.lose_followers(id);
 
         let vital = self.vital_of(self.player(id)?);
         let area = self.area.as_mut()?;
-        let wishes = area.wanted.extract_if(|_, w| w.player == id);
-        let wishes = wishes.map(|(drop, _)| drop).collect();
+        // Whoever has the drop tells the next core if there is anything to tell.
+        area.wanted.retain(|_, w| w.player != id);
         let heard = (0u8..).zip(&area.neighbours).map(|(index, other)| {
             if index == area.index {
                 self.tick
@@ -341,16 +259,6 @@ impl MapState {
         self.grid.remove(id, player.character.position);
         let character = player.character;
         let hop = player.hop.saturating_add(1);
-        let waiting = character.belongings.waiting.iter();
-        let waiting: Vec<(Asked, bool)> = waiting
-            .filter_map(|r| Some((Asked::of(&r.kind)?, r.answer)))
-            .collect();
-        let wanted = waiting.iter().filter_map(|(asked, _)| match asked {
-            Asked::PickUp { entity, .. } => Some(*entity),
-            _ => None,
-        });
-        let drops = wanted.filter_map(|drop| self.send_drop_off(drop, to));
-        let drops = drops.collect();
         let blasts = self.take_blasts(id);
         let traveller = Traveller {
             character: character.id,
@@ -368,10 +276,9 @@ impl MapState {
             yaw: character.yaw,
             hp: character.hp,
             mana: character.mana,
-            assets: AssetsState::of(&character.belongings.assets),
-            waiting,
-            wishes,
-            drops,
+            bag: Bag::of(character.belongings),
+            deal: player.deal,
+            ended: player.ended,
             stories: character.stories,
             input: player.input,
             fighter: player.fighter,
@@ -406,28 +313,13 @@ impl MapState {
         Some((traveller, player.session))
     }
 
-    /// The other half of [`send_off`](Self::send_off). `map`: the place of this map in the
-    /// core. False if it makes no sense.
-    pub(super) fn take_in(
-        &mut self,
-        traveller: Traveller,
-        session: Option<Session>,
-        map: usize,
-    ) -> bool {
+    /// The other half of [`send_off`](Self::send_off). False if it makes no sense.
+    pub(super) fn take_in(&mut self, traveller: Traveller, session: Option<Session>) -> bool {
         let finite = traveller.position.is_finite() && traveller.yaw.is_finite();
-        let assets = traveller.assets.assets();
-        let Some(assets) = assets.filter(|_| finite && !self.owns(traveller.entity)) else {
+        let belongings = traveller.bag.belongings(traveller.epoch, self.tick);
+        let new = finite && !self.owns(traveller.entity);
+        let Some(belongings) = belongings.filter(|_| new) else {
             return false;
-        };
-        let waiting = traveller.waiting.into_iter();
-        let waiting = waiting.map(|(asked, answer)| Request {
-            kind: asked.kind(map),
-            answer,
-        });
-        let belongings = Belongings {
-            assets,
-            running: None,
-            waiting: waiting.collect(),
         };
         let mut character = Character::new(
             traveller.character,
@@ -441,9 +333,6 @@ impl MapState {
         character.hp = traveller.hp;
         character.mana = traveller.mana;
         character.stories = traveller.stories;
-        for drop in traveller.drops {
-            self.receive_drop(drop);
-        }
         self.add_blasts(traveller.entity, traveller.blasts);
         let mut input = traveller.input;
         input.await_missing();
@@ -454,7 +343,9 @@ impl MapState {
             session,
             input,
             fighter: traveller.fighter,
-            deal: None,
+            epoch: traveller.epoch,
+            deal: traveller.deal,
+            ended: traveller.ended,
             frozen: false,
             logout: traveller.logout,
             talk: None,

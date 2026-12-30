@@ -4,14 +4,12 @@
 use protocol::{ActionError, EntityId, MonsterId, SkillId, Vec3, TICK_HZ};
 use uuid::Uuid;
 
-use super::copies::PATIENCE;
-use super::travel::DropState;
 use super::{Message, Shape, Vital, Wanted};
 use crate::sim::map::MapState;
 use crate::sim::progress::Earned;
 
-/// After this long nobody answers any more who has a drop.
-const DROP_PATIENCE: u32 = 2 * TICK_HZ;
+/// After this long nobody answers any more who has a drop. Longer than the keeper may take.
+const DROP_PATIENCE: u32 = 10 * TICK_HZ;
 
 impl MapState {
     /// Where a monster is, of ours or a copy, and whether it is on its way home and cannot be
@@ -111,7 +109,7 @@ impl MapState {
 
     // ----------------------------------------------------------------- drops
 
-    /// Asks the owner of a drop for it. None: it is no copy.
+    /// Asks the core that has a drop to let a player pick it up. None: it is no copy.
     pub(in crate::sim) fn fetch_drop(
         &mut self,
         player: EntityId,
@@ -147,51 +145,35 @@ impl MapState {
             return Some(Err(ActionError::Busy));
         }
         area.wanted.insert(drop, Wanted { player, until });
-        area.post(to, Message::WantDrop { drop, character });
+        let message = Message::PickUp {
+            drop,
+            player,
+            character,
+        };
+        area.post(to, message);
         Some(Ok(()))
     }
 
-    /// Lets another core have a drop that one of its players may pick up.
-    pub(in crate::sim) fn give_drop(&mut self, to: u8, id: EntityId, character: Uuid) {
-        let free = |d: &&crate::sim::loot::Drop| !d.reserved && d.owner == character;
-        let answer = if self.drops.get(&id).filter(free).is_some() {
-            self.send_drop_off(id, to).map(Message::Drop)
-        } else {
-            None
-        };
-        self.post(to, answer.unwrap_or(Message::NoDrop { drop: id }));
+    /// A player of another core picks up a drop of ours. That core has checked everything that
+    /// is about the player.
+    pub(in crate::sim) fn pick_up_for(
+        &mut self,
+        area: u8,
+        drop: EntityId,
+        player: EntityId,
+        character: Uuid,
+    ) {
+        match self.reserve_drop(drop, character, true) {
+            Ok(()) => self.grant(drop, player, Some(area)),
+            Err(reason) => self.tell_picker(drop, player, Some(area), character, reason),
+        }
     }
 
-    /// Takes a drop out of our own. A copy of it stays.
-    pub(super) fn send_drop_off(&mut self, id: EntityId, to: u8) -> Option<DropState> {
-        let drop = self.drops.remove(&id)?;
-        // The copy gets an entry of its own.
-        self.grid.remove(id, drop.position);
-        let state = DropState::of(id, drop);
-        let ghost = state.ghost(to, self.tick.saturating_add(PATIENCE));
-        self.put_ghost(id, ghost);
+    /// Whoever wanted a drop of another core knows now, or will not be told any more.
+    pub(in crate::sim) fn answer_wish(&mut self, drop: EntityId) {
         if let Some(area) = &mut self.area {
-            area.passed.insert(id, (to, state.hop));
+            area.wanted.remove(&drop);
         }
-        Some(state)
-    }
-
-    /// A drop is ours now. Returns who wants to pick it up.
-    pub(in crate::sim) fn receive_drop(&mut self, state: DropState) -> Option<EntityId> {
-        let id = state.id;
-        self.remove_ghost(id);
-        let drop = state.into_drop();
-        if self.drops.contains_key(&id) {
-            return None;
-        }
-        self.show(id, drop.position, 0.0, false);
-        self.drops.insert(id, drop);
-        self.area.as_mut()?.wanted.remove(&id).map(|w| w.player)
-    }
-
-    /// Who wanted a drop that cannot be had.
-    pub(in crate::sim) fn refused_drop(&mut self, id: EntityId) -> Option<EntityId> {
-        self.area.as_mut()?.wanted.remove(&id).map(|w| w.player)
     }
 
     /// Those whose wish for a drop was not answered.

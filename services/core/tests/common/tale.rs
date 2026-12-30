@@ -8,6 +8,7 @@ use core_service::config::Timings;
 use core_service::persistence::{Job, JobResult};
 use core_service::store::StoreError;
 use gamedata::{DayEntry, GameData, Stay};
+use keeping::ToKeeper;
 use protocol::{
     ActivityId, EntityId, EntityKind, GameEvent, GameRequest, QuestPhase, StoryId, TalkSpeaker,
     Vec3,
@@ -17,6 +18,7 @@ use story::VarId;
 use uuid::Uuid;
 
 use super::harness::*;
+use super::keeper::is_ask;
 use super::{input, real_data_dir, timings, Event};
 
 pub const SESSION: &str = "a";
@@ -124,7 +126,7 @@ pub fn stay_put(data: &mut GameData) {
     }
 }
 
-/// What goes wrong with one job of the database.
+/// What goes wrong with one save, or one request to the keeper.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Trouble {
     /// The core dies before it is done, or before it learns that it is.
@@ -135,6 +137,10 @@ pub enum Trouble {
     LoseWrite,
     /// It is written, but the answer is lost.
     LoseAnswer,
+    /// The keeper dies before it is done, or before it can say so. Another one
+    /// starts.
+    KeeperDiesBefore,
+    KeeperDiesAfter,
 }
 
 pub struct Tale {
@@ -151,13 +157,11 @@ pub struct Tale {
     time: f64,
     timings: Timings,
     epoch: i64,
-    /// Saves and writes until something goes wrong.
+    /// Saves and requests until something goes wrong.
     pub trouble: Option<(usize, Trouble)>,
-    /// Only writes go wrong and are counted, no saves.
+    /// Only requests go wrong and are counted, no saves.
     pub spare_saves: bool,
     pub crashed: bool,
-    /// Every attempt to write something.
-    pub writes: Vec<core_service::store::Write>,
 }
 
 impl Tale {
@@ -195,7 +199,6 @@ impl Tale {
             trouble: None,
             spare_saves: false,
             crashed: false,
-            writes: Vec::new(),
         };
         tale.join();
         tale
@@ -209,7 +212,7 @@ impl Tale {
     }
 
     /// Leaves, and enters where and as the row says after `change`.
-    pub fn enter_again(&mut self, change: impl FnOnce(&mut core_service::store::StoredCharacter)) {
+    pub fn enter_again(&mut self, change: impl FnOnce(&mut Row)) {
         self.crashed = false;
         self.h.detach(SESSION, self.character);
         self.run(2);
@@ -272,61 +275,96 @@ impl Tale {
     /// The core dies: what it had in memory and on the way is gone.
     fn crash(&mut self) {
         self.time += f64::from(self.h.sim.current_tick()) * 0.05;
-        let db = std::mem::take(&mut self.h.db);
-        self.h = Harness::with_timings(self.time, &self.data, self.timings.clone());
+        let next = Harness::with_timings(self.time, &self.data, self.timings.clone());
+        let last = std::mem::replace(&mut self.h, next);
+        (self.h.db, self.h.keeper) = (last.db, last.keeper);
         self.h.open_link(1, 1_000_000);
-        self.h.db = db;
+        self.h.new_line();
         self.crashed = true;
         self.join();
     }
 
-    pub fn settle(&mut self) {
-        while let Ok(job) = self.h.jobs.try_recv() {
-            let writes = match job {
-                Job::Save { .. } => !self.spare_saves,
-                _ => matches!(job, Job::Write { .. }),
-            };
-            if let Job::Write { write, .. } = &job {
-                self.writes.push(write.clone());
+    /// Whether this one goes wrong.
+    fn trouble_now(&mut self) -> Option<Trouble> {
+        match &mut self.trouble {
+            Some((0, _)) => self.trouble.take().map(|(_, trouble)| trouble),
+            Some((left, _)) => {
+                *left -= 1;
+                None
             }
-            let trouble = match &mut self.trouble {
-                Some((0, trouble)) if writes => Some(*trouble),
-                Some((left, _)) if writes => {
-                    *left -= 1;
-                    None
-                }
-                _ => None,
-            };
-            if trouble.is_some() {
-                self.trouble = None;
-            }
-            let result = match trouble {
-                None => self.h.db.execute(job),
-                Some(Trouble::DieBefore) => return self.crash(),
-                Some(Trouble::DieAfter) => {
-                    self.h.db.execute(job);
-                    return self.crash();
-                }
-                Some(Trouble::Fail) => fail(job, || StoreError::Unavailable("test".into())),
-                Some(Trouble::LoseWrite) => fail(job, || StoreError::Uncertain("test".into())),
-                Some(Trouble::LoseAnswer) => {
-                    let answer = match &job {
-                        Job::Save { .. } => None,
-                        Job::Write { stays, write, drop } => Some(JobResult::Written {
-                            stays: stays.clone(),
-                            op: write.op,
-                            drop: *drop,
-                            result: Err(StoreError::Uncertain("test".into())),
-                        }),
-                        _ => unreachable!(),
-                    };
-                    let done = self.h.db.execute(job);
-                    answer.unwrap_or(done)
-                }
-            };
-            let answer = core_service::sim::Control::Job(result);
-            self.h.sim.handle_control(answer, self.h.now);
+            None => None,
         }
+    }
+
+    pub fn settle(&mut self) {
+        loop {
+            if let Ok(job) = self.h.jobs.try_recv() {
+                self.do_job(job);
+            } else if let Ok(ask) = self.h.asks.try_recv() {
+                self.do_ask(ask);
+            } else {
+                return;
+            }
+        }
+    }
+
+    fn do_job(&mut self, job: Job) {
+        let counts = matches!(job, Job::Save { .. }) && !self.spare_saves;
+        let trouble = if counts { self.trouble_now() } else { None };
+        let result = match trouble {
+            None => self.h.db.execute(job),
+            Some(Trouble::DieBefore) => return self.crash(),
+            Some(Trouble::DieAfter) => {
+                self.h.db.execute(job);
+                return self.crash();
+            }
+            Some(Trouble::Fail | Trouble::LoseWrite) => fail(job),
+            Some(Trouble::LoseAnswer) => {
+                let Job::Save { stay, .. } = &job else {
+                    unreachable!()
+                };
+                let stay = *stay;
+                self.h.db.execute(job);
+                let result = Err(StoreError::Unavailable("test".into()));
+                JobResult::Saved { stay, result }
+            }
+            Some(_) => {
+                self.keeper_dies();
+                self.h.db.execute(job)
+            }
+        };
+        let answer = core_service::sim::Control::Job(result);
+        self.h.sim.handle_control(answer, self.h.now);
+    }
+
+    fn do_ask(&mut self, ask: ToKeeper) {
+        let trouble = if is_ask(&ask) {
+            self.trouble_now()
+        } else {
+            None
+        };
+        let ask = vec![ask];
+        match trouble {
+            None => self.h.keep(ask),
+            Some(Trouble::Fail) => self.h.keep_with(ask, true),
+            Some(Trouble::DieBefore) => self.crash(),
+            Some(Trouble::LoseWrite) => self.h.new_line(),
+            Some(Trouble::KeeperDiesBefore) => self.keeper_dies(),
+            Some(after) => {
+                self.h.keeper_says(ask, false);
+                match after {
+                    Trouble::DieAfter => self.crash(),
+                    Trouble::LoseAnswer => self.h.new_line(),
+                    _ => self.keeper_dies(),
+                }
+            }
+        }
+    }
+
+    fn keeper_dies(&mut self) {
+        let done = self.h.db.written.iter().copied();
+        self.h.keeper.restart(done);
+        self.h.new_line();
     }
 
     pub fn listen(&mut self) {
@@ -548,20 +586,12 @@ impl Tale {
     }
 }
 
-fn fail(job: Job, error: impl Fn() -> StoreError) -> JobResult {
-    match job {
-        Job::Save { stay, .. } => JobResult::Saved {
-            stay,
-            result: Err(error()),
-        },
-        Job::Write { stays, write, drop } => JobResult::Written {
-            stays,
-            op: write.op,
-            drop,
-            result: Err(error()),
-        },
-        _ => unreachable!(),
-    }
+fn fail(job: Job) -> JobResult {
+    let Job::Save { stay, .. } = job else {
+        unreachable!()
+    };
+    let result = Err(StoreError::Unavailable("test".into()));
+    JobResult::Saved { stay, result }
 }
 
 /// Saves often, so that a crash finds something.

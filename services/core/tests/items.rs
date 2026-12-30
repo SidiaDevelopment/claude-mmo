@@ -5,13 +5,12 @@
 mod common;
 
 use std::collections::{BTreeSet, HashMap};
-use std::time::Duration;
 
 use common::harness::*;
 use common::*;
 use core_service::sim::Control;
-use core_service::store::{ItemChange, Store, StoreError, Write};
 use gamedata::GameData;
+use keeping::ToKeeper;
 use protocol::{
     ActionError, ActionKind, EntityId, EntityKind, GameEvent, GameRequest, ItemError, ItemLocation,
     ItemRequest, ItemView, ServerMsg,
@@ -321,7 +320,10 @@ async fn a_pick_up_with_a_lost_answer_gives_one_item(pool: PgPool) {
     world.store.set(Fault::LoseAnswer);
     world.request(&client, GameRequest::PickUp { drop });
     world.request(&client, GameRequest::PickUp { drop });
-    for _ in 0..3 {
+    world.step(&mut [&mut client]).await;
+    assert!(client.items.is_empty(), "nobody knows");
+    world.store.set(Fault::None);
+    for _ in 0..2 {
         world.step(&mut [&mut client]).await;
     }
     assert!(!client.drops.contains(&drop), "found to be an item");
@@ -337,19 +339,14 @@ async fn a_pick_up_that_was_not_written_can_be_repeated(pool: PgPool) {
     let mut world = World::new(&pool);
     let mut client = world.enter("Alice").await;
     let drop = world.hunt(&mut client).await;
-    for fault in [Fault::LoseWrite, Fault::Fail] {
-        client.events.clear();
-        world.store.set(fault);
-        world.request(&client, GameRequest::PickUp { drop });
-        for _ in 0..3 {
-            world.step(&mut [&mut client]).await;
-        }
-        assert!(
-            client.rejected(ActionError::Busy)
-                && client.drops.contains(&drop)
-                && client.items.is_empty()
-        );
+    client.events.clear();
+    world.store.set(Fault::Fail);
+    world.request(&client, GameRequest::PickUp { drop });
+    for _ in 0..3 {
+        world.step(&mut [&mut client]).await;
     }
+    assert!(client.rejected(ActionError::Busy));
+    assert!(client.drops.contains(&drop) && client.items.is_empty());
     world.store.set(Fault::None);
     world.request(&client, GameRequest::PickUp { drop });
     for _ in 0..2 {
@@ -375,10 +372,13 @@ async fn a_drop_never_becomes_a_second_item(pool: PgPool) {
     world.h.run_jobs_on(&world.store).await;
     world.store.set(Fault::None);
     world.join(&mut client).await;
-    world.step(&mut [&mut client]).await;
-    assert!(
-        client.items.len() == 1 && client.drops.contains(&drop),
-        "the item is there, and so is the drop"
+    for _ in 0..3 {
+        world.step(&mut [&mut client]).await;
+    }
+    assert_eq!(
+        (client.items.len(), client.drops.contains(&drop)),
+        (1, false),
+        "found to be an item"
     );
     let item = *client.items.keys().next().unwrap();
     world.item(&client, 1, ItemRequest::Destroy { item });
@@ -397,7 +397,6 @@ async fn a_drop_never_becomes_a_second_item(pool: PgPool) {
         .unwrap();
     assert_eq!(mints, 1);
     world.assert_consistent(&client).await;
-    assert!(!client.drops.contains(&drop), "the used up drop is gone");
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -424,12 +423,21 @@ async fn a_drop_whose_item_is_in_the_bag_disappears(pool: PgPool) {
 async fn item_operations_after_losing_ownership_write_nothing(pool: PgPool) {
     let mut world = World::new(&pool);
     let mut client = world.enter("Alice").await;
-    let drop = world.hunt(&mut client).await;
-    sqlx::query("UPDATE characters SET owner_epoch = owner_epoch + 1")
+    let sword = give_item(&pool, client.character, "iron_sword", Place::Bag(0)).await;
+    world.h.detach("Alice", client.character);
+    world.h.run_jobs_on(&world.store).await;
+    world.join(&mut client).await;
+    sqlx::query("UPDATE characters SET owner_core = 'other', owner_epoch = owner_epoch + 1")
         .execute(&pool)
         .await
         .unwrap();
-    world.request(&client, GameRequest::PickUp { drop });
+    let enter = ToKeeper::Enter {
+        character: client.character,
+        epoch: client.epoch + 1,
+        fresh: true,
+    };
+    world.h.keeper.book.take(&"other".into(), enter);
+    world.item(&client, 1, ItemRequest::Destroy { item: sword });
     for _ in 0..2 {
         world.step(&mut [&mut client]).await;
     }
@@ -441,43 +449,7 @@ async fn item_operations_after_losing_ownership_write_nothing(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(rows, 0);
-}
-
-/// After a lost connection the old transaction may still be ending on the
-/// server. Reading the items must wait for it.
-#[sqlx::test(migrations = "../../migrations")]
-async fn reading_items_waits_for_an_unfinished_transaction(pool: PgPool) {
-    let character = create_character(&pool, "Alice", protocol::Vec3::default(), 1).await;
-    let item = give_item(&pool, character, "wolf_pelt", Place::Bag(0)).await;
-    let store = TestStore::new(&pool);
-    let mut old = pool.begin().await.unwrap();
-    sqlx::query("SELECT 1 FROM characters WHERE id = $1 FOR SHARE")
-        .bind(character)
-        .execute(&mut *old)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE items SET slot = 7 WHERE id = $1")
-        .bind(item)
-        .execute(&mut *old)
-        .await
-        .unwrap();
-    let mut read = store.truth(character, 1, Uuid::nil());
-    assert!(
-        tokio::time::timeout(Duration::from_millis(500), &mut read)
-            .await
-            .is_err(),
-        "must wait"
-    );
-    old.commit().await.unwrap();
-    assert_eq!(
-        read.await.unwrap().possessions.items[0].place,
-        Place::Bag(7)
-    );
-    assert!(matches!(
-        store.truth(character, 2, Uuid::nil()).await,
-        Err(StoreError::NotOwner)
-    ));
+    assert_eq!(rows, 2, "as it was given");
 }
 
 /// Changes that do not fit the stored rows are never forced in.
@@ -508,55 +480,4 @@ async fn contradicting_rows_abort_and_the_truth_is_read_again(pool: PgPool) {
     assert_eq!(client.result(1), Some(Err(ItemError::Failed)));
     assert_eq!(client.items[&item].slot, 20);
     world.assert_consistent(&client).await;
-}
-
-/// With a slow database most of the time goes by waiting for a connection.
-/// That must not use up the time for the work itself: operations would be
-/// given up half way, and nearly nothing would get written any more.
-#[sqlx::test(migrations = "../../migrations")]
-async fn waiting_for_a_connection_does_not_use_up_the_time_to_write(pool: PgPool) {
-    let character = create_character(&pool, "Alice", protocol::Vec3::default(), 1).await;
-    let item = give_item(&pool, character, "wolf_pelt", Place::Bag(0)).await;
-    let single = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(1)
-        .connect_with((*pool.connect_options()).clone())
-        .await
-        .unwrap();
-    let store = TestStore::new(&single);
-    let busy = single.acquire().await.unwrap();
-    let mut lock = pool.begin().await.unwrap();
-    sqlx::query("LOCK TABLE item_audit IN SHARE MODE")
-        .execute(&mut *lock)
-        .await
-        .unwrap();
-    let write = store.write(Write {
-        op: Uuid::new_v4(),
-        owners: vec![(character, 1)],
-        items: vec![ItemChange {
-            owner: character,
-            previous_owner: None,
-            change: rules::Change {
-                item,
-                template: common::item("wolf_pelt"),
-                action: rules::Action::Move {
-                    from: Place::Bag(0),
-                    to: Place::Bag(3),
-                    quantity: 1,
-                },
-                reason: rules::Reason::Rearrange,
-            },
-        }],
-        gold: vec![],
-        progress: None,
-    });
-    let slow_database = async {
-        tokio::time::sleep(Duration::from_secs(4)).await;
-        drop(busy);
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        lock.commit().await.unwrap();
-    };
-    let (written, ()) = tokio::join!(write, slow_database);
-    written.unwrap();
-    assert_eq!(item_rows(&pool, character).await[&item].1, Place::Bag(3));
-    assert_audit_clean(&pool).await;
 }

@@ -18,14 +18,14 @@ use std::collections::{HashMap, VecDeque};
 
 use gamedata::areas::AreaGrid;
 use protocol::{
-    ActivityId, EntityId, EntityKind, GameEvent, GameRequest, ItemId, MonsterId, MoveInput,
-    PersonId, SkillId, Vec3, TICK_HZ,
+    ActionError, ActivityId, EntityId, EntityKind, GameEvent, GameRequest, ItemId, MonsterId,
+    MoveInput, PersonId, SkillId, Vec3, TICK_HZ,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::view::{Audience, Broadcast};
-use travel::{DropState, Traveller};
+use travel::Traveller;
 
 /// Beyond the view distance: a player may be some metres inside of the next area before it is
 /// handed over, and what comes into view has to be here before it does.
@@ -141,16 +141,22 @@ pub(super) enum Message {
         xp: u32,
         gold: u32,
     },
-    /// A player wants to pick this up: whoever writes the item has to have the drop.
-    WantDrop {
+    /// A player of the sender wants to pick up a drop of the receiver, who has the keeper give
+    /// it.
+    PickUp {
         drop: EntityId,
+        player: EntityId,
         character: Uuid,
     },
-    NoDrop {
+    Picked {
         drop: EntityId,
     },
-    /// The sender does not have it any more.
-    Drop(DropState),
+    NotPicked {
+        drop: EntityId,
+        player: EntityId,
+        character: Uuid,
+        reason: ActionError,
+    },
     /// The receiver owns this character now, in the database already.
     Handover(Box<Traveller>),
     /// From a client whose gateway did not know yet.
@@ -258,7 +264,7 @@ pub(super) struct Area {
     recent: VecDeque<(u32, Broadcast)>,
     /// Handed over in this tick: to whom, and its hops.
     passed: HashMap<EntityId, (u8, u32)>,
-    /// Drops that were asked for.
+    /// Drops of others that a player has asked for.
     wanted: HashMap<EntityId, Wanted>,
 }
 

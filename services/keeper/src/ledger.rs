@@ -355,7 +355,10 @@ async fn write_items(tx: &mut PgConnection, writes: &[Write]) -> Result<(), Writ
     }
     let mut order: Vec<Uuid> = Vec::new();
     let mut nets: HashMap<Uuid, Net> = HashMap::new();
-    for (write, item) in writes.iter().flat_map(|w| w.items.iter().map(move |i| (w, i))) {
+    for (write, item) in writes
+        .iter()
+        .flat_map(|w| w.items.iter().map(move |i| (w, i)))
+    {
         let change = &item.change;
         let holder = item.previous_owner.unwrap_or(item.owner);
         let quantity = match change.action {
@@ -667,12 +670,11 @@ impl Reader {
 
     async fn read(&self, character: Uuid) -> Result<Option<Stored>, sqlx::Error> {
         let mut connection = self.pool.acquire().await?;
-        let row = sqlx::query(
-            "SELECT name, gold, owner_core, owner_epoch FROM characters WHERE id = $1",
-        )
-        .bind(character)
-        .fetch_optional(&mut *connection)
-        .await?;
+        let row =
+            sqlx::query("SELECT name, gold, owner_core, owner_epoch FROM characters WHERE id = $1")
+                .bind(character)
+                .fetch_optional(&mut *connection)
+                .await?;
         let Some(row) = row else { return Ok(None) };
         let core: Option<String> = row.try_get("owner_core")?;
         let epoch = row.try_get("owner_epoch")?;

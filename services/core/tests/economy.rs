@@ -10,14 +10,14 @@ use common::harness::*;
 use common::stage::{near, DUMMY, MERCHANT, SACK};
 use common::*;
 use core_service::sim::Control;
-use core_service::store::{GoldChange, GoldReason, ItemChange, PgStore, Store, StoreError, Write};
 use gamedata::GameData;
+use keeping::ToKeeper;
 use protocol::{
     EnteredWorld, EntityId, EntityKind, GameEvent, GameRequest, ItemRequest, ItemView, ServerMsg,
     ShopError, ShopRequest, TradeClosed, TradeEvent, TradeRequest, Vec3,
 };
 use rpc::core::DropReason;
-use rules::{Action, Change, Place, Reason};
+use rules::Place;
 use sqlx::PgPool;
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -259,7 +259,8 @@ const FAULTS: [(Fault, bool); 4] = [
     (Fault::None, true),
     (Fault::Fail, false),
     (Fault::LoseAnswer, true),
-    (Fault::LoseWrite, false),
+    // Asked again on the new line.
+    (Fault::LoseWrite, true),
 ];
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -378,21 +379,20 @@ async fn a_merged_drop_is_never_paid_twice(pool: PgPool) {
     let drop = c.loot().unwrap();
     // The gold of the kill is written first.
     world.steps(2, &mut [&mut c]).await;
-    // Written, but the answer is lost and the player leaves: nobody here
-    // knows, and the drop is still on the ground.
+    // Written, but the answer is lost and the player leaves: the core asks again
+    // as soon as it can, and nothing more is written.
     world.store.set(Fault::LoseAnswer);
     world.request(&c, GameRequest::PickUp { drop });
     world.leave_and_join(&mut c).await;
     world.store.set(Fault::None);
     world.steps(2, &mut [&mut c]).await;
     assert_eq!(c.items[&stack].quantity, 3);
-    assert_eq!(c.loot(), Some(drop));
+    assert_eq!(c.loot(), None, "the drop is gone");
     for _ in 0..2 {
         world.request(&c, GameRequest::PickUp { drop });
         world.steps(3, &mut [&mut c]).await;
     }
     assert_eq!(c.items[&stack].quantity, 3, "not once more");
-    assert_eq!(c.loot(), None, "and the drop is gone");
     world.assert_consistent(&[&c]).await;
 }
 
@@ -444,8 +444,10 @@ impl Trading {
     async fn confirm(&mut self) {
         let target = self.b.me;
         self.world.trade(&self.a, TradeRequest::Invite { target });
+        self.steps(1).await;
         let from = self.a.me;
         self.world.trade(&self.b, TradeRequest::Accept { from });
+        self.steps(1).await;
         for (client, items, gold) in [
             (&self.a, vec![self.potions], 30),
             (&self.b, vec![self.sword], 0),
@@ -526,9 +528,15 @@ async fn a_fenced_out_partner_stops_the_trade(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
+    let enter = ToKeeper::Enter {
+        character: t.b.character,
+        epoch: t.b.epoch + 1,
+        fresh: true,
+    };
+    t.world.h.keeper.book.take(&"other".into(), enter);
     t.steps(5).await;
     assert_eq!(t.b.dropped, Some(DropReason::NotOwner));
-    assert_eq!(t.a.closed(), Some(TradeClosed::Failed));
+    assert_eq!(t.a.closed(), Some(TradeClosed::PartnerLeft));
     t.assert_all_or_nothing(false).await;
     t.world.assert_consistent(&[&t.a]).await;
 }
@@ -549,135 +557,6 @@ async fn leaving_during_a_trade_shows_the_truth_afterwards(pool: PgPool) {
     t.world.assert_consistent(&[&t.a, &t.b]).await;
     // Leaving came after the confirmations, so it was being written.
     t.assert_all_or_nothing(true).await;
-}
-
-// ----------------------------------------------------------------- store ---
-
-fn gold(character: Uuid, delta: i64, balance_after: i64, reason: GoldReason) -> GoldChange {
-    GoldChange {
-        character,
-        delta,
-        balance_after,
-        reason,
-        counterparty: None,
-    }
-}
-
-/// What the store refuses, it refuses completely.
-#[sqlx::test(migrations = "../../migrations")]
-async fn the_store_writes_everything_or_nothing(pool: PgPool) {
-    let a = create_character(&pool, "Alice", Vec3::default(), 1).await;
-    let b = create_character(&pool, "Bob", Vec3::default(), 1).await;
-    give_gold(&pool, a, 100).await;
-    let sword = give_item(&pool, a, "iron_sword", Place::Bag(0)).await;
-    let store = PgStore::new(pool.clone(), CORE_ID);
-    let give_sword = |quantity| ItemChange {
-        owner: b,
-        previous_owner: Some(a),
-        change: Change {
-            item: sword,
-            template: item("iron_sword"),
-            action: Action::Move {
-                from: Place::Bag(0),
-                to: Place::Bag(0),
-                quantity,
-            },
-            reason: Reason::Trade,
-        },
-    };
-    let good = Write {
-        op: Uuid::new_v4(),
-        owners: vec![(a, 1), (b, 1)],
-        items: vec![give_sword(1)],
-        gold: vec![
-            GoldChange {
-                counterparty: Some(b),
-                ..gold(a, -40, 60, GoldReason::Trade)
-            },
-            GoldChange {
-                counterparty: Some(a),
-                ..gold(b, 40, 40, GoldReason::Trade)
-            },
-        ],
-        progress: None,
-    };
-    let mut fenced = good.clone();
-    fenced.owners[1].1 = 2;
-    assert!(matches!(
-        store.write(fenced).await,
-        Err(StoreError::NotOwner)
-    ));
-    let mut wrong_quantity = good.clone();
-    wrong_quantity.items = vec![give_sword(2)];
-    let mut wrong_gold = good.clone();
-    wrong_gold.gold[1].balance_after = 41;
-    let mut stranger = good.clone();
-    stranger.gold[1].character = Uuid::new_v4();
-    for write in [wrong_quantity, wrong_gold, stranger] {
-        let result = store.write(write).await;
-        assert!(matches!(result, Err(StoreError::Uncertain(_))));
-    }
-    assert_eq!(gold_of(&pool, a).await, 100);
-    assert!(item_rows(&pool, a).await.contains_key(&sword));
-    assert_audit_clean(&pool).await;
-
-    let truth = store.truth(a, 1, good.op).await.unwrap();
-    assert!(!truth.written && truth.possessions.gold == 100);
-    store.write(good.clone()).await.unwrap();
-    let truth = store.truth(a, 1, good.op).await.unwrap();
-    assert!(truth.written && truth.possessions.gold == 60 && truth.possessions.items.is_empty());
-    let again = store.write(good).await;
-    assert!(matches!(again, Err(StoreError::AlreadyWritten)));
-    assert_audit_clean(&pool).await;
-}
-
-/// Trades of the same characters in both directions at once: the rows are
-/// locked in one order, so they wait for each other but never deadlock.
-#[sqlx::test(migrations = "../../migrations")]
-async fn crossing_writes_do_not_deadlock(pool: PgPool) {
-    let a = create_character(&pool, "Alice", Vec3::default(), 1).await;
-    let b = create_character(&pool, "Bob", Vec3::default(), 1).await;
-    give_gold(&pool, a, 1000).await;
-    give_gold(&pool, b, 1000).await;
-    let store = PgStore::new(pool.clone(), CORE_ID);
-    let pay = |from: Uuid, to: Uuid| Write {
-        op: Uuid::new_v4(),
-        owners: vec![(from, 1), (to, 1)],
-        items: vec![],
-        gold: vec![
-            GoldChange {
-                counterparty: Some(to),
-                ..gold(from, -1, 999, GoldReason::Trade)
-            },
-            GoldChange {
-                counterparty: Some(from),
-                ..gold(to, 1, 1001, GoldReason::Trade)
-            },
-        ],
-        progress: None,
-    };
-    for _ in 0..30 {
-        let (one, other) = tokio::join!(store.write(pay(a, b)), store.write(pay(b, a)));
-        // The second one finds other balances than it expects.
-        let written = [&one, &other].iter().filter(|r| r.is_ok()).count();
-        assert_eq!(written, 1, "{one:?} {other:?}");
-        let back = if one.is_ok() { (b, a) } else { (a, b) };
-        let write = Write {
-            gold: vec![
-                GoldChange {
-                    counterparty: Some(back.1),
-                    ..gold(back.0, -1, 1000, GoldReason::Trade)
-                },
-                GoldChange {
-                    counterparty: Some(back.0),
-                    ..gold(back.1, 1, 1000, GoldReason::Trade)
-                },
-            ],
-            ..pay(back.0, back.1)
-        };
-        store.write(write).await.unwrap();
-    }
-    assert_audit_clean(&pool).await;
 }
 
 // ---------------------------------------------------------------- random ---

@@ -20,7 +20,7 @@ use uuid::Uuid;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-fn core(database_url: &str, address: &str, world_url: &str) -> Command {
+fn core(database_url: &str, address: &str, world_url: &str, keeper_url: &str) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_core"));
     command
         .env("CORE_ID", CORE_ID)
@@ -28,6 +28,7 @@ fn core(database_url: &str, address: &str, world_url: &str) -> Command {
         .env("CORE_GRPC_ADDR", address)
         .env("CORE_ADVERTISE_URL", format!("http://{address}"))
         .env("WORLD_GRPC_URL", world_url)
+        .env("KEEPER_GRPC_URL", keeper_url)
         .env("DATABASE_URL", database_url)
         .env("INTERNAL_SECRET", SECRET)
         .env("MMO_DATA_DIR", real_data_dir())
@@ -113,8 +114,9 @@ async fn the_binary_serves_and_stops_cleanly(pool: PgPool) {
     let address = free.local_addr().unwrap();
     drop(free);
     let database = database_url(&pool).0;
+    let keeper = keeper::of(&pool).await;
     let command = |args: &[&str]| -> Command {
-        let mut command = core(&database, &address.to_string(), &world_url);
+        let mut command = core(&database, &address.to_string(), &world_url, &keeper);
         command.args(args);
         command
     };
@@ -233,8 +235,9 @@ async fn two_core_processes_and_a_real_world(pool: PgPool) {
         .stdout(Stdio::null())
         .spawn()
         .expect("the world binary");
+    let keeper = keeper::of(&pool).await;
     let command = |n: usize| -> Command {
-        let mut command = core(&database, &addresses[n].to_string(), &world_url);
+        let mut command = core(&database, &addresses[n].to_string(), &world_url, &keeper);
         command
             .env("CORE_ID", format!("core-{n}"))
             .env("CORE_MAPS", ["", "town", "meadow"][n]);

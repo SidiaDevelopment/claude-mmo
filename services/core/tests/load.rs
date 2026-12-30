@@ -354,7 +354,7 @@ async fn fight(pool: &PgPool, count: usize, travel: bool) {
     let few = sqlx::postgres::PgPoolOptions::new().max_connections(2);
     let options = (*pool.connect_options()).clone();
     let _ = world.pool.set(few.connect_with(options).await.unwrap());
-    let store = Arc::new(TestStore::around(store));
+    let store = Arc::new(TestStore::around(store, pool));
     let (maps, social) = (["crowd", "haven", "arena"], "http://127.0.0.1:9");
     let core = TestCore::start_as(CORE_ID, &maps, store, timings(), world_url, world, social).await;
     let mut gateway = core.gateway().await;

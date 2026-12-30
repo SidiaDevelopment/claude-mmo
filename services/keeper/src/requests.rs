@@ -38,11 +38,7 @@ fn item_error(error: RuleError) -> Refusal {
 
 impl Draft<'_> {
     /// Does what a core asks. Returns what has to be written for it.
-    pub(crate) fn serve(
-        &mut self,
-        core: &Arc<str>,
-        ask: &Ask,
-    ) -> Result<Option<Write>, Refusal> {
+    pub(crate) fn serve(&mut self, core: &Arc<str>, ask: &Ask) -> Result<Option<Write>, Refusal> {
         let Ask { id, character, .. } = *ask;
         let owner = self.held(character).and_then(|h| h.owner.clone());
         let owner = owner.ok_or(Refusal::NotOwner)?;
@@ -64,9 +60,9 @@ impl Draft<'_> {
             Act::Exchange(exchange) => self.exchange(id, character, owner, exchange),
             Act::Invite { partner } => self.invite(character, *partner).map(|()| None),
             Act::Accept { deal } => self.accept(*deal, character).map(|()| None),
-            Act::Offer { deal, items, gold } => self
-                .offer(*deal, character, items, *gold)
-                .map(|()| None),
+            Act::Offer { deal, items, gold } => {
+                self.offer(*deal, character, items, *gold).map(|()| None)
+            }
             Act::Confirm { deal, version } => self.confirm(id, *deal, character, *version),
         }
     }
@@ -122,7 +118,9 @@ impl Draft<'_> {
     ) -> Result<Option<Write>, Refusal> {
         let inventory = &self.mine(character)?.inventory;
         if let ItemRequest::Use { item } = request {
-            let item = inventory.get(*item).ok_or(Refusal::Item(ItemError::NoSuchItem))?;
+            let item = inventory
+                .get(*item)
+                .ok_or(Refusal::Item(ItemError::NoSuchItem))?;
             let kind = self.data.items.get(item.template).map(|i| i.kind);
             if kind != Some(ItemKind::Consumable) {
                 return Err(Refusal::Item(ItemError::NotUsable));
@@ -220,7 +218,13 @@ impl Draft<'_> {
             })?;
         let price = sale_price(def, self.data.game.economy.sell_ratio);
         let gold = i64::from(price) * i64::from(units);
-        self.change(op, character, owner, plan.changes, (gold, GoldReason::ShopSell))
+        self.change(
+            op,
+            character,
+            owner,
+            plan.changes,
+            (gold, GoldReason::ShopSell),
+        )
     }
 
     fn exchange(

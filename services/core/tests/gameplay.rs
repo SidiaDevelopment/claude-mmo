@@ -223,18 +223,14 @@ async fn a_dead_player_stays_dead_until_respawn(pool: PgPool) {
 async fn a_lost_database_fails_item_requests_cleanly(pool: PgPool) {
     let (url, server) = database_url(&pool);
     let proxy = Proxy::start(server.clone()).await;
-    let store =
-        PgStore::connect_lazy(&url.replace(&server, &proxy.address.to_string()), CORE_ID).unwrap();
+    let url = url.replace(&server, &proxy.address.to_string());
+    let store = PgStore::connect_lazy(&url, CORE_ID).unwrap();
+    let mut store = TestStore::around(store, &pool);
+    store.keeper = Some(keeper::start(url).await);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let world_url = format!("http://{}", listener.local_addr().unwrap());
     let world = start_world(listener).await;
-    let core = TestCore::start_with(
-        Arc::new(TestStore::around(store)),
-        timings(),
-        world_url,
-        world,
-    )
-    .await;
+    let core = TestCore::start_with(Arc::new(store), timings(), world_url, world).await;
     let a = new_character(&pool, "Alice", (0.0, 0.0)).await;
     let sword = give_item(&pool, a, "iron_sword", Place::Bag(0)).await;
     let mut gateway = core.gateway().await;

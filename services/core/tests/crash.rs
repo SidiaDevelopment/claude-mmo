@@ -22,10 +22,13 @@ async fn world() -> (String, std::sync::Arc<WorldLog>) {
     (url, start_world(listener).await)
 }
 
-/// The core dies in the middle of the transaction of a pick-up: the item row
-/// is inserted, the audit row is not.
+/// How long the keeper may need for what a dead core has still asked for.
+const REST: Duration = Duration::from_millis(300);
+
+/// The core dies while the keeper writes a pick-up. That is done all the same,
+/// and once.
 #[sqlx::test(migrations = "../../migrations")]
-async fn dying_in_the_middle_of_a_pick_up_leaves_nothing(pool: PgPool) {
+async fn dying_in_the_middle_of_a_pick_up_does_not_stop_it(pool: PgPool) {
     let (world_url, _world) = world().await;
     let character = create_character(&pool, "Alice", Vec3::default(), 1).await;
     place_on(&pool, character, "arena", -58.0, -60.0).await;
@@ -61,7 +64,7 @@ async fn dying_in_the_middle_of_a_pick_up_leaves_nothing(pool: PgPool) {
     gateway
         .request(character, "Alice", GameRequest::PickUp { drop: drop_id })
         .await;
-    eventually("the core to wait for the lock", async || {
+    eventually("the keeper to wait for the lock", async || {
         let waiting: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM pg_stat_activity
              WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'INSERT INTO item_audit%'",
@@ -77,12 +80,12 @@ async fn dying_in_the_middle_of_a_pick_up_leaves_nothing(pool: PgPool) {
 
     let core = Process::start(&pool, CORE_ID, "arena", &world_url).await;
     let mut gateway = core.enter(&pool, character, "Again").await;
-    assert!(gateway.entered("Again").await.items.is_empty());
+    assert_eq!(gateway.entered("Again").await.items.len(), 1);
     let audited: i64 = sqlx::query_scalar("SELECT count(*) FROM item_audit")
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert!(audited == 0 && item_rows(&pool, character).await.is_empty());
+    assert!(audited == 1 && item_rows(&pool, character).await.len() == 1);
     assert_audit_clean(&pool).await;
 }
 
@@ -134,11 +137,7 @@ async fn dying_at_any_moment_keeps_items_consistent(pool: PgPool) {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
         core.kill();
-        // Like `enter`, wait until the transactions of the dead core ended.
-        sqlx::query("SELECT 1 FROM characters FOR UPDATE")
-            .execute(&pool)
-            .await
-            .unwrap();
+        tokio::time::sleep(REST).await;
         let mut rows: Vec<Uuid> = item_rows(&pool, character).await.into_keys().collect();
         rows.sort();
         assert_eq!(rows, items, "nothing lost, nothing new");
@@ -254,10 +253,10 @@ async fn traders(pool: &PgPool) -> [Uuid; 2] {
     characters
 }
 
-/// Waits until the core is stopped by the lock in the middle of a
+/// Waits until the keeper is stopped by the lock in the middle of a
 /// transaction.
 async fn stuck(pool: &PgPool) {
-    eventually("the core to wait for the lock", async || {
+    eventually("the keeper to wait for the lock", async || {
         let waiting: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM pg_stat_activity
              WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'INSERT INTO gold_audit%'",
@@ -270,9 +269,10 @@ async fn stuck(pool: &PgPool) {
     .await;
 }
 
-/// The items are moved and the first balance is changed, the rest is not.
+/// The core dies while the keeper has written only a part: everything is done,
+/// not a half.
 #[sqlx::test(migrations = "../../migrations")]
-async fn dying_in_the_middle_of_a_trade_or_purchase_changes_nothing(pool: PgPool) {
+async fn dying_in_the_middle_of_a_trade_or_purchase_does_not_halve_it(pool: PgPool) {
     let (world_url, _world) = world().await;
     let characters = traders(&pool).await;
     let sword = give_item(&pool, characters[1], "iron_sword", Place::Bag(0)).await;
@@ -298,13 +298,16 @@ async fn dying_in_the_middle_of_a_trade_or_purchase_changes_nothing(pool: PgPool
         stuck(&pool).await;
         market.core.kill();
         lock.commit().await.unwrap();
-        // Enters again, which waits for the dead transaction to end.
+        // Enters again, behind what the keeper is still doing.
         let market = Market::open(&pool, &world_url, characters).await;
-        for character in characters {
-            assert_eq!(gold_of(&pool, character).await, 100);
-        }
-        assert!(item_rows(&pool, characters[0]).await.is_empty());
-        assert_eq!(item_rows(&pool, characters[1]).await.len(), 1);
+        // The trade first, and then also the purchase of three for 30.
+        let first = if purchase { 30 } else { 60 };
+        assert_eq!(gold_of(&pool, characters[0]).await, first);
+        assert_eq!(gold_of(&pool, characters[1]).await, 140);
+        let items = item_rows(&pool, characters[0]).await;
+        assert!(items.contains_key(&sword));
+        assert_eq!(items.len(), 1 + usize::from(purchase));
+        assert!(item_rows(&pool, characters[1]).await.is_empty());
         assert_audit_clean(&pool).await;
         drop(market);
     }
@@ -339,10 +342,7 @@ async fn dying_at_any_moment_of_a_trade_is_all_or_nothing(pool: PgPool) {
         };
         let _ = tokio::time::timeout(life, trading).await;
         market.core.kill();
-        sqlx::query("SELECT 1 FROM characters FOR UPDATE")
-            .execute(&pool)
-            .await
-            .unwrap();
+        tokio::time::sleep(REST).await;
         let gold = [
             gold_of(&pool, characters[0]).await,
             gold_of(&pool, characters[1]).await,

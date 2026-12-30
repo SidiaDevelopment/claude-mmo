@@ -24,6 +24,7 @@ impl Process {
         let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = free.local_addr().unwrap();
         drop(free);
+        let keeper = super::keeper::of(pool).await;
         let child = Command::new(env!("CARGO_BIN_EXE_core"))
             .env("CORE_ID", id)
             .env("CORE_MAPS", maps)
@@ -31,6 +32,7 @@ impl Process {
             .env("CORE_ADVERTISE_URL", format!("http://{address}"))
             .env("WORLD_GRPC_URL", world_url)
             .env("SOCIAL_GRPC_URL", "http://127.0.0.1:9")
+            .env("KEEPER_GRPC_URL", keeper)
             .env("DATABASE_URL", database_url(pool).0)
             .env("INTERNAL_SECRET", SECRET)
             .env("MMO_DATA_DIR", data_dir())

@@ -315,7 +315,7 @@ impl MapState {
                 item: drop.template,
                 owner: drop.owner,
             };
-            return Some((drop.hop, shape));
+            return Some((0, shape));
         }
         if let Some(fixture) = self.fixtures.get(&id) {
             return Some((0, Shape::Fixed(fixture.kind.clone())));

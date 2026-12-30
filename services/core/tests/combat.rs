@@ -8,6 +8,7 @@ use common::{data_dir, input, item, Event};
 use core_service::persistence::Job;
 use core_service::sim::Control;
 use gamedata::GameData;
+use keeping::{Act, ToKeeper};
 use protocol::{
     ActionError, ActionKind, EnteredWorld, EntityId, EntityKind, GameEvent, GameRequest, ItemError,
     ItemId, ItemRequest, ServerMsg, Vec3,
@@ -388,10 +389,11 @@ fn pick_up_only_after_the_commit_and_only_once() {
         reason: ActionError::Busy,
     };
     assert_eq!(events, [busy], "nothing else before the commit");
-    let Ok(Job::Write { write, .. }) = &a.h.jobs.try_recv() else {
-        panic!("no write")
-    };
-    assert_eq!(write.items.len(), 1);
+    let asked = a.h.asked();
+    assert!(
+        matches!(&asked[..], [ToKeeper::Ask(ask)] if matches!(ask.act, Act::Loot { .. })),
+        "{asked:?}"
+    );
     assert_eq!(a.h.sim.inventory(c).unwrap().items().count(), 0);
 }
 
@@ -455,24 +457,17 @@ fn a_failed_pick_up_gives_the_drop_back() {
     let dummy = monster(&a.run(1), "a");
     let (drop, ..) = hunt(&mut a, c, "a", dummy)[0];
     a.h.game(c, "a", GameRequest::PickUp { drop });
-    let Ok(Job::Write {
-        stays,
-        write,
-        drop: picked,
-    }) = a.h.jobs.try_recv()
-    else {
-        panic!("no write")
-    };
-    // The database is slow: a drop being picked up does not expire.
-    assert!(!game_events(&a.run(150), "a").contains(&GameEvent::Despawn { id: drop }));
-    let failed = core_service::persistence::JobResult::Written {
-        stays,
-        op: write.op,
-        drop: picked,
-        result: Err(core_service::store::StoreError::Unavailable("down".into())),
-    };
-    a.h.sim
-        .handle_control(core_service::sim::Control::Job(failed), a.h.now);
+    let asked = a.h.asked();
+    // The keeper is slow: a drop being picked up does not expire.
+    (0..150).for_each(|_| a.h.tick());
+    let events = game_events(&a.h.events(1), "a");
+    assert!(!events.contains(&GameEvent::Despawn { id: drop }));
+    let again = a.h.asked();
+    assert!(
+        again.iter().all(|ask| *ask == asked[0]),
+        "always the same: {again:?}"
+    );
+    a.h.keep_with(asked, true);
     let busy = GameEvent::ActionRejected {
         action: ActionKind::PickUp,
         reason: ActionError::Busy,
@@ -808,11 +803,9 @@ fn item_requests_are_serialized_and_bounded() {
     // One is being written, eight wait, the rest is refused at once.
     let busy: Vec<_> = (10..=20).map(|r| (r, Err(ItemError::Busy))).collect();
     assert_eq!(results(a.h.events(1)), busy);
-    let first = a.h.jobs.try_recv().unwrap();
-    assert!(a.h.jobs.try_recv().is_err(), "one at a time");
-    let result = a.h.db.execute(first);
-    a.h.sim
-        .handle_control(core_service::sim::Control::Job(result), a.h.now);
+    let first = a.h.asked();
+    assert_eq!(first.len(), 1, "one at a time");
+    a.h.keep(first);
     assert_eq!(results(a.h.events(1)), [(1, Ok(()))]);
     let rest: Vec<_> = (2..=9).map(|r| (r, Ok(()))).collect();
     assert_eq!(results(a.run(1)), rest);

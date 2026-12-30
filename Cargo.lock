@@ -975,6 +975,8 @@ dependencies = [
  "fastrand",
  "gamedata",
  "ids",
+ "keeper-service",
+ "keeping",
  "memory-stats",
  "proptest",
  "protocol",

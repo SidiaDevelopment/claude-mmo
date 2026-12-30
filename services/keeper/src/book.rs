@@ -20,7 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gamedata::GameData;
 use keeping::{
-    template_rules, Change, EnterError, FromKeeper, ItemState, Refusal, Standing, ToKeeper,
+    template_rules, Act, Change, EnterError, FromKeeper, ItemState, Refusal, Standing, ToKeeper,
     TradeNews, LAYOUT, MAX_GOLD,
 };
 use protocol::TradeClosed;
@@ -165,6 +165,18 @@ pub struct Book {
 fn micros() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.map_or(0, |d| u64::try_from(d.as_micros()).unwrap_or(u64::MAX))
+}
+
+/// Whether the same request gets this answer whenever it is repeated. If a core
+/// goes on asking until something works, or may ask for the same later (a drop
+/// that did not fit into the bag), a refusal is not the last word.
+fn is_final(act: &Act, result: Result<(), Refusal>) -> bool {
+    match (result, act) {
+        (Ok(()), _) => true,
+        (Err(Refusal::Stale | Refusal::NotOwner), _) | (_, Act::Loot { .. }) => false,
+        (Err(Refusal::Failed), Act::Earn { .. } | Act::Exchange(_)) => false,
+        _ => true,
+    }
 }
 
 fn owned_by(owner: Option<&Owner>, core: &str, epoch: i64) -> bool {
@@ -397,8 +409,7 @@ impl Book {
         let (Origin::Core(core), Some(ToKeeper::Ask(ask))) = (&said.from, &said.message) else {
             return;
         };
-        // Otherwise it may work when it is asked again.
-        if result.is_ok() {
+        if is_final(&ask.act, result) {
             self.answers.new.insert(ask.id, result);
         }
         self.counts.refused += u64::from(result.is_err());
@@ -671,13 +682,7 @@ impl Draft<'_> {
                         (Err(refusal), None)
                     }
                 };
-                // Of the latter two the core asks again.
-                if ask.withdrawn
-                    || !matches!(
-                        result,
-                        Err(Refusal::Stale | Refusal::NotOwner | Refusal::Failed)
-                    )
-                {
+                if is_final(&ask.act, result) {
                     self.made.answers.insert(ask.id, result);
                 }
                 // What the asking core has to know of its own character goes along with the

@@ -194,12 +194,10 @@ fn pending_operations_finish_before_the_save() {
     }
     step_in(&mut s, a);
     for slot in [5, 6] {
-        let Ok(job @ Job::Write { .. }) = s.h.jobs.try_recv() else {
-            panic!("no write")
-        };
+        let asked = s.h.asked();
+        assert_eq!(asked.len(), 1);
         assert!(s.h.jobs.try_recv().is_err() && s.h.transfers.is_empty());
-        let result = s.h.db.execute(job);
-        s.h.sim.handle_control(Control::Job(result), s.h.now);
+        s.h.keep(asked);
         let place =
             s.h.sim
                 .inventory(a.character)
@@ -212,7 +210,7 @@ fn pending_operations_finish_before_the_save() {
     assert!(matches!(s.h.jobs.try_recv(), Ok(Job::Save { .. })));
 }
 
-/// The database does not answer: after 10 seconds the player goes on.
+/// The keeper does not answer: after 10 seconds the player goes on.
 #[test]
 fn a_transfer_is_given_up_when_operations_hang() {
     let mut s = Stage::new();
@@ -220,22 +218,28 @@ fn a_transfer_is_given_up_when_operations_hang() {
     let op = ItemRequest::MoveInBag { item, to_slot: 5 };
     s.request(a, GameRequest::Item { req: 1, op });
     step_in(&mut s, a);
-    let job = s.h.jobs.try_recv().unwrap();
-    s.run(198);
+    let asked = s.h.asked();
+    (0..198).for_each(|_| s.h.tick());
+    let failed = GameEvent::ItemResult {
+        req: 1,
+        result: Err(ItemError::Failed),
+    };
+    assert!(game_events(&s.h.events(1), "a").contains(&failed));
     let heal = GameRequest::UseSkill {
         skill: skill("mend"),
         target: None,
     };
-    assert_eq!(s.ask(a, heal.clone()).len(), 1, "still refused");
-    s.run(3);
-    assert_eq!(s.ask(a, heal), [], "free again");
-    let result = s.h.db.execute(job);
-    s.h.sim.handle_control(Control::Job(result), s.h.now);
-    let answer = GameEvent::ItemResult {
-        req: 1,
-        result: Ok(()),
-    };
-    assert!(game_events(&s.h.events(1), "a").contains(&answer));
+    s.request(a, heal.clone());
+    let refused = game_events(&s.h.events(1), "a");
+    assert_eq!(refused.len(), 1, "still refused");
+    (0..3).for_each(|_| s.h.tick());
+    s.h.events(1);
+    s.request(a, heal);
+    assert_eq!(game_events(&s.h.events(1), "a"), [], "free again");
+    // It was done all the same.
+    s.h.keep(asked);
+    let place = s.h.sim.inventory(a.character).unwrap().get(item);
+    assert_eq!(place.unwrap().place, Place::Bag(5));
 }
 
 #[test]

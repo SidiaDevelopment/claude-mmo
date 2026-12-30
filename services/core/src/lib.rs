@@ -14,6 +14,7 @@
 //!   map: the shared clock, the handing over of characters, and [`border`], the
 //!   line to the cores of the other areas. [`border_link`] is that line over
 //!   gRPC.
+//! * [`keeper`] is the line to the service that has and writes all items and gold.
 //! * [`social`] learns from the social service who is in a party.
 //! * [`reload`] reads changed stories while the core runs, for development.
 //! * [`service`] starts and stops all of it.
@@ -23,6 +24,7 @@ pub mod border;
 pub mod border_link;
 pub mod config;
 pub mod grpc;
+pub mod keeper;
 pub mod persistence;
 pub mod reload;
 pub mod service;

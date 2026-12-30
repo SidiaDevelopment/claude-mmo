@@ -26,7 +26,7 @@ use crate::sim::{runner, Control, Outputs, Sim};
 use crate::stats::Stats;
 use crate::store::Store;
 use crate::world::PeerWatch;
-use crate::{persistence, reload, social, world};
+use crate::{keeper, persistence, reload, social, world};
 
 /// Messages from all links waiting for the next tick. When it is full the
 /// link tasks wait, which slows the gateways down.
@@ -53,12 +53,14 @@ pub async fn run(
     let stats = Arc::new(Stats::new(&config.core_id));
     let world = world::connect(&config.world_url, &config.secret)?;
     let social = social::connect(&config.social_url, &config.secret)?;
+    let keeper = keeper::connect(&config.keeper_url, &config.secret)?;
 
     let (control, control_receiver) = mpsc::unbounded_channel();
     let (link_commands, link_receiver) = mpsc::channel(LINK_COMMANDS);
     let (jobs, job_receiver) = mpsc::unbounded_channel();
     let (releases, release_receiver) = mpsc::unbounded_channel();
     let (transfers, transfer_receiver) = mpsc::unbounded_channel();
+    let (to_keeper, keeper_receiver) = mpsc::unbounded_channel();
 
     let boot_id = Uuid::new_v4().to_string();
     let mut shutdown = std::pin::pin!(shutdown);
@@ -113,6 +115,7 @@ pub async fn run(
             jobs,
             releases,
             transfers,
+            keeper: to_keeper,
         },
     )?;
     tokio::spawn(persistence::run(
@@ -120,6 +123,13 @@ pub async fn run(
         control.clone(),
         store,
         stats.clone(),
+    ));
+    // Ends with the simulation, after its last messages are out.
+    let keeper_line = tokio::spawn(keeper::keep_line(
+        keeper,
+        config.core_id.clone(),
+        keeper_receiver,
+        control.clone(),
     ));
     tokio::spawn(world::transfer_characters(
         world.clone(),
@@ -222,6 +232,12 @@ pub async fn run(
         .is_err()
     {
         tracing::warn!("world was not told about all released characters");
+    }
+    if tokio::time::timeout(CLOSE_LIMIT, keeper_line)
+        .await
+        .is_err()
+    {
+        tracing::warn!("the line to the keeper does not end");
     }
     heartbeat.abort();
     party_watch.abort();

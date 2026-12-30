@@ -18,7 +18,6 @@ use protocol::{LogoutCancel, MapId, TradeClosed};
 use rpc::core::DropReason;
 use uuid::Uuid;
 
-use super::belongings::Check;
 use super::fixtures::PortalEntry;
 use super::outbox::Session;
 use super::{Phase, Sim};
@@ -41,6 +40,37 @@ enum Step {
     Calling,
     /// World has not answered; the database is asked who the owner is.
     Checking(Check),
+}
+
+/// Repeated reading of something in the database.
+#[derive(Debug)]
+pub(super) struct Check {
+    pub due: Instant,
+    pub in_flight: bool,
+    pub failures: u32,
+}
+
+impl Check {
+    pub fn new(now: Instant) -> Self {
+        Self {
+            due: now,
+            in_flight: false,
+            failures: 0,
+        }
+    }
+
+    /// Whether it is time to read (again). If so, it counts as started.
+    pub fn start(&mut self, now: Instant) -> bool {
+        let start = !self.in_flight && now >= self.due;
+        self.in_flight |= start;
+        start
+    }
+
+    pub fn failed(&mut self, now: Instant) {
+        self.due = now + super::retry_delay(self.failures);
+        self.in_flight = false;
+        self.failures = self.failures.saturating_add(1);
+    }
 }
 
 /// The client of a character that was admitted again, by the same core, before

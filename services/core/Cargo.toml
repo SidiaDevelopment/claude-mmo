@@ -23,6 +23,7 @@ rpc.workspace = true
 protocol.workspace = true
 gamedata.workspace = true
 ids.workspace = true
+keeping.workspace = true
 rules.workspace = true
 story.workspace = true
 collision.workspace = true
@@ -44,5 +45,7 @@ memory-stats = "1.2"
 
 [dev-dependencies]
 proptest.workspace = true
+# The rules of items and gold are the keeper's.
+keeper-service = { path = "../keeper" }
 # Transfers are tested against the real world service.
 world-service = { path = "../world" }

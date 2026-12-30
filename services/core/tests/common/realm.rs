@@ -1,6 +1,6 @@
 //! Several cores, each with an area of one map, in one process: on the line in memory, with a
-//! fake database that refuses whoever does not own a character, a fake world service and a fake
-//! gateway whose clients check everything they are told.
+//! fake database that refuses whoever does not own a character, the real book of the keeper, a
+//! fake world service and a fake gateway whose clients check everything they are told.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -16,6 +16,8 @@ use core_service::store::StoreError;
 use core_service::world::{Release, TransferCall};
 use gamedata::areas::AreaGrid;
 use gamedata::{GameData, MapDef, Spawner};
+use keeper_service::write::Owner;
+use keeping::{FromKeeper, ToKeeper};
 use protocol::{
     EntityId, EntityKind, GameEvent, GameRequest, MapId, MoveInput, MoveUpdate, ServerMsg, Vec3,
 };
@@ -25,6 +27,7 @@ use tonic::Status;
 use uuid::Uuid;
 
 use super::harness::FakeDb;
+use super::keeper::FakeKeeper;
 
 const LINK: u64 = 1;
 /// Metres per tick of the test data.
@@ -164,6 +167,7 @@ impl HandOverPort for WorldService {
 pub struct Node {
     pub sim: Sim,
     jobs: mpsc::UnboundedReceiver<Job>,
+    asks: mpsc::UnboundedReceiver<ToKeeper>,
     _releases: mpsc::UnboundedReceiver<Release>,
     _transfers: mpsc::UnboundedReceiver<TransferCall>,
     link: mpsc::Receiver<Result<CoreToGateway, Status>>,
@@ -213,7 +217,14 @@ pub struct Realm {
     /// Ticks that the database takes.
     pub job_delay: u32,
     jobs: Vec<(u32, u8, Job)>,
-    /// Writes that were refused because the core was not the owner.
+    pub keeper: FakeKeeper,
+    /// Ticks that a message to or from the keeper takes.
+    pub keeper_delay: u32,
+    /// Nobody can reach it.
+    keeper_is_down: bool,
+    to_keeper: VecDeque<(u32, u8, ToKeeper)>,
+    from_keeper: VecDeque<(u32, u8, FromKeeper)>,
+    /// Saves that were refused because the core was not the owner.
     pub refused: u32,
     /// Ticks until the gateway goes to the next core after it has been told.
     pub gateway_delay: u32,
@@ -236,6 +247,11 @@ impl Realm {
         let all: HashSet<u8> = (0..grid.count()).collect();
         shared.lock().unwrap().down = all.iter().copied().filter(|a| !areas.contains(a)).collect();
         let mut realm = Self {
+            keeper: FakeKeeper::new(&data),
+            keeper_delay: 0,
+            keeper_is_down: false,
+            to_keeper: VecDeque::new(),
+            from_keeper: VecDeque::new(),
             data,
             grid,
             nodes: (0..grid.count()).map(|_| None).collect(),
@@ -281,6 +297,42 @@ impl Realm {
         self.nodes[usize::from(area)] = None;
         self.shared.lock().unwrap().down.insert(area);
         self.jobs.retain(|(_, of, _)| *of != area);
+        // What it has said may still arrive.
+        let lost = fastrand::usize(..=self.to_keeper.len());
+        let mut n = 0;
+        self.to_keeper.retain(|(_, of, _)| {
+            n += 1;
+            *of != area || n <= lost
+        });
+        self.from_keeper.retain(|(_, of, _)| *of != area);
+    }
+
+    /// The keeper dies, or cannot be reached: what is on its way to it and from it
+    /// is lost.
+    pub fn stop_keeper(&mut self) {
+        self.keeper_is_down = true;
+        self.to_keeper.clear();
+        self.from_keeper.clear();
+    }
+
+    /// Another keeper starts, that knows only what is written.
+    pub fn start_keeper(&mut self) {
+        self.keeper.restart(self.db.written.iter().copied());
+        self.reach_keeper();
+    }
+
+    /// There are new lines to the keeper.
+    pub fn reach_keeper(&mut self) {
+        self.keeper_is_down = false;
+        for node in self.nodes.iter_mut().flatten() {
+            while node.asks.try_recv().is_ok() {}
+            node.sim.handle_control(Control::KeeperBack, self.now);
+        }
+    }
+
+    /// The core of an area was gone for so long that the keeper has given it up.
+    pub fn forget_core(&mut self, area: u8) {
+        self.keeper.book.lost(&core_name(area));
     }
 
     pub fn node(&mut self, area: u8) -> &mut Node {
@@ -316,11 +368,13 @@ impl Realm {
         };
         self.node(area).sim.handle_control(admit, now);
         self.collect_jobs();
-        for _ in 0..=self.job_delay {
+        let begun = self.tick;
+        for _ in 0..=self.job_delay.max(2 * self.keeper_delay) {
             self.answer_jobs();
+            self.serve_keeper();
             self.tick += 1;
         }
-        self.tick -= self.job_delay + 1;
+        self.tick = begun;
         answer.try_recv().unwrap().unwrap();
         let session = format!("s{}", self.clients.len());
         let attach = FromLink::Attach {
@@ -422,6 +476,7 @@ impl Realm {
         }
         self.collect_jobs();
         self.answer_jobs();
+        self.serve_keeper();
         self.read_links();
         self.check_places();
     }
@@ -484,17 +539,6 @@ impl Realm {
             let owners = self.shared.lock().unwrap().owners.clone();
             let owns = |character: &Uuid, epoch: i64| owners[character] == (area, epoch);
             let result = match job {
-                Job::Write { stays, write, drop }
-                    if !write.owners.iter().all(|(c, epoch)| owns(c, *epoch)) =>
-                {
-                    self.refused += 1;
-                    JobResult::Written {
-                        stays,
-                        op: write.op,
-                        drop,
-                        result: Err(StoreError::NotOwner),
-                    }
-                }
                 Job::Save { stay, save } if !owns(&save.character, save.epoch) => {
                     self.refused += 1;
                     let result = Err(StoreError::NotOwner);
@@ -509,6 +553,45 @@ impl Realm {
             let now = self.now;
             if let Some(node) = &mut self.nodes[usize::from(area)] {
                 node.sim.handle_control(Control::Job(result), now);
+            }
+        }
+    }
+
+    /// Brings the keeper what it is told, and the cores what it says.
+    fn serve_keeper(&mut self) {
+        let tick = self.tick;
+        for (area, node) in (0u8..).zip(&mut self.nodes) {
+            let Some(node) = node else { continue };
+            while let Ok(message) = node.asks.try_recv() {
+                if !self.keeper_is_down {
+                    let due = tick + self.keeper_delay;
+                    self.to_keeper.push_back((due, area, message));
+                }
+            }
+        }
+        if self.keeper_is_down {
+            return;
+        }
+        for (character, (area, epoch)) in &self.shared.lock().unwrap().owners {
+            let core = core_name(*area);
+            let owner = Owner {
+                core,
+                epoch: *epoch,
+            };
+            self.db.owners.insert(*character, owner);
+        }
+        let mut said = Vec::new();
+        while let Some((_, area, message)) = self.to_keeper.pop_front_if(|(at, ..)| *at <= tick) {
+            said.push((core_name(area), message));
+        }
+        for (core, reply) in self.keeper.serve(&mut self.db, said, self.now, false) {
+            let area = core.parse().unwrap();
+            let due = tick + self.keeper_delay;
+            self.from_keeper.push_back((due, area, reply));
+        }
+        while let Some((_, area, reply)) = self.from_keeper.pop_front_if(|(at, ..)| *at <= tick) {
+            if let Some(node) = &mut self.nodes[usize::from(area)] {
+                node.sim.handle_control(Control::Keeper(reply), self.now);
             }
         }
     }
@@ -639,6 +722,10 @@ impl Client {
     }
 }
 
+fn core_name(area: u8) -> Arc<str> {
+    area.to_string().into()
+}
+
 fn open_link(node: &mut Node, now: Instant) {
     let (sender, receiver) = mpsc::channel(256 * 1024);
     let (open, closed) = oneshot::channel();
@@ -661,10 +748,12 @@ fn node(
     let (jobs_out, jobs) = mpsc::unbounded_channel();
     let (releases_out, releases) = mpsc::unbounded_channel();
     let (transfers_out, transfers) = mpsc::unbounded_channel();
+    let (keeper_out, asks) = mpsc::unbounded_channel();
     let outputs = Outputs {
         jobs: jobs_out,
         releases: releases_out,
         transfers: transfers_out,
+        keeper: keeper_out,
     };
     let border = Line {
         area,
@@ -693,6 +782,7 @@ fn node(
     Node {
         sim,
         jobs,
+        asks,
         _releases: releases,
         _transfers: transfers,
         link: mpsc::channel(1).1,

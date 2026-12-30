@@ -30,6 +30,7 @@ use super::fixtures::{Fixture, PortalEntry};
 use super::grid::{Grid, GridEntry};
 use super::hints::Hints;
 use super::input::InputQueue;
+use super::keeper::{Grant, KeeperLine};
 use super::loot::Drop;
 use super::monsters::{Monster, Respawn, Spawner};
 use super::offers::Offer;
@@ -39,7 +40,7 @@ use super::story_state::StoryState;
 use super::talk::Conversation;
 use super::timers::{Arrival, Timers};
 use super::townsfolk::Townsfolk;
-use super::trade::{Deal, OfferVersions};
+use super::trade::{DealCopy, Ended};
 use super::view::{Broadcast, SETTLE_TICKS};
 use crate::area::OwnerView;
 use crate::social::Parties;
@@ -116,8 +117,10 @@ pub struct Player {
     pub session: Option<Session>,
     pub(super) input: InputQueue,
     pub(super) fighter: Fighter,
-    /// The invitation or open trade it is part of.
-    pub(super) deal: Option<u64>,
+    /// At which this core owns it.
+    pub(super) epoch: i64,
+    pub(super) deal: Option<DealCopy>,
+    pub(super) ended: Option<Ended>,
     /// On the way to another map: out of the game, though still here.
     pub(super) frozen: bool,
     /// The tick at which a requested logout takes effect.
@@ -206,9 +209,9 @@ pub struct MapState {
     pub(super) fixtures: HashMap<EntityId, Fixture>,
     pub(super) townsfolk: Townsfolk,
     pub(super) blasts: Vec<Blast>,
-    pub(super) deals: HashMap<u64, Deal>,
-    pub(super) last_deal: u64,
-    pub(super) versions: OfferVersions,
+    pub(super) keeper: KeeperLine,
+    /// Drops that the keeper was asked to give to somebody, by the id of the item.
+    pub(super) grants: HashMap<Uuid, Grant>,
     pub(super) spawners: Vec<Spawner>,
     pub(super) respawns: Vec<Respawn>,
     pub(super) paths: PathFinder,
@@ -247,7 +250,7 @@ impl MapState {
     pub(super) fn new(
         def: MapDef,
         data: Arc<GameData>,
-        versions: OfferVersions,
+        keeper: KeeperLine,
         world_time_at_tick_zero: f64,
         area: Option<Area>,
         tick: u32,
@@ -279,9 +282,8 @@ impl MapState {
             fixtures: HashMap::new(),
             townsfolk,
             blasts: Vec::new(),
-            deals: HashMap::new(),
-            last_deal: 0,
-            versions,
+            keeper,
+            grants: HashMap::new(),
             spawners,
             respawns: Vec::new(),
             paths: PathFinder::default(),
@@ -341,7 +343,7 @@ impl MapState {
         self.check_escorts();
         self.check_times();
         self.offer_quests(parties);
-        self.retry_exchanges();
+        self.remind_keeper();
         self.check_portals();
         self.share_broadcasts();
         self.update_clients();
@@ -396,7 +398,12 @@ impl MapState {
     }
 
     /// Puts a character on the map. Others see it from the next tick on.
-    pub fn insert_player(&mut self, character: Character, arrival: Arrival) -> EntityId {
+    pub(super) fn insert_player(
+        &mut self,
+        character: Character,
+        epoch: i64,
+        arrival: Arrival,
+    ) -> EntityId {
         let id = self.new_entity_id();
         self.show(id, character.position, character.yaw, true);
         let (fighter, input) = arrival.timers(self.tick, &self.data);
@@ -407,7 +414,9 @@ impl MapState {
                 session: None,
                 input,
                 fighter,
+                epoch,
                 deal: None,
+                ended: None,
                 frozen: false,
                 logout: None,
                 talk: None,
@@ -436,9 +445,6 @@ impl MapState {
         self.grid.remove(id, player.character.position);
         let character = &mut player.character;
         character.stories.uncertain = character.belongings.exchange_in_flight();
-        for drop in player.character.belongings.abandon() {
-            self.free_drop(drop);
-        }
         Some(Departed {
             character: player.character,
             session: player.session,
@@ -470,11 +476,8 @@ impl MapState {
         // Its client does not know of a countdown.
         player.logout = None;
         // Requests of an earlier session have nobody left to answer.
-        let freed = player.character.belongings.start_session();
+        player.character.belongings.start_session();
         player.session = Some(session);
-        for drop in freed {
-            self.free_drop(drop);
-        }
         let Some(player) = self.players.get(&id) else {
             return;
         };

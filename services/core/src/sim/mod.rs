@@ -24,6 +24,7 @@ mod fixtures;
 pub mod grid;
 mod hints;
 pub mod input;
+mod keeper;
 mod logout;
 mod loot;
 pub mod map;
@@ -53,6 +54,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use gamedata::areas::AreaGrid;
 use gamedata::GameData;
+use keeping::{Act, Ask, EnterError, FromKeeper, Progress, Standing, ToKeeper};
 use protocol::{EntityId, GameRequest, MapId, MoveInput};
 use rpc::core::DropReason;
 use tokio::sync::{mpsc, oneshot};
@@ -62,16 +64,16 @@ use crate::area::{unix_ms, AreaStart};
 use crate::config::Timings;
 use crate::persistence::{Job, JobResult, StayId};
 use crate::social::{Parties, PartyChange};
-use crate::store::{CharacterSave, LastSave, Progress, StoreError, StoredCharacter};
+use crate::store::{CharacterSave, LastSave, StoreError, StoredCharacter};
 use crate::world::{Release, TransferCall, TransferOutcome};
 use belongings::Belongings;
 use border::crossing::{Crossing, Early, Gone};
 use border::{Area, Said};
+use keeper::KeeperLine;
 use map::{Character, MapState};
 use outbox::{Link, LinkId, LinkSender, Session};
 use story_state::StoryState;
 use timers::{Arrival, Timers};
-use trade::OfferVersions;
 use transfer::{Handover, Transfer};
 
 /// Requests from world, database results and the stop signal. Few, so their
@@ -95,6 +97,9 @@ pub enum Control {
         outcome: TransferOutcome,
     },
     Parties(PartyChange),
+    /// The line to the keeper is there, or there again.
+    KeeperBack,
+    Keeper(FromKeeper),
     /// The same data with other stories.
     Stories(Arc<GameData>),
     Shutdown,
@@ -174,10 +179,19 @@ pub struct Outputs {
     pub jobs: mpsc::UnboundedSender<Job>,
     pub releases: mpsc::UnboundedSender<Release>,
     pub transfers: mpsc::UnboundedSender<TransferCall>,
+    /// See [`keeping`]. What is sent while there is no line is lost; that is made
+    /// up for after [`Control::KeeperBack`].
+    pub keeper: mpsc::UnboundedSender<ToKeeper>,
 }
 
 const RETRY_FIRST: Duration = Duration::from_millis(500);
 const RETRY_LONGEST: Duration = Duration::from_secs(5);
+/// How long a character that leaves waits for the keeper to write what it has
+/// earned, and how often the keeper is asked.
+const DEBT_LIMIT: Duration = Duration::from_secs(8);
+const DEBT_REPEAT: Duration = Duration::from_secs(1);
+/// How long a character may take to be loaded.
+const LOAD_LIMIT: Duration = Duration::from_secs(9);
 
 /// How long to wait after so many failures of the same thing before.
 fn retry_delay(failures: u32) -> Duration {
@@ -212,8 +226,8 @@ struct Departed {
 }
 
 enum Phase {
-    /// Waiting for the database.
-    Loading { replies: Vec<AdmitReply> },
+    /// Waiting for the database, and for the keeper.
+    Loading(Box<Loading>),
     /// Loaded, not on the map until a gateway attaches.
     Waiting {
         character: Box<Character>,
@@ -236,6 +250,14 @@ enum Phase {
     Leaving(Leaving),
 }
 
+#[derive(Default)]
+struct Loading {
+    replies: Vec<AdmitReply>,
+    since: Option<Instant>,
+    stored: Option<Result<StoredCharacter, StoreError>>,
+    standing: Option<Result<Standing, EnterError>>,
+}
+
 struct Leaving {
     save: CharacterSave,
     /// Whether the save in flight is the final one (and not a periodic one
@@ -244,6 +266,13 @@ struct Leaving {
     evictions: Vec<oneshot::Sender<bool>>,
     /// Told `Dropped` with this reason once the save is done.
     farewell: Option<(Session, DropReason)>,
+    is_saved: bool,
+    /// Gold it has earned that the keeper has not written yet. Until then it stays,
+    /// but not for ever.
+    owed: Vec<Ask>,
+    since: Instant,
+    /// When the keeper was asked for it last.
+    asked: Instant,
 }
 
 pub struct Sim {
@@ -312,7 +341,6 @@ impl Sim {
         let tick = start.area.map_or(0, |_| start.tick_at(unix_ms()));
         anyhow::ensure!(!map_ids.is_empty(), "CORE_MAPS names no map");
         let data = Arc::new(data.clone());
-        let versions = OfferVersions::default();
         let maps = map_ids
             .iter()
             .map(|id| {
@@ -330,7 +358,7 @@ impl Sim {
                 MapState::new(
                     def.clone(),
                     data.clone(),
-                    versions.clone(),
+                    KeeperLine(outputs.keeper.clone()),
                     world_time,
                     area.transpose()?,
                     tick,
@@ -387,18 +415,11 @@ impl Sim {
             Control::Evict { character, reply } => self.evict(character, reply, now),
             Control::Job(JobResult::Loaded { stay, result }) => self.loaded(stay, result, now),
             Control::Job(JobResult::Saved { stay, result }) => self.saved(stay, result, now),
-            Control::Job(JobResult::Written {
-                stays,
-                op,
-                drop,
-                result,
-            }) => self.written(stays, op, drop, result, now),
-            Control::Job(JobResult::Truth { stay, op, result }) => {
-                self.truth_read(stay, op, result, now)
-            }
             Control::Job(JobResult::Owns { stay, result }) => self.owner_read(stay, result, now),
             Control::Transferred { stay, outcome } => self.transferred(stay, outcome, now),
             Control::Parties(change) => change.apply(&mut self.parties),
+            Control::KeeperBack => self.keeper_is_back(),
+            Control::Keeper(message) => self.heed_keeper(message, now),
             Control::Stories(data) => self.new_stories = Some(data),
             Control::Shutdown => self.shut_down(now),
         }
@@ -472,7 +493,6 @@ impl Sim {
         self.close_broken_links(now);
         self.expire(now);
         self.start_due_saves(now);
-        self.start_checks(now);
         self.check_owners(now);
         self.check_crossings(now);
         self.fill_border();
@@ -486,19 +506,6 @@ impl Sim {
             Phase::Active { map, entity, .. } => Some((map, entity)),
             _ => None,
         }
-    }
-
-    /// The current stay of a character, and the epoch it is owned at.
-    fn stay_id(&self, character: Uuid) -> Option<(StayId, i64)> {
-        let stay = self.stays.get(&character)?;
-        let instance = stay.instance;
-        Some((
-            StayId {
-                character,
-                instance,
-            },
-            stay.epoch,
-        ))
     }
 
     fn is_current(&self, stay: StayId) -> bool {
@@ -521,7 +528,7 @@ impl Sim {
             if epoch == stay.epoch {
                 // World repeats a request whose answer it did not get.
                 match &mut stay.phase {
-                    Phase::Loading { replies } => replies.push(reply),
+                    Phase::Loading(loading) => loading.replies.push(reply),
                     Phase::Waiting { map, .. } | Phase::Active { map, .. } => {
                         let _ = reply.send(Ok(self.maps[*map].id));
                     }
@@ -556,9 +563,11 @@ impl Sim {
                 instance,
                 epoch,
                 saving,
-                phase: Phase::Loading {
+                phase: Phase::Loading(Box::new(Loading {
                     replies: vec![reply],
-                },
+                    since: Some(now),
+                    ..Loading::default()
+                })),
             },
         );
         let stay = StayId {
@@ -566,6 +575,15 @@ impl Sim {
             instance,
         };
         self.submit(Job::Load { stay, epoch });
+        self.tell_keeper(ToKeeper::Enter {
+            character,
+            epoch,
+            fresh: true,
+        });
+    }
+
+    fn tell_keeper(&self, message: ToKeeper) {
+        KeeperLine(self.outputs.keeper.clone()).say(message);
     }
 
     fn loaded(&mut self, id: StayId, result: Result<StoredCharacter, StoreError>, now: Instant) {
@@ -573,20 +591,71 @@ impl Sim {
         if !self.is_current(id) {
             return;
         }
-        let outcome = result
-            .map_err(|e| match e {
-                StoreError::NotFound => AdmitError::NotFound,
-                StoreError::NotOwner => AdmitError::NotOwner,
-                error => AdmitError::LoadFailed(error.to_string()),
-            })
-            .and_then(|stored| self.restore(character, stored));
+        if let Some(Phase::Loading(loading)) = self.stays.get_mut(&character).map(|s| &mut s.phase)
+        {
+            loading.stored = Some(result);
+        }
+        self.loaded_all(character, now);
+    }
+
+    /// Goes on once both the database and the keeper have answered, or one of them
+    /// has said that it is not possible.
+    fn loaded_all(&mut self, character: Uuid, now: Instant) {
+        let Some(Phase::Loading(loading)) = self.stays.get_mut(&character).map(|s| &mut s.phase)
+        else {
+            return;
+        };
+        let failed = |why: String| Err(AdmitError::LoadFailed(why));
+        let stored = match loading.stored.take() {
+            None => None,
+            Some(Ok(stored)) => Some(stored),
+            Some(Err(StoreError::NotFound)) => {
+                return self.admitted(character, Err(AdmitError::NotFound), now)
+            }
+            Some(Err(StoreError::NotOwner)) => {
+                return self.admitted(character, Err(AdmitError::NotOwner), now)
+            }
+            Some(Err(error)) => return self.admitted(character, failed(error.to_string()), now),
+        };
+        let standing = match loading.standing.take() {
+            None => None,
+            Some(Ok(standing)) => Some(standing),
+            Some(Err(EnterError::NotFound)) => {
+                return self.admitted(character, Err(AdmitError::NotFound), now)
+            }
+            Some(Err(EnterError::NotOwner)) => {
+                return self.admitted(character, Err(AdmitError::NotOwner), now)
+            }
+            Some(Err(error)) => {
+                let why = format!("its belongings: {error:?}");
+                return self.admitted(character, failed(why), now);
+            }
+        };
+        match (stored, standing) {
+            (Some(stored), Some(standing)) => {
+                let restored = self.restore(character, stored, standing);
+                self.admitted(character, restored, now);
+            }
+            (stored, standing) => {
+                loading.stored = stored.map(Ok);
+                loading.standing = standing.map(Ok);
+            }
+        }
+    }
+
+    fn admitted(
+        &mut self,
+        character: Uuid,
+        outcome: Result<(usize, Character, LastSave), AdmitError>,
+        now: Instant,
+    ) {
         let Some(stay) = self.stays.get_mut(&character) else {
             return;
         };
-        let Phase::Loading { replies } = &mut stay.phase else {
+        let Phase::Loading(loading) = &mut stay.phase else {
             return;
         };
-        let replies = std::mem::take(replies);
+        let replies = std::mem::take(&mut loading.replies);
         match outcome {
             Ok((map, restored, last_save)) => {
                 let map_id = self.maps[map].id;
@@ -604,8 +673,10 @@ impl Sim {
                 tracing::info!(%character, epoch = stay.epoch, %map, "character admitted");
             }
             Err(error) => {
-                tracing::warn!(%character, epoch = stay.epoch, %error, "character not admitted");
+                let epoch = stay.epoch;
+                tracing::warn!(%character, epoch, %error, "character not admitted");
                 self.stays.remove(&character);
+                self.tell_keeper(ToKeeper::Leave { character, epoch });
                 let mut error = Some(error);
                 for reply in replies {
                     // Repeated requests are rare; the first gets the details.
@@ -620,14 +691,15 @@ impl Sim {
         &self,
         id: Uuid,
         stored: StoredCharacter,
+        standing: Standing,
     ) -> Result<(usize, Character, LastSave), AdmitError> {
         let map = self.maps.iter().position(|m| m.id == stored.map);
         let map = map.ok_or_else(|| {
             AdmitError::MapNotHosted(self.data.maps.label(stored.map).into_owned())
         })?;
         // Never play with items that are not certain: refuse instead.
-        let belongings = Belongings::new(stored.possessions)
-            .map_err(|e| AdmitError::LoadFailed(e.to_string()))?;
+        let belongings =
+            Belongings::new(standing).map_err(|e| AdmitError::LoadFailed(e.to_string()))?;
         let xp = u64::try_from(stored.xp).unwrap_or(0);
         let mut character = Character::new(id, stored.name, xp, belongings, &self.data);
         character.stories =
@@ -685,12 +757,8 @@ impl Sim {
         };
         let (map, entity) = match &mut stay.phase {
             Phase::Waiting { .. } => {
-                let taken = std::mem::replace(
-                    &mut stay.phase,
-                    Phase::Loading {
-                        replies: Vec::new(),
-                    },
-                );
+                let placeholder = Phase::Loading(Box::default());
+                let taken = std::mem::replace(&mut stay.phase, placeholder);
                 let Phase::Waiting {
                     character: waiting,
                     map,
@@ -702,7 +770,7 @@ impl Sim {
                 };
                 let waited = now.saturating_duration_since(loaded);
                 let arrival = self.arrival(character, last_save, waited);
-                let entity = self.maps[map].insert_player(*waiting, arrival);
+                let entity = self.maps[map].insert_player(*waiting, epoch, arrival);
                 let Some(stay) = self.stays.get_mut(&character) else {
                     return;
                 };
@@ -728,7 +796,7 @@ impl Sim {
                 (*leaves_at, *expected) = (None, None);
                 (*map, *entity)
             }
-            Phase::Loading { .. } | Phase::Leaving(_) => return refuse(),
+            Phase::Loading(_) | Phase::Leaving(_) => return refuse(),
         };
         let state = &mut self.maps[map];
         if let Some(previous) = state.player_mut(entity).and_then(|p| p.session.take()) {
@@ -779,7 +847,7 @@ impl Sim {
                 let _ = reply.send(false);
                 return;
             }
-            Some(Phase::Loading { .. }) => {
+            Some(Phase::Loading(_)) => {
                 self.discard(character, DropReason::Evicted);
                 let _ = reply.send(false);
                 return;
@@ -800,13 +868,29 @@ impl Sim {
     fn leave(&mut self, character: Uuid, now: Instant) -> Option<Session> {
         let last_save = self.stays.get(&character)?.saving.last;
         let stay = self.stays.get_mut(&character)?;
+        let mut owed = Vec::new();
         let (save, session) = match &mut stay.phase {
             Phase::Waiting { character, map, .. } => (
-                snapshot(character, stay.epoch, self.maps[*map].id, &self.data),
+                full_snapshot(character, stay.epoch, self.maps[*map].id, &self.data),
                 None,
             ),
             Phase::Active { map, entity, .. } => {
                 let mut departed = self.maps[*map].remove_player(*entity)?;
+                // It has earned that, and nobody else knows.
+                let belongings = &mut departed.character.belongings;
+                let running = belongings.running.take().map(|running| running.ask);
+                owed.extend(running.filter(|ask| matches!(ask.act, Act::Earn { .. })));
+                for gold in belongings.take_earned() {
+                    let ask = Ask {
+                        id: Uuid::new_v4(),
+                        character,
+                        epoch: stay.epoch,
+                        act: Act::Earn { gold },
+                        withdrawn: false,
+                    };
+                    KeeperLine(self.outputs.keeper.clone()).say(ToKeeper::Ask(ask.clone()));
+                    owed.push(ask);
+                }
                 let left = departed.timers.left;
                 self.departed.insert(
                     character,
@@ -817,7 +901,7 @@ impl Sim {
                     },
                 );
                 (
-                    snapshot(
+                    full_snapshot(
                         &mut departed.character,
                         stay.epoch,
                         self.maps[*map].id,
@@ -826,13 +910,17 @@ impl Sim {
                     departed.session,
                 )
             }
-            Phase::Loading { .. } | Phase::Leaving(_) => return None,
+            Phase::Loading(_) | Phase::Leaving(_) => return None,
         };
         stay.phase = Phase::Leaving(Leaving {
             save,
             submitted: false,
             evictions: Vec::new(),
             farewell: None,
+            is_saved: false,
+            owed,
+            since: now,
+            asked: now,
         });
         stay.saving.due = now;
         self.start_save(character);
@@ -850,9 +938,11 @@ impl Sim {
     /// attached.
     fn forget(&mut self, character: Uuid) -> Option<Session> {
         let stay = self.stays.remove(&character)?;
+        let epoch = stay.epoch;
+        self.tell_keeper(ToKeeper::Leave { character, epoch });
         match stay.phase {
-            Phase::Loading { replies } => {
-                for reply in replies {
+            Phase::Loading(loading) => {
+                for reply in loading.replies {
                     let _ = reply.send(Err(AdmitError::Superseded));
                 }
             }
@@ -882,6 +972,21 @@ impl Sim {
     /// Handles everything that ends by itself after a while.
     fn expire(&mut self, now: Instant) {
         self.expire_transfers(now);
+        self.collect_debts(now);
+        let late = |stay: &Stay| {
+            matches!(&stay.phase, Phase::Loading(loading)
+                if loading.since.is_some_and(|since| now >= since + LOAD_LIMIT))
+        };
+        let late: Vec<Uuid> = self
+            .stays
+            .iter()
+            .filter(|(_, stay)| late(stay))
+            .map(|(id, _)| *id)
+            .collect();
+        for character in late {
+            let error = AdmitError::LoadFailed("the keeper does not answer".into());
+            self.admitted(character, Err(error), now);
+        }
         let expired: Vec<Uuid> = self
             .stays
             .iter()
@@ -979,7 +1084,10 @@ impl Sim {
                         transfer: None,
                         crossing: None,
                         ..
-                    } | Phase::Leaving(_)
+                    } | Phase::Leaving(Leaving {
+                        is_saved: false,
+                        ..
+                    })
                 );
                 saveable && !s.saving.in_flight && now >= s.saving.due
             })
@@ -1007,17 +1115,25 @@ impl Sim {
                     return false;
                 };
                 // A state from before the exchange would be the newer one: the
-                // exchange could not be written any more.
+                // exchange could not be written any more. So only the rest is saved,
+                // with a number that is older than any.
                 if player.character.belongings.exchange_in_flight().is_some() {
-                    return false;
+                    let progress = Progress {
+                        rev: -1,
+                        level: player.character.level(),
+                        xp: player.character.xp(),
+                        stories: None,
+                    };
+                    snapshot(&player.character, stay.epoch, map, progress)
+                } else {
+                    full_snapshot(&mut player.character, stay.epoch, map, &self.data)
                 }
-                snapshot(&mut player.character, stay.epoch, map, &self.data)
             }
             Phase::Leaving(leaving) => {
                 leaving.submitted = true;
                 leaving.save.clone()
             }
-            Phase::Loading { .. } | Phase::Waiting { .. } => return false,
+            Phase::Loading(_) | Phase::Waiting { .. } => return false,
         };
         stay.saving.in_flight = true;
         let stay = StayId {
@@ -1042,12 +1158,13 @@ impl Sim {
                 stay.saving.failures = 0;
                 stay.saving.due = now + self.timings.save_interval;
                 stay.saving.last = Some(save);
-                match &stay.phase {
+                match &mut stay.phase {
                     Phase::Leaving(leaving) if leaving.submitted => {
+                        leaving.is_saved = true;
                         if let Some(departed) = self.departed.get_mut(&character) {
                             departed.last_save = Some(save);
                         }
-                        self.left(character);
+                        self.left_if_paid(character);
                     }
                     // That was a periodic save from before it left.
                     Phase::Leaving(_) => {
@@ -1066,6 +1183,54 @@ impl Sim {
                 tracing::warn!(%character, %error, attempt = stay.saving.failures, "save failed; trying again");
                 self.saved_for_transfer(character, false);
             }
+        }
+    }
+
+    /// The keeper has written gold that a character on its way out has earned, or
+    /// never will.
+    fn paid(&mut self, character: Uuid, id: Uuid, result: Result<(), keeping::Refusal>) {
+        let stay = self.stays.get_mut(&character);
+        let Some(Phase::Leaving(leaving)) = stay.map(|s| &mut s.phase) else {
+            return;
+        };
+        if result == Err(keeping::Refusal::Failed) {
+            return;
+        }
+        leaving.owed.retain(|ask| ask.id != id);
+        self.left_if_paid(character);
+    }
+
+    fn left_if_paid(&mut self, character: Uuid) {
+        let phase = self.stays.get(&character).map(|s| &s.phase);
+        if matches!(phase, Some(Phase::Leaving(l)) if l.is_saved && l.owed.is_empty()) {
+            self.left(character);
+        }
+    }
+
+    /// Asks again for gold that is still owed, and gives up in the end.
+    fn collect_debts(&mut self, now: Instant) {
+        let keeper = KeeperLine(self.outputs.keeper.clone());
+        let mut given_up = Vec::new();
+        for (character, stay) in &mut self.stays {
+            let Phase::Leaving(leaving) = &mut stay.phase else {
+                continue;
+            };
+            if leaving.owed.is_empty() {
+                continue;
+            }
+            if now >= leaving.since + DEBT_LIMIT {
+                tracing::error!(%character, asks = ?leaving.owed, "earned gold could not be written");
+                leaving.owed.clear();
+                given_up.push(*character);
+            } else if now >= leaving.asked + DEBT_REPEAT {
+                leaving.asked = now;
+                for ask in &leaving.owed {
+                    keeper.say(ToKeeper::Ask(ask.clone()));
+                }
+            }
+        }
+        for character in given_up {
+            self.left_if_paid(character);
         }
     }
 
@@ -1110,8 +1275,8 @@ impl Sim {
             let Some(stay) = self.stays.get_mut(&character) else {
                 continue;
             };
-            if let Phase::Loading { replies } = &mut stay.phase {
-                for reply in std::mem::take(replies) {
+            if let Phase::Loading(loading) = &mut stay.phase {
+                for reply in std::mem::take(&mut loading.replies) {
                     let _ = reply.send(Err(AdmitError::ShuttingDown));
                 }
                 self.stays.remove(&character);
@@ -1138,7 +1303,12 @@ impl Sim {
     }
 }
 
-fn snapshot(character: &mut Character, epoch: i64, map: MapId, data: &GameData) -> CharacterSave {
+fn full_snapshot(
+    character: &mut Character,
+    epoch: i64,
+    map: MapId,
+    data: &GameData,
+) -> CharacterSave {
     let (level, xp) = (character.level(), character.xp());
     let progress = Progress {
         rev: character.stories.next_rev(),
@@ -1146,6 +1316,10 @@ fn snapshot(character: &mut Character, epoch: i64, map: MapId, data: &GameData) 
         xp,
         stories: character.stories.take_for_save(&data.stories),
     };
+    snapshot(character, epoch, map, progress)
+}
+
+fn snapshot(character: &Character, epoch: i64, map: MapId, progress: Progress) -> CharacterSave {
     CharacterSave {
         character: character.id,
         epoch,

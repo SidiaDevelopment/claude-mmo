@@ -1,5 +1,6 @@
-//! Loot drops. A drop is a claim that exists only in memory; it becomes an
-//! item when the transaction of a pick-up commits.
+//! Loot drops. A drop is a claim that exists only in the memory of the core that
+//! it was dropped at, and stays there; it becomes an item when the keeper has
+//! written that, whichever core the player belongs to.
 
 use collision::distance;
 use protocol::{ActionError, EntityId, ItemId, Vec3};
@@ -7,7 +8,6 @@ use uuid::Uuid;
 
 use super::map::{ticks, MapState};
 use super::monsters::Monster;
-use crate::persistence::PickedDrop;
 
 /// How far from the dead monster its drops land, in metres.
 const SCATTER: f32 = 0.8;
@@ -23,8 +23,6 @@ pub(super) struct Drop {
     pub expires: u32,
     /// Someone is picking it up. It does not expire meanwhile.
     pub reserved: bool,
-    /// How often it was given to another core.
-    pub hop: u32,
 }
 
 impl MapState {
@@ -48,74 +46,59 @@ impl MapState {
                 position,
                 expires: self.tick.saturating_add(lifetime),
                 reserved: false,
-                hop: 0,
             };
             self.drops.insert(id, drop);
         }
     }
 
-    /// Checks a pick-up and reserves the drop for it.
-    pub fn reserve_drop(
-        &mut self,
-        player: EntityId,
-        entity: EntityId,
-    ) -> Result<PickedDrop, ActionError> {
+    /// Lets a player pick up a drop of this core.
+    pub(super) fn pick_up(&mut self, id: EntityId, drop: EntityId) -> Result<(), ActionError> {
         let player = self
-            .players
-            .get(&player)
+            .player(id)
             .filter(|p| p.is_active())
             .ok_or(ActionError::WrongState)?;
+        let found = self.drops.get(&drop).filter(|_| player.sees(drop));
+        let position = found.ok_or(ActionError::InvalidTarget)?.position;
+        let character = player.character.id;
         let range = self.data.game.world.loot_pickup_range;
-        let visible = player.sees(entity);
-        let drop = self
-            .drops
-            .get_mut(&entity)
-            .filter(|_| visible)
-            .ok_or(ActionError::InvalidTarget)?;
-        if drop.owner != player.character.id {
+        let is_near = distance(player.character.position, position) <= range;
+        self.reserve_drop(drop, character, is_near)?;
+        self.grant(drop, id, None);
+        Ok(())
+    }
+
+    /// Nobody else can have it until it is [taken](Self::take_drop) or
+    /// [free](Self::free_drop) again.
+    pub(super) fn reserve_drop(
+        &mut self,
+        id: EntityId,
+        character: Uuid,
+        is_near: bool,
+    ) -> Result<(), ActionError> {
+        let drop = self.drops.get_mut(&id).ok_or(ActionError::InvalidTarget)?;
+        if drop.owner != character {
             return Err(ActionError::NotYours);
         }
-        if distance(player.character.position, drop.position) > range {
+        if !is_near {
             return Err(ActionError::OutOfRange);
         }
         if drop.reserved {
             return Err(ActionError::Busy);
         }
         drop.reserved = true;
-        Ok(PickedDrop {
-            map: 0,
-            entity,
-            drop_id: drop.drop_id,
-        })
+        Ok(())
     }
 
     /// Makes a reserved drop available again.
-    pub fn free_drop(&mut self, picked: PickedDrop) {
-        if let Some(drop) = self
-            .drops
-            .get_mut(&picked.entity)
-            .filter(|d| d.drop_id == picked.drop_id)
-        {
+    pub(super) fn free_drop(&mut self, id: EntityId) {
+        if let Some(drop) = self.drops.get_mut(&id) {
             drop.reserved = false;
         }
     }
 
     /// Removes a drop that has become an item.
-    pub fn take_drop(&mut self, picked: PickedDrop) {
-        if self
-            .drops
-            .get(&picked.entity)
-            .is_some_and(|d| d.drop_id == picked.drop_id)
-        {
-            self.remove_drop(picked.entity);
-        }
-    }
-
-    pub fn drop_template(&self, picked: PickedDrop) -> Option<ItemId> {
-        self.drops
-            .get(&picked.entity)
-            .filter(|d| d.drop_id == picked.drop_id)
-            .map(|d| d.template)
+    pub(super) fn take_drop(&mut self, id: EntityId) {
+        self.remove_drop(id);
     }
 
     pub(super) fn expire_drops(&mut self) {

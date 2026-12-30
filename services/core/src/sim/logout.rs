@@ -73,8 +73,6 @@ impl MapState {
         player.fighter.target = None;
         player.input.clear_pending();
         // What is being written goes on; nobody wants the rest any more.
-        for drop in player.character.belongings.start_session() {
-            self.free_drop(drop);
-        }
+        player.character.belongings.start_session();
     }
 }

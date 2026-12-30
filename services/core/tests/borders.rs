@@ -486,6 +486,7 @@ fn a_core_that_dies_on_the_way_loses_nothing_that_is_stored() {
         .owners
         .insert(character, (1, 2));
     realm.kill(0);
+    realm.forget_core(0);
     realm.clients.clear();
     realm.run(5);
     // World sends it to where it is stored; the new epoch shuts everybody else out.
