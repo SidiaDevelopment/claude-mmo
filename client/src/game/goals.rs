@@ -4,7 +4,7 @@
 
 use std::collections::{HashSet, VecDeque};
 
-use gamedata::{MapDef, Shape, Stay};
+use gamedata::{MapDef, People, Shape, Stay};
 use protocol::{ItemId, MapId, MonsterId, PersonId, QuestPhase, StoryId};
 use story::{NodeId, Place, Target, Who};
 use worldclock::weather::Schedule;
@@ -152,6 +152,14 @@ impl World {
         None
     }
 
+    /// The people of all maps, those of this one first: the large map has copies of the
+    /// others, with the same numbers at other places.
+    fn people_near_first(&self) -> impl Iterator<Item = &People> {
+        let here = self.data.people.get(self.map.id);
+        let others = self.data.people.iter().filter(|p| p.id != self.map.id);
+        here.into_iter().chain(others)
+    }
+
     /// Where these monsters are.
     fn hunting_grounds(&self, wanted: impl Fn(MonsterId) -> bool) -> Vec<(MapId, Where)> {
         let maps = self.data.maps.iter().map(|map| {
@@ -178,7 +186,7 @@ impl World {
                 let areas = vec![area.shape.clone()];
                 (map.id, Where::Areas(areas))
             }),
-            Place::Spot(id) => self.data.people.iter().find_map(|people| {
+            Place::Spot(id) => self.people_near_first().find_map(|people| {
                 let spot = people.spots.get(id)?;
                 Some((people.id, Where::Point(spot.step)))
             }),
@@ -199,7 +207,8 @@ impl World {
         let (name, map, at) = match who {
             Who::Npc(id) => {
                 let name = &self.data.npcs.get(id)?.name;
-                let mut maps = self.data.maps.iter();
+                let others = self.data.maps.iter().filter(|map| map.id != self.map.id);
+                let mut maps = std::iter::once(&self.map).chain(others);
                 let (map, at) = maps.find_map(|map| {
                     let placed = map.npc.iter().find(|npc| npc.npc == id)?;
                     Some((map.id, placed.position))
@@ -217,7 +226,7 @@ impl World {
 
     /// Where the day has somebody at this hour, or the rain. They may still be on the way.
     fn by_their_day(&self, id: PersonId) -> Option<(&str, MapId, [f32; 2])> {
-        let mut maps = self.data.people.iter();
+        let mut maps = self.people_near_first();
         let (people, person) = maps.find_map(|p| Some((p, p.persons.get(id)?)))?;
         let mut stay = None;
         let mut hour = 12.0;

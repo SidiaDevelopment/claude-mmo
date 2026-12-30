@@ -315,3 +315,15 @@ still shine: `wait 7` before a picture or a `measure`, or choose it before `ente
 
 With frames of 150 ms no times of the graphics card arrive within the 3 seconds. Print the
 clock in each frame instead and take the mean of the differences.
+
+## Another `Surroundings` while somebody looks
+
+The ambient light of a new place takes some 10 ms of the graphics card if it is all done in one
+frame. If there is one already, the engine now works the new one out beside it over some 20
+frames and then swaps them; behind a loading screen (`prepare_unseen`) it is still done at once.
+
+## A thread that asks "is it there yet" about something else than what is drawn
+
+Pieces are built around the camera, and the camera stands some 10 m beside the character. The
+loading screen asked for the character's place with the same distances, a few pieces were one
+level too coarse for ever, and it ran into its limit of 30 s. Leave some room between the two.

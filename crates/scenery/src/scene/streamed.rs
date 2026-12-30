@@ -1380,7 +1380,12 @@ mod tests {
         let to = (from.0 + 1, from.1);
         let after = source(&map, Some(&before));
         let differ = |at: &At| before.digests.get(at) != after.digests.get(at);
-        let all: HashSet<At> = before.digests.keys().chain(after.digests.keys()).copied().collect();
+        let all: HashSet<At> = before
+            .digests
+            .keys()
+            .chain(after.digests.keys())
+            .copied()
+            .collect();
         let differ: HashSet<At> = all.into_iter().filter(differ).collect();
         assert_eq!(differ, HashSet::from([from, to]));
     }
@@ -1400,6 +1405,9 @@ mod tests {
         assert_eq!(trees(at), trees(at));
         assert_ne!(trees(at), trees((at.0 - 1, at.1)));
         let middle = (Vec2::from(map.min) + Vec2::from(map.max)) * 0.5;
-        assert!(trees(piece_at(middle)).is_empty(), "nothing by rules on the map");
+        assert!(
+            trees(piece_at(middle)).is_empty(),
+            "nothing by rules on the map"
+        );
     }
 }

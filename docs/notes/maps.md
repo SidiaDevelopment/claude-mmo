@@ -19,12 +19,11 @@ takes the first match of `data.people` or `data.maps` finds the old town instead
 **Cause:** the distance to a line was measured to its points only.
 **Fix:** measure to the pieces between them (`tools/worldgen/src/ground.rs`).
 
-### Trees and flowers, but no grass, outside the town of `world`
+### A test over all maps never ends
 
-**Cause:** grass fades out 42 m outside `look.settled`, the outline of the town
-(`crates/scenery/src/turf.rs`). The sounds of the town need that outline.
-**Fix:** let turf count from the edge of the map on large maps. Do not do that
-without streamed grass: 2.4 km2 of it do not fit into memory.
+Built as a whole, `world` takes minutes (planning its plants alone 135 s): nothing in there was
+made for 1.5 km. `scenery::testing::data()` therefore has only the small maps. Whoever loops
+over `data.maps` elsewhere leaves out those for which `scenery::is_large` is true, or names one.
 
 ### maptool says that people cannot be reached after the spawn was moved
 
@@ -48,3 +47,17 @@ needs its lift corrected (`tools/worldgen/src/town.rs`), or it floats or sinks.
 ### The sea is always at +z
 
 A map can only have its coast on that edge.
+
+### How a large map is drawn
+
+In pieces of 40 m around the camera, built by threads: read the head of
+`crates/scenery/src/scene/streamed.rs`. `RUST_LOG=scenery=debug` lists every piece with its
+time, and each new window of light; together with `MMO_FRAMES=9` one sees which frame was slow
+beside which piece. Scripts wait for all pieces before each picture; with
+`MMO_LOADING=background` they stream as for players, and only so may one measure.
+
+### Fly along a large map and measure
+
+`pose` lines, `fly`, and right after it `measure NAME SECONDS`: the flight goes on while it is
+measured. Take the heights for the poses from the height picture, or the camera ends up in a
+hill. `eye` looks from anywhere, but only the pieces around it are there.
