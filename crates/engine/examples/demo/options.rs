@@ -481,6 +481,7 @@ fn shadow_quality(value: &str) -> Result<ShadowQuality, String> {
             first: number("--shadows", first)?,
             distance: number("--shadows", distance)?,
             reuse: true,
+            still: false,
         },
         _ => return Err(format!("unknown shadow quality {value}")),
     })

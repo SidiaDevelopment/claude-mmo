@@ -224,7 +224,7 @@ pub use inspect::{
     ModelReport, LEAST_SIZE, MOST_SIZE, MOST_TEXTURE_SIDE, MOST_TRIANGLES, TEXTURE_BLOCK,
 };
 pub use lighting::{AmbientOcclusion, Atmosphere, Effects, Light, SurfaceDetail};
-pub use lights::{Cone, Flicker, LocalLight, LocalLightStats, LocalLighting, PointLight};
+pub use lights::{Cone, Flicker, LocalLight, LocalLightStats, LocalLighting, PointLight, Still};
 pub use material::{
     Detail, Displacement, HeightMap, Layer, Material, NormalMap, TextureData, TexturedPart,
 };

@@ -3,7 +3,7 @@
 use ids::MapId;
 use std::sync::{Mutex, PoisonError};
 
-use engine::{Color, Context, LocalLight, MeshData, PointLight, Vec3};
+use engine::{Color, Context, LocalLight, MeshData, PointLight, Still, Vec3};
 
 /// Brightness of the glass, which is multiplied with the engine's strength of
 /// glowing surfaces if that is on: unlit, by day in the eternal noon, and at
@@ -109,12 +109,16 @@ impl Lamps {
             let light = PointLight::lantern(lantern.place);
             PointLight {
                 color: LIGHT,
+                still: Some(Still {
+                    group: usize::from(lantern.fire),
+                    full: light.intensity * lantern.strength,
+                }),
                 intensity: light.intensity * lantern.brightness(lit, daylight),
                 ..light
             }
         };
         match &mut *shining {
-            Some(now) if now.map == map && (now.lit > 0.0) == (lit > 0.0) => {
+            Some(now) if now.map == map => {
                 let changed = (now.lit - lit).abs().max((now.daylight - daylight).abs());
                 if changed > STEP || (changed > 0.0 && [0.0, 1.0].contains(&lit)) {
                     (now.lit, now.daylight) = (lit, daylight);
@@ -124,8 +128,9 @@ impl Lamps {
                 }
             }
             other => {
-                // By day only the fires.
-                let lights = lanterns.iter().filter(|l| l.fire || lit > 0.0);
+                // Also by day, when lanterns are off: the engine may work out ahead what
+                // they will light.
+                let lights = lanterns.iter();
                 *other = Some(Shining {
                     map,
                     lights: lights

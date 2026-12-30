@@ -103,6 +103,7 @@ impl Context {
                 weather: Weather::default(),
                 lids: Vec::new(),
                 contacts: Default::default(),
+                unseen: false,
                 fresh_clouds: false,
             },
             egui,
@@ -653,6 +654,18 @@ impl Context {
     /// [`set_lighting`]: Self::set_lighting
     pub fn set_surroundings(&mut self, surroundings: Option<&Surroundings>) {
         self.scene.surroundings = surroundings.cloned();
+    }
+
+    /// This frame is behind a loading screen: what is worked out once for a scene may take
+    /// longer in it. Draw the scene as well, or nothing is known of it.
+    pub fn prepare_unseen(&mut self) {
+        self.scene.unseen = true;
+    }
+
+    /// Whether the light of all that stands still was finished with the previous frame;
+    /// see [`ShadowQuality::still`]. Always without that.
+    pub fn is_still_light_finished(&self) -> bool {
+        self.renderer.is_still_light_finished()
     }
 
     /// How well ambient light follows the [`Surroundings`]. Stays in effect until

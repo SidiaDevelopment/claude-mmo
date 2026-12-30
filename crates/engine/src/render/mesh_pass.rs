@@ -2,13 +2,16 @@ use std::collections::HashSet;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
+use wgpu::util::DeviceExt;
 
+use super::baked::{self, Baked};
 use super::batch::{Call, Frustum, Instance, LevelView};
 use super::effect_pass::EffectPass;
 use super::gpu_timer::{GpuTimer, Pass};
 use super::grass::{wind_settings, GrassPass};
 use super::lights::{lights_in_view, GpuShadow, LightBuffers, ALL_SHADOWS};
 use super::local_shadow::{Before, Kind, LocalShadows, SideDraw};
+use super::mesh::Mesh;
 use super::occlusion::Occlusion;
 use super::particle_pass::ParticlePass;
 use super::plume_pass::PlumePass;
@@ -26,6 +29,10 @@ use crate::lights::MOST_LIGHT_SHADOWS;
 use crate::mesh_data::Vertex;
 use crate::shadow_quality::MOST_CASCADES;
 use crate::{AmbientOcclusion, Color, Light, LocalLightStats, ShadowQuality, SurfaceDetail};
+
+/// Metres around the camera's target in which who moves throws a shadow of the sun, while
+/// everything else is in a map of its own.
+const MOVING_RADIUS: f32 = 24.0;
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -61,6 +68,7 @@ struct Globals {
     shadow: [f32; 4],
     cascades: ShadowSettings,
     surroundings: Settings,
+    baked: baked::Settings,
 }
 
 pub(super) const VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
@@ -133,6 +141,8 @@ pub(super) struct MeshPass {
     occlusion: Occlusion,
     pub surroundings: SurroundingsPass,
     /// Shadow map, ambient occlusion, surroundings and local lights.
+    /// What is worked out once for a place.
+    baked: Baked,
     arriving_layout: wgpu::BindGroupLayout,
     arriving_bind_group: wgpu::BindGroup,
     instances: wgpu::Buffer,
@@ -278,6 +288,27 @@ impl MeshPass {
                     },
                     count: None,
                 },
+                // What is worked out once for a place.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 9,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 10,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let lights = LightBuffers::new(device);
@@ -301,6 +332,7 @@ impl MeshPass {
         });
         let occlusion = Occlusion::new(device);
         let surroundings = SurroundingsPass::new(device);
+        let baked = Baked::new(device);
         let arriving_bind_group = arriving_bind_group(
             device,
             &arriving_layout,
@@ -308,6 +340,7 @@ impl MeshPass {
             [&shadow_sampler, &surroundings.sampler],
             &lights,
             [&local_shadows.map.view, &plain_shadows.map.view],
+            &baked,
         );
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mesh"),
@@ -409,6 +442,7 @@ impl MeshPass {
             light_stats: LocalLightStats::default(),
             occlusion,
             surroundings,
+            baked,
             arriving_layout,
             arriving_bind_group,
             instances: instance_buffer(device, 256),
@@ -493,6 +527,11 @@ impl MeshPass {
         self.calculated_sky.make_ahead(device, queue, globals);
     }
 
+    /// See `Context::is_still_light_finished`.
+    pub fn is_still_light_finished(&self) -> bool {
+        self.baked.is_finished()
+    }
+
     pub fn is_sky_unfinished(&self) -> bool {
         self.calculated_sky.is_unfinished()
     }
@@ -504,6 +543,7 @@ impl MeshPass {
             + self.calculated_sky.textures().0
             + self.water.textures().0
             + self.surroundings.textures().0
+            + self.baked.textures().0
             + self.local_shadows.textures().0
             + self.surfaces.textures().0
             + self.plumes.textures().0
@@ -519,6 +559,7 @@ impl MeshPass {
             + self.occlusion.textures().1
             + self.calculated_sky.textures().1
             + self.surroundings.textures().1
+            + self.baked.textures().1
             + self.water.textures().1
             + self.rain.texture_bytes()
             + self.surfaces.textures().1
@@ -554,6 +595,21 @@ impl MeshPass {
         if new_shadow_map || !shadows {
             self.cascades.forget();
         }
+        let place = scene.surroundings.as_ref().filter(|_| quality.still);
+        let new_baked =
+            self.prepare_baked(device, encoder, scene, place, shadows.then_some(direction));
+        let baked = place.is_some();
+        let has_lamps = self.baked.has_lamps();
+        // Lamps that are worked out already are none for everything else.
+        let shining = || {
+            let shining = scene.lights.shining();
+            shining.filter(move |lamp| !(has_lamps && lamp.light.is_still()))
+        };
+        let shadow_radius = if baked {
+            scene.shadow_radius.min(MOVING_RADIUS)
+        } else {
+            scene.shadow_radius
+        };
         let resolution = self.shadow_map.resolution;
         // The device may not be able to do what was asked for.
         let quality = &ShadowQuality {
@@ -565,7 +621,7 @@ impl MeshPass {
                 &scene.camera,
                 targets.aspect(),
                 direction,
-                scene.shadow_radius,
+                shadow_radius,
                 quality,
             )
         } else {
@@ -600,7 +656,10 @@ impl MeshPass {
                         && cascade.wants(&camera_frustum, &light, center, radius)
                 };
                 cascade.draw.then(|| {
-                    let mut calls = scene.draws.chosen(wants, &level_view, &mut self.staging);
+                    let of = |mesh: &Mesh| !baked || !(self.baked.has(mesh) || mesh.is_displaced());
+                    let mut calls = scene
+                        .draws
+                        .chosen(of, wants, &level_view, &mut self.staging);
                     // Hundreds of thousands of triangles for the shadows of single
                     // stones, which are only seen from close by.
                     if i > 0 {
@@ -613,7 +672,7 @@ impl MeshPass {
 
         // Local lights: which of them are in view, and their shadows.
         let settings_of_lights = &scene.lights.settings;
-        let lights = lights_in_view(scene.lights.shining(), &scene.camera, &camera_frustum);
+        let lights = lights_in_view(shining(), &scene.camera, &camera_frustum);
         // About where the player is, or what they look at from close by.
         let middle = {
             let ahead = scene.camera.target - scene.camera.position;
@@ -621,7 +680,7 @@ impl MeshPass {
         };
         let (sharp, plain) = (&mut self.local_shadows, &mut self.plain_shadows);
         let choose = |shadows: &mut LocalShadows| {
-            let (all, clock) = (scene.lights.shining(), scene.lights.clock());
+            let (all, clock) = (shining(), scene.lights.clock());
             shadows.choose(device, settings_of_lights, all, &lights, middle, clock)
         };
         let (new_sharp, new_plain) = (choose(sharp), choose(plain));
@@ -769,6 +828,7 @@ impl MeshPass {
             }),
             cascades: settings,
             surroundings: self.surroundings.settings(),
+            baked: self.baked.settings,
         };
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         for (cascade, (buffer, _)) in cascades.iter().skip(1).zip(&self.cascade_globals) {
@@ -822,7 +882,7 @@ impl MeshPass {
 
         let quality = effects.ambient_occlusion;
         let new_occlusion = self.occlusion.prepare(device, targets.size(), quality);
-        if new_occlusion || new_shadow_map || new_lights || new_surroundings {
+        if new_occlusion || new_shadow_map || new_lights || new_surroundings || new_baked {
             self.arriving_bind_group = arriving_bind_group(
                 device,
                 &self.arriving_layout,
@@ -834,6 +894,7 @@ impl MeshPass {
                 [&self.shadow_sampler, &self.surroundings.sampler],
                 &self.lights,
                 [&self.local_shadows.map.view, &self.plain_shadows.map.view],
+                &self.baked,
             );
         }
 
@@ -899,7 +960,7 @@ impl MeshPass {
             };
             pass.set_bind_group(0, globals, &[]);
             self.draw(&mut pass, &self.shadows, calls, true, |_| true);
-            if i < 2 {
+            if i < 2 && !baked {
                 self.grass.draw_shadows(&mut pass, &grass.shadows);
             }
         }
@@ -1158,7 +1219,7 @@ impl MeshPass {
                 ..Default::default()
             });
             pass.set_bind_group(0, globals, &[]);
-            self.draw_calm(&mut pass, calls);
+            draw_calm(&self.shadows, &mut pass, &self.instances, calls);
         };
         for (at, (_, globals)) in begun.clone() {
             draw(encoder, at, globals, &at.1.first, wgpu::LoadOp::Clear(1.0));
@@ -1177,32 +1238,39 @@ impl MeshPass {
         }
     }
 
-    /// Into the shadow map of a local light. Plants stand still in it: a map that
-    /// moves with the wind would have to be drawn in every frame.
-    fn draw_calm(&self, pass: &mut wgpu::RenderPass<'_>, calls: &[Call<'_>]) {
-        pass.set_vertex_buffer(1, self.instances.slice(..));
-        for (motion, surface, pipeline) in &self.shadows.0 {
-            if *motion == Motion::Swaying {
-                continue;
-            }
-            let skinned = *motion == Motion::Skinned;
-            let mut chosen = false;
-            for call in calls.iter().filter(|c| c.mesh.is_skinned() == skinned) {
-                let parts = call.mesh.parts(true).iter();
-                let mut parts = parts.filter(|p| p.texture.surface == *surface).peekable();
-                if parts.peek().is_none() {
-                    continue;
-                }
-                if !std::mem::replace(&mut chosen, true) {
-                    pass.set_pipeline(pipeline);
-                }
-                call.mesh.bind(pass);
-                for part in parts {
-                    pass.set_bind_group(1, &part.texture.bind_group, &[]);
-                    pass.draw_indexed(part.at(call.level), 0, call.instances.clone());
-                }
-            }
-        }
+    /// See [`Baked`]. `direction`: of the light, if it throws shadows.
+    fn prepare_baked(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        scene: &Scene,
+        place: Option<&crate::Surroundings>,
+        direction: Option<Vec3>,
+    ) -> bool {
+        let wanted = place.map(|place| baked::Wanted {
+            place,
+            direction,
+            lamps: scene.lights.still().collect(),
+            daylight: super::lights::beside(scene.lights.settings.daylight),
+            hurry: scene.unseen,
+        });
+        let tools = baked::Tools {
+            sampler: &self.shadow_sampler,
+            draw: &|pass, instances, calls| draw_calm(&self.shadows, pass, instances, calls),
+            view: &|view| {
+                let globals = Globals {
+                    light_view_projection: view,
+                    ..Globals::zeroed()
+                };
+                let globals = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("still shadow globals"),
+                    contents: bytemuck::bytes_of(&globals),
+                    usage: wgpu::BufferUsages::UNIFORM,
+                });
+                globals_bind_group(device, &self.globals_layout, &globals, &self.palette)
+            },
+        };
+        self.baked.prepare(device, encoder, &tools, wanted)
     }
 
     /// Only the surfaces that are wanted.
@@ -1234,6 +1302,39 @@ impl MeshPass {
                     pass.set_bind_group(1, &part.texture.bind_group, &[]);
                     pass.draw_indexed(part.at(call.level), 0, call.instances.clone());
                 }
+            }
+        }
+    }
+}
+
+/// Into a shadow map that is kept. Plants stand still in it: a map that
+/// moves with the wind would have to be drawn in every frame.
+fn draw_calm(
+    pipelines: &Pipelines,
+    pass: &mut wgpu::RenderPass<'_>,
+    instances: &wgpu::Buffer,
+    calls: &[Call<'_>],
+) {
+    pass.set_vertex_buffer(1, instances.slice(..));
+    for (motion, surface, pipeline) in &pipelines.0 {
+        if *motion == Motion::Swaying {
+            continue;
+        }
+        let skinned = *motion == Motion::Skinned;
+        let mut chosen = false;
+        for call in calls.iter().filter(|c| c.mesh.is_skinned() == skinned) {
+            let parts = call.mesh.parts(true).iter();
+            let mut parts = parts.filter(|p| p.texture.surface == *surface).peekable();
+            if parts.peek().is_none() {
+                continue;
+            }
+            if !std::mem::replace(&mut chosen, true) {
+                pass.set_pipeline(pipeline);
+            }
+            call.mesh.bind(pass);
+            for part in parts {
+                pass.set_bind_group(1, &part.texture.bind_group, &[]);
+                pass.draw_indexed(part.at(call.level), 0, call.instances.clone());
             }
         }
     }
@@ -1445,6 +1546,7 @@ fn arriving_bind_group(
     [shadow_sampler, surroundings_sampler]: [&wgpu::Sampler; 2],
     lights: &LightBuffers,
     [sharp_shadow_map, plain_shadow_map]: [&wgpu::TextureView; 2],
+    baked: &Baked,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("arriving light"),
@@ -1485,6 +1587,14 @@ fn arriving_bind_group(
             wgpu::BindGroupEntry {
                 binding: 8,
                 resource: wgpu::BindingResource::TextureView(plain_shadow_map),
+            },
+            wgpu::BindGroupEntry {
+                binding: 9,
+                resource: wgpu::BindingResource::TextureView(baked.sun_map()),
+            },
+            wgpu::BindGroupEntry {
+                binding: 10,
+                resource: wgpu::BindingResource::TextureView(baked.lamp_light()),
             },
         ],
     })
@@ -1667,6 +1777,7 @@ mod tests {
             weather: Default::default(),
             lids: Vec::new(),
             contacts: Default::default(),
+            unseen: false,
             fresh_clouds: false,
         };
         let targets = Targets::new(&device, (64, 64));
@@ -1833,7 +1944,7 @@ mod tests {
         let camera = Camera::look_at(Vec3::ZERO, Vec3::NEG_Z);
         let view = LevelView::new(&camera, 1440);
         let mut out = Vec::new();
-        let calls = draws.chosen(|_, _| true, &view, &mut out);
+        let calls = draws.chosen(|_| true, |_, _| true, &view, &mut out);
         // The ball has a call for each level in use, the cube one.
         let (balls, cubes) = calls.split_at(calls.len() - 1);
         assert_eq!((cubes[0].level, cubes[0].instances.len()), (0, 6));
@@ -1872,7 +1983,7 @@ mod tests {
 
         // Switched off: one call in full detail.
         out.clear();
-        let calls = draws.chosen(|_, _| true, &LevelView::FULL, &mut out);
+        let calls = draws.chosen(|_| true, |_, _| true, &LevelView::FULL, &mut out);
         assert_eq!(calls.len(), 2);
         assert_eq!((calls[0].level, calls[0].instances.len()), (0, 6));
     }
@@ -1965,6 +2076,7 @@ mod tests {
             weather: Default::default(),
             lids: Vec::new(),
             contacts: Default::default(),
+            unseen: false,
             fresh_clouds: false,
         }
     }

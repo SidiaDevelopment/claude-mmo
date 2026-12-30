@@ -354,6 +354,7 @@ impl<A: App> Running<A> {
         ctx.elapsed = self.clock.as_secs_f64();
         ctx.scene.particles.begin_frame(ctx.elapsed);
         ctx.scene.lights.begin_frame(ctx.elapsed);
+        ctx.scene.unseen = false;
         let window = ctx.window().clone();
 
         let pixels_per_point = ctx.pixels_per_point();

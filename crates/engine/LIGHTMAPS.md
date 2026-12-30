@@ -8,6 +8,9 @@ from the engine; the last commit that had them is `42c6faf`. The tools in
 `tools/blender/bake` and the files in `assets/lightmaps` are untouched, and this
 page stays because it describes them.
 
+The level "Baked" of today has nothing to do with these files:
+[baked-light.md](../../docs/plans/baked-light.md).
+
 What became free:
 
 - Bind group 2, bindings 3 and 4: used again, by the live light (a 3D texture and

@@ -27,6 +27,11 @@ pub struct ShadowQuality {
     /// The last map is drawn again only every fourth frame, of three maps every
     /// second, unless the camera or the light turned.
     pub reuse: bool,
+    /// What stands still ([`Surroundings`](crate::Surroundings)) is drawn into one map of
+    /// the whole place, again only when the light has moved, and the light of the
+    /// lamps that stand still is worked out once too. The other maps are then only for
+    /// who moves. For slow graphics cards, with a sun that rarely moves.
+    pub still: bool,
 }
 
 impl ShadowQuality {
@@ -38,6 +43,7 @@ impl ShadowQuality {
         first: 16.0,
         distance: 80.0,
         reuse: true,
+        still: false,
     };
     /// Less than half the memory of [`SINGLE`](Self::SINGLE).
     pub const LOW: Self = Self {
@@ -46,6 +52,7 @@ impl ShadowQuality {
         first: 14.0,
         distance: 100.0,
         reuse: true,
+        still: false,
     };
     /// As much memory as [`SINGLE`](Self::SINGLE).
     pub const MEDIUM: Self = Self {
@@ -54,6 +61,16 @@ impl ShadowQuality {
         first: 16.0,
         distance: 160.0,
         reuse: true,
+        still: false,
+    };
+    /// Everything that stands still is worked out once.
+    pub const BAKED: Self = Self {
+        cascades: 1,
+        resolution: 1024,
+        first: 16.0,
+        distance: 80.0,
+        reuse: true,
+        still: true,
     };
     pub const HIGH: Self = Self {
         cascades: 4,
@@ -61,6 +78,7 @@ impl ShadowQuality {
         first: 16.0,
         distance: 180.0,
         reuse: true,
+        still: false,
     };
 
     /// Makes usable numbers out of any.
@@ -73,6 +91,7 @@ impl ShadowQuality {
             first,
             distance: or(self.distance, Self::SINGLE.distance).max(first + 1.0),
             reuse: self.reuse,
+            still: self.still,
         }
     }
 }
@@ -103,6 +122,7 @@ mod tests {
             first: f32::NAN,
             distance: -1.0,
             reuse: false,
+            still: false,
         };
         let good = bad.checked();
         assert_eq!((good.cascades, good.resolution), (1, 256));

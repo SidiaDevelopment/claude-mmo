@@ -113,7 +113,8 @@ fn effect(name: &str, value: &str) -> Result<Effect> {
     }
     if name == "shadows" {
         let level = shadows_named(value);
-        let level = level.with_context(|| format!("{value:?} is not old, low, medium or high"))?;
+        let level =
+            level.with_context(|| format!("{value:?} is not baked, old, low, medium or high"))?;
         return Ok(Effect::Shadows(level));
     }
     if name == "textures" {

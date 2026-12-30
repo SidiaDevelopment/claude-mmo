@@ -8,7 +8,8 @@ changes those files too.
 
 ## 1. In short
 
-1. **Light stays live.** Nothing is baked to files: the time of day, the weather and a house
+1. **Light stays live** (since then there is a trial for weak PCs that stores it on the
+   graphics card, still not in files: [baked-light.md](baked-light.md)). Nothing is baked to files: the time of day, the weather and a house
    that was moved in the editor count at once.
 2. **Shadows of what moves keep up**, first of all that of the player's own character.
 3. **Nights get cheaper.** The town at night costs 2.5 times what it costs at noon. Not
@@ -125,9 +126,10 @@ every lamp. It can hold a bounce of the lamps too, and characters are lit by it.
 
 ### Not planned
 
-- **Baked light**, also not for several times of day: it takes minutes, has to be done
+- **Baked light in files**, also not for several times of day: it takes minutes, has to be done
   again after every change of a map and does not follow the weather.
-- **Ray tracing** as the only way: too many PCs are too slow for it.
+- **Ray tracing** as the only way: too many PCs are too slow for it. What a level "Ultra"
+  would need is in [baked-light.md](baked-light.md).
 
 The old baked files (`assets/lightmaps`, 22 MB) are read by nothing any more, but are in
 every release. They go, with `tools/blender/bake` and `LIGHTMAPS.md`.

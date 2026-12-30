@@ -316,8 +316,7 @@ impl LightBuffers {
         let header = Header {
             right: (view.right / view.half[0]).extend(0.0).to_array(),
             up: (view.up / view.half[1]).extend(0.0).to_array(),
-            // At 1, little is left of a lantern at noon.
-            slices: [FIRST, slices_per_doubling(), 6.0 * daylight, 0.0],
+            slices: [FIRST, slices_per_doubling(), beside(daylight), 0.0],
             size: [CELLS[0], CELLS[1], CELLS[2], 0],
         };
         queue.write_buffer(&self.lights, 0, bytemuck::bytes_of(&header));
@@ -334,6 +333,11 @@ impl LightBuffers {
         queue.write_buffer(&self.cells, 0, lists);
         grown
     }
+}
+
+/// How much daylight weakens a lamp. At 1, little is left of a lantern at noon.
+pub(super) fn beside(daylight: f32) -> f32 {
+    6.0 * daylight
 }
 
 fn gpu_light(light: &PointLight, now: f32, [sharp, plain]: [f32; 2]) -> GpuLight {

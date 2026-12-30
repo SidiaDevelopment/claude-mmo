@@ -223,13 +223,15 @@ impl DrawList {
         view: &LevelView,
         out: &mut Vec<Instance>,
     ) -> Vec<Call<'a>> {
-        self.chosen(|center, radius| frustum.touches(center, radius), view, out)
+        let touches = |center, radius| frustum.touches(center, radius);
+        self.chosen(|_| true, touches, view, out)
     }
 
-    /// The same for any choice by the sphere around an instance. Instances of
+    /// The same for any choice of meshes, and by the sphere around an instance. Instances of
     /// a mesh that are drawn at different levels of detail get a call each.
     pub(super) fn chosen<'a>(
         &'a self,
+        of: impl Fn(&Mesh) -> bool,
         wanted: impl Fn(Vec3, f32) -> bool,
         view: &LevelView,
         out: &mut Vec<Instance>,
@@ -237,6 +239,9 @@ impl DrawList {
         let mut calls = Vec::new();
         let mut by_level: Vec<(usize, Instance)> = Vec::new();
         for Batch { mesh, instances } in &self.batches {
+            if !of(mesh) {
+                continue;
+            }
             let sphere = sphere_of(mesh);
             let first = out.len() as u32;
             if mesh.levels() < 2 || (view.height <= 0.0 && view.forced.is_none()) {
@@ -391,7 +396,7 @@ impl DrawList {
 
 /// Finds the sphere around an instance of a mesh: its middle, its radius with
 /// everything that can move the mesh, and the radius of the bounds alone.
-fn sphere_of(mesh: &Mesh) -> impl Fn(&Instance) -> (Vec3, f32, f32) {
+pub(super) fn sphere_of(mesh: &Mesh) -> impl Fn(&Instance) -> (Vec3, f32, f32) {
     let (lo, hi) = mesh.bounds();
     let center = (lo + hi) * 0.5;
     let reach = if mesh.is_skinned() { POSE_REACH } else { 1.0 };

@@ -134,6 +134,7 @@ pub fn show(ui: &mut Ui, options: &mut SceneOptions) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().button_padding.x = 13.0;
         for (name, level) in [
+            ("Baked", ShadowLevel::Baked),
             ("Old", ShadowLevel::Old),
             ("Low", ShadowLevel::Low),
             ("Medium", ShadowLevel::Medium),
@@ -147,7 +148,7 @@ pub fn show(ui: &mut Ui, options: &mut SceneOptions) {
     });
     theme::note(
         ui,
-        "How sharp they are and how far they reach. Old: only around your character.",
+        "How sharp they are and how far they reach. Old: only around your character. Baked, a trial for slow graphics cards: worked out once for everything that stands still, with softer lantern light.",
     );
     theme::caption(ui, "Light shadows");
     ui.horizontal_wrapped(|ui| {

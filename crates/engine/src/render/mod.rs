@@ -35,6 +35,7 @@
 //! drawable.
 
 mod ahead;
+mod baked;
 mod batch;
 mod capture;
 mod clouds;
@@ -154,6 +155,8 @@ pub(crate) struct Scene {
     pub lids: Vec<[f32; 3]>,
     /// Where waves hit something.
     pub contacts: Contacts,
+    /// Nobody sees this frame; see `Context::prepare_unseen`.
+    pub unseen: bool,
     /// The clouds do not go on from those of the last frame.
     pub fresh_clouds: bool,
 }
@@ -574,6 +577,10 @@ impl Renderer {
         self.timer.end_frame(&mut encoder);
         queue.submit([encoder.finish()]);
         self.timer.submitted();
+    }
+
+    pub fn is_still_light_finished(&self) -> bool {
+        self.mesh_pass.is_still_light_finished()
     }
 
     /// Whether the light of the sky needs more frames to catch up with the sun.

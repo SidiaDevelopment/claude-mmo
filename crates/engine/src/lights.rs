@@ -51,6 +51,9 @@ pub struct PointLight {
     /// lantern far away does not shine through the roof that it hangs under.
     /// Only together with [`shadows`](Self::shadows), and not for a cone.
     pub capped: bool,
+    /// It never moves. With [`ShadowQuality::still`](crate::ShadowQuality::still) its
+    /// light and its shadows are worked out once, without flicker. Not for a cone.
+    pub still: Option<Still>,
     pub flicker: Flicker,
 }
 
@@ -141,12 +144,32 @@ impl Default for PointLight {
             shadows: false,
             shadow_start: 0.3,
             capped: false,
+            still: None,
             flicker: Flicker::NONE,
         }
     }
 }
 
+/// How many [`Still::group`]s there can be.
+pub(crate) const STILL_GROUPS: usize = 2;
+
+/// Lamps that are turned up and down together, so that nothing has to be worked out
+/// again for that. They all have the colour of the first one of their group. Create
+/// also those that are off, with an intensity of 0.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Still {
+    /// 0 or 1.
+    pub group: usize,
+    /// The [`intensity`](PointLight::intensity) when the group is fully on. What it is
+    /// now, as a part of that, is the same for the whole group.
+    pub full: f32,
+}
+
 impl PointLight {
+    pub(crate) fn is_still(&self) -> bool {
+        self.still.is_some() && self.cone.is_none()
+    }
+
     /// A lantern in a street.
     pub fn lantern(position: Vec3) -> Self {
         Self {
@@ -472,6 +495,20 @@ impl LightSystem {
         self.kept.len() + self.flashes.len() + self.drawn.len()
     }
 
+    /// Those that stand still, also while they are off: fully on, and which part of that
+    /// they are now.
+    pub fn still(&self) -> impl Iterator<Item = (PointLight, f32)> + '_ {
+        let kept = self.kept.iter().filter(|kept| kept.on);
+        kept.filter_map(|kept| {
+            let mut light = kept.light;
+            let still = light.still.filter(|s| s.group < STILL_GROUPS)?;
+            light.intensity = still.full;
+            let light = light.checked().filter(PointLight::is_still)?;
+            let part = kept.light.intensity / still.full;
+            Some((light, if part.is_finite() { part.max(0.0) } else { 0.0 }))
+        })
+    }
+
     /// All that shine in this frame.
     pub fn shining(&self) -> impl Iterator<Item = ShiningLight> + '_ {
         let now = self.now();
@@ -530,6 +567,29 @@ mod tests {
         assert!((0..100).any(|i| (other.at(at(i)) - fire.at(at(i))).abs() > 0.1));
         assert_eq!(Flicker::NONE.at(3.0), 1.0);
         assert_eq!(fire.at(f64::NAN), 1.0);
+    }
+
+    #[test]
+    fn a_still_light_is_known_while_it_is_off() {
+        let mut lights = LightSystem::default();
+        let lamp = PointLight {
+            intensity: 0.0,
+            still: Some(Still {
+                group: 1,
+                full: 4.0,
+            }),
+            ..PointLight::lantern(Vec3::ZERO)
+        };
+        let kept = lights.create(lamp);
+        let _other = lights.create(PointLight::lantern(Vec3::X));
+        assert_eq!(lights.shining().count(), 1);
+        let still: Vec<_> = lights
+            .still()
+            .map(|(l, part)| (l.intensity, part))
+            .collect();
+        assert_eq!(still, [(4.0, 0.0)]);
+        lights.change(&kept, |light| light.intensity = 2.0);
+        assert_eq!(lights.still().next().unwrap().1, 0.5);
     }
 
     #[test]

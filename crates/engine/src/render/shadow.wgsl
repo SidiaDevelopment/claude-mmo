@@ -4,6 +4,9 @@
 @group(2) @binding(0) var shadow_map: texture_depth_2d_array;
 @group(2) @binding(1) var shadow_sampler: sampler_comparison;
 
+// Of everything that stands still in a place; see `baked.rs`.
+@group(2) @binding(9) var still_sun_map: texture_depth_2d;
+
 fn lit_at(map: i32, uv: vec2<f32>, depth: f32) -> f32 {
     return textureSampleCompareLevel(shadow_map, shadow_sampler, uv, map, depth);
 }
@@ -98,10 +101,38 @@ fn sun_in_cascades(world: vec3<f32>, offset: vec3<f32>, lift: f32, soft: bool) -
     return light + open;
 }
 
+fn past_still_things(world: vec3<f32>, offset: vec3<f32>, lift: f32, soft: bool) -> f32 {
+    let numbers = globals.still_sun;
+    let clip = globals.still_sun_view * vec4<f32>(world + offset * numbers.x, 1.0);
+    if max(abs(clip.x), abs(clip.y)) >= 1.0 || clip.z >= 1.0 {
+        return 1.0;
+    }
+    let depth = clip.z - lift * numbers.x * numbers.y;
+    let uv = clip.xy * vec2<f32>(0.5, -0.5) + 0.5;
+    if !soft {
+        return textureSampleCompareLevel(still_sun_map, shadow_sampler, uv, depth);
+    }
+    let step = 0.75 * numbers.z;
+    var sum = 0.0;
+    sum += textureSampleCompareLevel(still_sun_map, shadow_sampler, uv + vec2<f32>(-step, -step), depth);
+    sum += textureSampleCompareLevel(still_sun_map, shadow_sampler, uv + vec2<f32>(step, -step), depth);
+    sum += textureSampleCompareLevel(still_sun_map, shadow_sampler, uv + vec2<f32>(-step, step), depth);
+    sum += textureSampleCompareLevel(still_sun_map, shadow_sampler, uv + vec2<f32>(step, step), depth);
+    return 0.25 * sum;
+}
+
 // How much of the light arrives at a place: 0 in full shadow, 1 without any.
 // `offset`: where to look it up instead, and `lift`: how much closer to the
 // light, both in texels of the map.
 fn sun_at(world: vec3<f32>, offset: vec3<f32>, lift: f32, soft: bool) -> f32 {
+    if globals.still_sun.w != 0.0 {
+        let still = past_still_things(world, offset, lift, soft);
+        if still <= 0.0 {
+            return 0.0;
+        }
+        // Only who moves is in the other one.
+        return min(still, sun_in_single(world, offset, lift, false));
+    }
     if globals.cascades.numbers.x > 1.0 {
         return sun_in_cascades(world, offset, lift, soft);
     }

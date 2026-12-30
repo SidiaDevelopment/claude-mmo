@@ -203,6 +203,8 @@ fn vs_grass(in: GrassInput) -> GrassOutput {
         light += local_light_soft(blade.calm, blade.world, normal, 0.2, true) * open;
     }
 
+    light += still_lamp_light(blade.calm, normal, normal) * open;
+
     var out: GrassOutput;
     out.clip_position = globals.view_projection * vec4<f32>(blade.world, 1.0);
     out.color = show_cascade(color * light, blade.world);

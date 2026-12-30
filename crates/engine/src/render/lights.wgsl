@@ -381,3 +381,61 @@ fn local_light_soft(
     }
     return sum * beside_daylight();
 }
+
+// --- Lamps that stand still, worked out once for a place; see `baked.rs` ---------
+
+// How much arrives in each cell of the place, and from where, times that.
+@group(2) @binding(10) var still_lamps: texture_3d<f32>;
+
+// From the lamps that are turned up together, with an intensity of 1. `at`: 0 to 1.
+fn from_still_group(
+    at: vec3<f32>,
+    group: f32,
+    smooth_normal: vec3<f32>,
+    normal: vec3<f32>,
+) -> f32 {
+    // The cells of the groups are above each other and must not blend.
+    let groups = globals.still_lamps_low.w;
+    let edge = 0.5 * groups / f32(textureDimensions(still_lamps).z);
+    let up = (clamp(at.z, edge, 1.0 - edge) + group) / groups;
+    let sum = textureSampleLevel(still_lamps, surroundings_sampler, vec3<f32>(at.xy, up), 0.0);
+    let strong = length(sum.xyz);
+    let from_lamps = sum.xyz / max(strong, 1e-5);
+    // A cell has light on both sides of a roof. What shines on its back must not be seen
+    // on the bumps of its front.
+    let facing = dot(smooth_normal, from_lamps);
+    // Right for a single lamp, and for light from everywhere.
+    return strong * clamp(dot(normal, from_lamps), 0.0, max(facing * 2.0, 0.0))
+        + 0.25 * max(sum.w - strong, 0.0) * saturate(1.0 + 2.0 * facing);
+}
+
+// On a matte surface; `normal` may have bumps. Nothing without such lamps.
+fn still_lamp_light(
+    world: vec3<f32>,
+    smooth_normal: vec3<f32>,
+    normal: vec3<f32>,
+) -> vec3<f32> {
+    let low = globals.still_lamps_low;
+    if low.w == 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let scale = globals.still_lamps_scale;
+    // In the air in front of the surface, but not behind a lamp that hangs on it.
+    let at = (world + smooth_normal * scale.w * 0.35 - low.xyz).xzy * scale.xyz;
+    if any(at <= vec3<f32>(0.0)) || any(at >= vec3<f32>(1.0)) {
+        return vec3<f32>(0.0);
+    }
+    var light = vec3<f32>(0.0);
+    for (var group = 0u; group < u32(low.w); group++) {
+        let color = globals.still_lamps_colors[group].rgb;
+        // Lanterns by day.
+        if color.r + color.g + color.b > 0.0 {
+            light += color * from_still_group(at, f32(group), smooth_normal, normal);
+        }
+    }
+    // As `beside_daylight`.
+    let day = ambient_from(vec3<f32>(0.0, 1.0, 0.0))
+        + globals.light_color.rgb * max(-globals.light_direction.y, 0.0);
+    let beside = globals.still_lamps_colors[0].w;
+    return light / (1.0 + beside * max(sky_brightness(day) - 0.3, 0.0));
+}

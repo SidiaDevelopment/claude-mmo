@@ -57,6 +57,9 @@ use crate::view::townsfolk;
 use crate::view::vfx::Vfx;
 use character::camera::{Around as CameraAround, CameraOptions, OrbitCamera, Stage};
 
+/// Seconds behind the loading screen at most until the light of the lamps is worked out. A
+/// device that takes longer goes on with that while somebody plays.
+const LONGEST_UNSEEN: f64 = 6.0;
 /// Seconds after a conversation in which its keys do nothing else.
 const KEYS_AFTER_TALK: f64 = 0.4;
 
@@ -71,6 +74,8 @@ struct Arriving {
     loading: Option<Loading<Ahead>>,
     /// The rest, once it is made.
     ahead: Option<Ahead>,
+    /// Since when the map is drawn behind the loading screen, and how often.
+    unseen: Option<(f64, u32)>,
 }
 
 /// What the world needs besides its scenery, made on a thread: on that of the window it
@@ -819,6 +824,7 @@ impl Client {
                     scenery: None,
                     loading: None,
                     ahead: None,
+                    unseen: None,
                 });
             }
             ServerMsg::LeftWorld { reason } => {
@@ -1039,9 +1045,28 @@ impl Client {
                 None => return true,
             }
         }
-        if arriving.scenery.is_none() {
+        let Some(scenery) = arriving.scenery.clone() else {
+            return true;
+        };
+        // Its first frame takes longest, and some of its light may be worked out over many:
+        // both would be seen as a stop. The first one tells the engine what there is to do.
+        let (since, frames) = *arriving.unseen.get_or_insert((now, 0));
+        let finished = frames > 0 && ctx.is_still_light_finished();
+        if !finished && (frames == 0 || now - since < LONGEST_UNSEEN) {
+            arriving.unseen = Some((since, frames + 1));
+            let at = arriving.entered.position;
+            let at = Vec3::new(at.x, at.y, at.z);
+            ctx.set_camera(engine::Camera::look_at(at + Vec3::new(0.0, 6.0, 10.0), at));
+            ctx.prepare_unseen();
+            scenery.draw(ctx, at, grass, now);
             return true;
         }
+        tracing::info!(
+            frames,
+            took = now - since,
+            finished,
+            "drawn behind the loading screen"
+        );
         if let Some(Arriving {
             entered,
             scenery: Some(scenery),

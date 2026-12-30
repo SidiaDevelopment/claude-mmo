@@ -19,8 +19,12 @@ while the light has no colour: below thick clouds, or between sun and moon.
 | `LOW` | 3 x 1536 | 1.5 cm | 100 m from the camera | 27 MB |
 | `MEDIUM` | 4 x 2048 | 1.3 cm | 160 m | 64 MB |
 | `HIGH` | 4 x 3072 | 0.9 cm | 180 m | 144 MB |
+| `BAKED` | one 4096 for the whole place, one 1024 for what moves | the place / 4096 | with the place; 24 m for what moves | 68 MB, and the light of the lamps |
 
 (The texel is for a view of 60 degrees at 16:9. A wider view has larger ones.)
+
+`BAKED` (`still: true`) is a trial for weak graphics cards: see
+[baked-light.md](../../docs/plans/baked-light.md).
 
 Own values: `cascades` (1 to 4), `resolution`, `first` (metres from the camera
 to which the sharpest map reaches: it should include the player, so a little

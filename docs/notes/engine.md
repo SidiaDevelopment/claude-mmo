@@ -258,3 +258,28 @@ The `.etl` holds what every program on the computer did: do not pass it on.
 `c.game` and `c.draw` of the same build went from 3.5 to 12 ms within minutes (a laptop, no
 other program to be seen), while the graphics card's times stayed within 1 %. Compare the
 processor's only in runs right after each other, with the old build first **and** last.
+
+## Trying a weak graphics card on a laptop with two
+
+`VK_LOADER_DRIVERS_SELECT='*igvk*' WGPU_BACKEND=vulkan` lets the client see only the Intel
+chip. What saves 1 ms on the big card can save 25 ms there, so measure options for weak PCs on it.
+
+## A new field in a public struct of the engine
+
+`cargo test --lib` does not build the examples. `ShadowQuality { .. }` is also written out in
+`examples/demo/options.rs`: only `cargo clippy --all-targets` finds that.
+
+## The first frame of a map takes up to 1.3 s
+
+In `Scenery::draw`, on the processor, with every level of shadows. The client draws that frame behind
+the loading screen now; what takes so long in it is not known.
+
+## Pictures with baked lamps need a wait
+
+After `effect shadows baked` the lamps are worked out for 3 to 6 seconds while the old ones
+still shine: `wait 7` before a picture or a `measure`, or choose it before `enter`.
+
+## `measure` says "no times" when frames are very slow
+
+With frames of 150 ms no times of the graphics card arrive within the 3 seconds. Print the
+clock in each frame instead and take the mean of the differences.

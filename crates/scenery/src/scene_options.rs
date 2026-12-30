@@ -14,6 +14,8 @@ const GLOWING: f32 = 5.0;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ShadowLevel {
+    /// Everything that stands still is worked out once, and the lanterns too. A trial.
+    Baked,
     /// One map around the player; nothing far away has a shadow.
     Old,
     Low,
@@ -25,6 +27,7 @@ pub enum ShadowLevel {
 impl ShadowLevel {
     fn quality(self) -> ShadowQuality {
         match self {
+            Self::Baked => ShadowQuality::BAKED,
             Self::Old => ShadowQuality::SINGLE,
             Self::Low => ShadowQuality::LOW,
             Self::Medium => ShadowQuality::MEDIUM,

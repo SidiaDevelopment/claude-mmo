@@ -191,7 +191,8 @@ fn clouds_key(quality: CloudQuality) -> &'static str {
     found.map_or("medium", |(key, _)| key)
 }
 
-const SHADOWS: [(&str, ShadowLevel); 4] = [
+const SHADOWS: [(&str, ShadowLevel); 5] = [
+    ("baked", ShadowLevel::Baked),
     ("old", ShadowLevel::Old),
     ("low", ShadowLevel::Low),
     ("medium", ShadowLevel::Medium),
@@ -677,8 +678,9 @@ impl Reader<'_> {
         if let Some(level) = value.as_str().and_then(shadows_named) {
             return level;
         }
-        self.problems
-            .push(format!("{section}.{key} is not old, low, medium or high"));
+        self.problems.push(format!(
+            "{section}.{key} is not baked, old, low, medium or high"
+        ));
         default
     }
 

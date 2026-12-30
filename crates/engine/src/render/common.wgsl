@@ -51,6 +51,12 @@ struct Globals {
     // layers of the first picture and of those behind it, 1 if the latter are
     // filled.
     surroundings: array<vec4<f32>, 3>,
+    // What is worked out once for a place; see `Settings` in `baked.rs`.
+    still_sun_view: mat4x4<f32>,
+    still_sun: vec4<f32>,
+    still_lamps_low: vec4<f32>,
+    still_lamps_scale: vec4<f32>,
+    still_lamps_colors: array<vec4<f32>, 2>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;

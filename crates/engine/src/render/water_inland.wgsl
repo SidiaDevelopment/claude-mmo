@@ -81,6 +81,7 @@ fn fs_inland(in: InlandOutput) -> @location(0) vec4<f32> {
     if has_local_lights() {
         lamps = local_light_detailed(in.world, up, normal, -view, vec3<f32>(0.02), max(sqrt(rough), 0.2));
     }
+    lamps.matte += still_lamp_light(in.world, up, normal);
     let arriving = ambient_at(in.world, up) + sun * max(to_light.y, 0.0) + lamps.matte;
 
     // --- What is below.
