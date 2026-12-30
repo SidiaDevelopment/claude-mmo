@@ -1,0 +1,28 @@
+# From the town over the border of two cores, with the view of the cores (F6),
+# on the backend of scripts\areas-test.ps1.
+#   --var user=NAME   account and character name (created if new)
+#   --var out=FOLDER  where the screenshots go
+set user Surveyor
+set out screenshots/areas
+overall_timeout 900
+timeout 300
+login ${user} ${user}-password
+character ${user}
+enter
+help close
+press f6
+walk_to 145 1364
+camera_behind
+wait 1
+screenshot ${out}/border-1-gate.png
+walk_to 160 1034
+camera_behind
+wait 1
+screenshot ${out}/border-2-before.png
+walk_to 160 1008
+expect near 160 1008 1
+camera_behind
+wait 1
+screenshot ${out}/border-3-behind.png
+leave
+exit
