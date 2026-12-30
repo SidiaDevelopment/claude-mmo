@@ -22,6 +22,7 @@ use map::resolve::{resolve, Kinds, Resolved, RetiredIds};
 use map::{MapFiles, Scene};
 use numbers::{Entry, File, Numbers};
 
+pub mod areas;
 pub mod assets;
 pub mod map;
 mod numbers;

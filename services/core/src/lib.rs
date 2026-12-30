@@ -14,6 +14,7 @@
 //! * [`reload`] reads changed stories while the core runs, for development.
 //! * [`service`] starts and stops all of it.
 
+pub mod border;
 pub mod config;
 pub mod grpc;
 pub mod persistence;
