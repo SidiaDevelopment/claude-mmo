@@ -294,7 +294,7 @@ struct Standing {
     rising: Vec<(Rising, Vec3)>,
     lanterns: Vec<Lantern>,
     casting: Arc<Vec<Cast>>,
-    roofs: Arc<Vec<(Arc<MeshData>, Mat4)>>,
+    roofs: Arc<Roofed>,
 }
 
 #[derive(Default)]
@@ -305,6 +305,9 @@ struct Green {
     /// Its bushes.
     casting: Arc<Vec<Cast>>,
 }
+
+/// The houses whose roofs keep the rain off.
+type Roofed = Vec<(Arc<MeshData>, Mat4)>;
 
 /// The light in a window.
 pub(super) struct Lit {
@@ -339,7 +342,7 @@ enum Order {
         corners: (Vec3, Vec3),
         casting: Vec<Arc<Vec<Cast>>>,
         ground: Vec<Mesh>,
-        roofs: Vec<Arc<Vec<(Arc<MeshData>, Mat4)>>>,
+        roofs: Vec<Arc<Roofed>>,
         lanterns: Vec<Lantern>,
         at_sea: Option<Arc<AtSea>>,
     },

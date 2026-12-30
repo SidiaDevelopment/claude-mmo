@@ -42,7 +42,7 @@ pub mod weather;
 use std::f32::consts::TAU;
 
 /// Metres along a side from which on a map is not built as a whole, but in pieces around
-/// whoever looks at it: see [[`scene::streamed`]].
+/// whoever looks at it: see [`scene::streamed`].
 const LARGE: f32 = 400.0;
 
 /// Whether only what is near somebody is built of a map.
