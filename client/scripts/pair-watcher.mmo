@@ -6,6 +6,8 @@ login ${me} ${me}-password
 character ${me}
 enter
 help close
+# The places are those of the town, which stands here on the large map.
+origin 140 1464
 walk_to 0 -2
 timeout 60
 wait_until player ${other} 9

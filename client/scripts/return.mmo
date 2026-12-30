@@ -4,9 +4,11 @@ set out client/screenshots
 login ${user} ${user}-password
 character ${user}
 enter
-expect near -6 6 0.5
+# The places are those of the town, which stands here on the large map.
+origin 140 1464
+expect near 4 -8 0.5
 camera 0 25 9
 wait 1
 screenshot ${out}/return-1.png
-walk_to -12 7.5
-expect near -12 7.5 0.5
+walk_to 0 -12
+expect near 0 -12 0.5

@@ -214,6 +214,13 @@ above), the second the ways of the people. Where hills, rivers, roads and places
 are is in `tools/worldgen/src/plan.rs`; the seed decides the rest. It replaces
 the whole file, also what was changed in the editor.
 
+* Nobody walks through water that is deep: rivers and lakes block, and are crossed on
+  four bridges and at three fords (shallow, with stones beside them). The generator
+  stops if a place, a ford or a group of monsters cannot be reached on foot from the
+  gate, and prints how much of each area can (95 to 100 %).
+* Monsters: about 1 000. Before the gate are a few wolves; farther out come boars,
+  then bandits, and only far from the town all kinds and the leaders. The generator
+  prints how many of each kind stand how far from the gate.
 * The old town is moved by (140, 1464) and stands in area 6, by the sea.
 * `"safe": true` of an *area* makes it a safe zone; ask `MapDef::is_safe_at(x, z)`.
   A spawner with its centre in one is an error.

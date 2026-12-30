@@ -9,6 +9,8 @@ login ${me} ${me}-password
 character ${me}
 enter
 panel none
+# The places are those of the town, which stands here on the large map.
+origin 140 1464
 walk_to -1 2
 wait_until player ${other} 6
 camera 180 25 9
@@ -27,14 +29,14 @@ wait 0.5
 screenshot ${out}/a-03-party.png
 panel none
 
-# --- To the meadow
-enter_portal
-expect map meadow
+# --- Out of the gate, to where the first wolves are.
+origin 0 0
+walk_to 146 1322
+walk_to 190 1300
 wait 1
-screenshot ${out}/a-04-meadow.png
+screenshot ${out}/a-04-outside.png
 expect party ${other}
 say party I am through
-# After a portal every skill is blocked for its full time.
 wait_until skill_ready 2
 target nearest wolf
 walk_to_monster wolf 11
@@ -74,8 +76,10 @@ wait 0.5
 screenshot ${out}/a-10-loot.png
 
 # --- Back in town
-enter_portal
-expect map town
+walk_to 146 1362
+# The places are those of the town, which stands here on the large map.
+origin 140 1464
+walk_to 0 -8
 walk_to_npc merchant 2.8
 shop open
 shop buy

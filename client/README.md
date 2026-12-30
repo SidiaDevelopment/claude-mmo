@@ -315,6 +315,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 | `set NAME VALUE` | gives a variable a value unless `--var` did |
 | `timeout SECONDS` | limit for each following step (20 at the start) |
 | `overall_timeout SECONDS` | limit for the whole script (300) |
+| `origin X Z` | places in the lines after it (`walk_to`, `eye`, `pose`, `near`, `vfx`) are counted from there; `origin 140 1464` makes places of the map `town` those of the town on `world` |
 
 ### Steps
 
@@ -499,12 +500,14 @@ step runs; for moments closer together, play the effect again (`vfx stop`, then
 | `die.mmo` | be killed, respawn, leave the world |
 | `melee.mmo` | fight in the middle of the wolves, seen from behind |
 | `os-input.ps1` | sends real window messages for clicks and keys |
-| `live.ps1` | two clients against a phase 2 backend: chat, party, portal, skills, loot, shop, trade (`live-a.mmo`, `live-b.mmo`) |
+| `live.ps1` | two clients against a backend: chat, party, the way out of the gate, skills, loot, shop, trade (`live-a.mmo`, `live-b.mmo`) |
 | `talk.mmo` | open the shop by talking to the merchant, get a quest from the baker |
 | `showcase.mmo` | every window, offline (see above) |
 | `hot-reload.mmo` | files of the assets change while the client runs: the ground, the texture of the player, a broken file, `import.json`; offline, on a copy of the assets (see the file), with `--watch`; pictures in `screenshots/hot-reload/` |
 | `areas.mmo` | from the town over the border of two cores with the view of the cores (F6), on the backend of `scripts\areas-test.ps1`; pictures in `screenshots/areas/` |
-| `maps.mmo` | town, portal, meadow and back, offline, with a picture and what the graphics card holds on each map; pictures in `screenshots/maps/` |
+| `maps.mmo` | from `world` to the small maps `town` and `meadow` and back, offline, with a picture and what the graphics card holds on each map; pictures in `screenshots/maps/` |
+| `world.mmo` | twelve views of the large map from the town to its far corners, by day, in the evening and at night, offline; pictures in `--var out=FOLDER` |
+| `measure-world.mmo` | how long frames take at six places of the large map and on a flight over it, offline |
 | `stories.mmo` | conversations, quest log, tracker, news and hints, offline; pictures in `screenshots/stories/` of the client, or in `--var dir=FOLDER` |
 | `stories-world.mmo` | marks, the party's offer, an area, an object with a time limit, somebody who follows, offline; pictures as above |
 | `vfx-trail.mmo` | the trail of the blade in a blow of the bandit and of the player, one blow in slow motion from two sides, and Whirlwind, offline; pictures in `screenshots/vfx/` |

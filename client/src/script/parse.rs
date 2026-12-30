@@ -405,6 +405,41 @@ pub enum Step {
     Exit,
 }
 
+impl Step {
+    /// Its places on the map, which the script counts from its `origin`.
+    fn move_by(&mut self, origin: [f32; 2]) {
+        let [x, z] = origin;
+        match self {
+            Self::WalkTo { x: to_x, z: to_z } => {
+                *to_x += x;
+                *to_z += z;
+            }
+            Self::Pose(pose) => {
+                for place in [&mut pose.from, &mut pose.to] {
+                    place.x += x;
+                    place.z += z;
+                }
+            }
+            Self::Eye(Some((from, to, _))) => {
+                for place in [from, to] {
+                    place[0] += x;
+                    place[2] += z;
+                }
+            }
+            Self::Vfx(VfxStep::Play { at, target, .. }) => {
+                for place in [at, target].into_iter().flatten() {
+                    place[0] += x;
+                    place[1] += z;
+                }
+            }
+            Self::RepeatUntil { condition, .. }
+            | Self::WaitUntil(condition)
+            | Self::Expect(condition) => condition.move_by(origin),
+            _ => {}
+        }
+    }
+}
+
 /// What to do with the effects of `assets/vfx`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum VfxStep {
@@ -461,6 +496,7 @@ pub fn parse(text: &str, variables: &HashMap<String, String>) -> Result<Script> 
         overall_timeout: DEFAULT_OVERALL_TIMEOUT,
     };
     let mut timeout = DEFAULT_STEP_TIMEOUT;
+    let mut origin = [0.0; 2];
     let mut open_loops = Vec::new();
     for (index, raw) in text.lines().enumerate() {
         let line = index + 1;
@@ -482,9 +518,15 @@ pub fn parse(text: &str, variables: &HashMap<String, String>) -> Result<Script> 
             "overall_timeout" => {
                 script.overall_timeout = args.seconds().with_context(at)?;
             }
+            "origin" => {
+                origin = [
+                    args.number("x").with_context(at)?,
+                    args.number("z").with_context(at)?,
+                ];
+            }
             _ => {
                 let here = script.steps.len();
-                let step = match *name {
+                let mut step = match *name {
                     "repeat_until" => {
                         open_loops.push((here, line));
                         let condition = condition(&mut args).with_context(at)?;
@@ -502,6 +544,7 @@ pub fn parse(text: &str, variables: &HashMap<String, String>) -> Result<Script> 
                     }
                     name => step(name, &mut args).with_context(at)?,
                 };
+                step.move_by(origin);
                 script.steps.push(ScriptStep {
                     step,
                     line,
@@ -1373,6 +1416,16 @@ mod tests {
                 Condition::Player("Bob".into(), Some(3.0))
             )))]
         );
+    }
+
+    #[test]
+    fn places_are_counted_from_the_origin() {
+        let moved = "walk_to 1 2\norigin 140 1464\nwalk_to 1 2\neye 1 5 2 3 6 4\n\
+                     wait_until near 1 2 3\norigin 0 0\nwalk_to 1 2";
+        let plain = "walk_to 1 2\nwalk_to 141 1466\neye 141 5 1466 143 6 1468\n\
+                     wait_until near 141 1466 3\nwalk_to 1 2";
+        assert_eq!(steps(moved), steps(plain));
+        assert!(parse("origin 140", &HashMap::new()).is_err());
     }
 
     #[test]

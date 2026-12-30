@@ -14,8 +14,8 @@ use tokio::time::Instant;
 use crate::audit;
 use crate::backend::Backend;
 use crate::bot::{random_name, Bot};
-use crate::crew::HUNTING_MAP;
 use crate::fighter::{play_frame, Fighter, Style};
+use crate::places::{FAR_FROM_THE_WOLVES, HUNTING_MAP, NEAR_THE_WOLVES, TOWN, WORLD};
 use crate::seed::{newcomer_with, Seed};
 use crate::view::WorldView;
 
@@ -23,19 +23,13 @@ use crate::view::WorldView;
 const STRAGGLERS: Duration = Duration::from_millis(300);
 /// Each player may say 5 things in 5 s.
 const BREATH: Duration = Duration::from_millis(1100);
-/// Within 40 m of the first wolves, but out of their sight.
-pub const NEAR_THE_WOLVES: Vec3 = Vec3 {
-    x: 9.0,
-    y: 0.0,
-    z: 8.0,
-};
-/// More than 40 m from all of them, and out of sight of all others.
-const FAR_FROM_THE_WOLVES: Vec3 = Vec3 {
-    x: -30.0,
-    y: 0.0,
-    z: 2.0,
-};
 const KILLS: usize = 2;
+/// In the area north of that of the town, at the inn, which no monster comes near.
+const ON_ANOTHER_CORE: Vec3 = Vec3 {
+    x: 262.0,
+    y: 0.0,
+    z: 1012.0,
+};
 
 const ANNA: usize = 0;
 const BEN: usize = 1;
@@ -49,8 +43,8 @@ pub async fn run(backend: &'static Backend) -> Result<String> {
     ensure!(!backend.movement_only, "this check needs fighting");
     let mut bots = Vec::new();
     for number in ALL {
-        // Cara and Dan are on the other map, on the other core.
-        let away = (HUNTING_MAP, NEAR_THE_WOLVES);
+        // Cara and Dan are outside the town, on another core.
+        let away = (WORLD, ON_ANOTHER_CORE);
         let seed = Seed {
             items: if number == ANNA {
                 &[("bandit_saber", 1)]
@@ -68,7 +62,7 @@ pub async fn run(backend: &'static Backend) -> Result<String> {
     friends(&mut bots).await.context("friends")?;
     party(&mut bots).await.context("parties")?;
     let guild = guild(&mut bots).await.context("guilds")?;
-    messages += channels(&mut bots, "town").await.context("chat")?;
+    messages += channels(&mut bots, WORLD).await.context("chat")?;
     ignoring(&mut bots, &mut messages)
         .await
         .context("ignoring")?;
@@ -78,7 +72,7 @@ pub async fn run(backend: &'static Backend) -> Result<String> {
     let shared = shared_experience(&mut bots)
         .await
         .context("experience of a party")?;
-    // Everybody is on the hunting map now.
+    // Everybody is before the gate now.
     let map = ChatChannel::Map;
     messages += say(&mut bots, BEN, map, ChatScope::Map, &ALL).await?;
     comes_back(&mut bots, &guild)
@@ -90,7 +84,7 @@ pub async fn run(backend: &'static Backend) -> Result<String> {
     }
     audit::check(&backend.database()?, &backend.data).await?;
     Ok(format!(
-        "{messages} messages on 5 channels, each heard by exactly the right ones of 5 bots on 2 maps; {shared}"
+        "{messages} messages on 5 channels, each heard by exactly the right ones of 5 bots on 2 cores; {shared}"
     ))
 }
 
@@ -228,7 +222,7 @@ async fn say(
 /// Anna and Ben are in town with Eve, Cara and Dan are not. Anna and Cara
 /// are a party; Anna, Ben and Dan are a guild.
 async fn channels(bots: &mut [Bot], map: &str) -> Result<usize> {
-    for number in [ANNA, BEN, EVE] {
+    for number in ALL {
         let bot = bots.get(number).context("no such bot")?;
         let at = bot.map()?.key.as_str();
         ensure!(at == map, "bot {number} is on {at}");
@@ -238,15 +232,9 @@ async fn channels(bots: &mut [Bot], map: &str) -> Result<usize> {
     let mut said = 0;
     said += say(bots, ANNA, ChatChannel::Global, ChatScope::Global, &ALL).await?;
     said += say(bots, DAN, ChatChannel::Global, ChatScope::Global, &ALL).await?;
-    said += say(
-        bots,
-        ANNA,
-        ChatChannel::Map,
-        ChatScope::Map,
-        &[ANNA, BEN, EVE],
-    )
-    .await?;
-    said += say(bots, CARA, ChatChannel::Map, ChatScope::Map, &[CARA, DAN]).await?;
+    // The map is one, however many cores there are.
+    said += say(bots, ANNA, ChatChannel::Map, ChatScope::Map, &ALL).await?;
+    said += say(bots, CARA, ChatChannel::Map, ChatScope::Map, &ALL).await?;
     said += say(
         bots,
         ANNA,
@@ -403,7 +391,7 @@ async fn ignoring(bots: &mut [Bot], messages: &mut usize) -> Result<()> {
 async fn friends(bots: &mut [Bot]) -> Result<()> {
     let (anna, ben) = two(bots, ANNA, BEN)?;
     let backend = anna.backend();
-    let (town, hunting_map) = (backend.map_id("town")?, backend.map_id(HUNTING_MAP)?);
+    let world = backend.map_id(WORLD)?;
     let name = ben.name.clone();
     let shows = |online: bool, map: Option<MapId>| {
         let name = name.clone();
@@ -415,7 +403,7 @@ async fn friends(bots: &mut [Bot]) -> Result<()> {
         }
     };
     anna.social(&SocialRequest::FriendAdd { name: name.clone() })?;
-    until_state(anna, "a friend in town", shows(true, Some(town))).await?;
+    until_state(anna, "a friend in town", shows(true, Some(world))).await?;
     let again = SocialRequest::FriendAdd { name: name.clone() };
     refused(anna, again, SocialError::AlreadyListed).await?;
     let own = SocialRequest::FriendAdd {
@@ -428,12 +416,6 @@ async fn friends(bots: &mut [Bot]) -> Result<()> {
     refused(anna, unknown, SocialError::NoSuchPlayer).await?;
 
     ben.travel(HUNTING_MAP).await?;
-    until_state(
-        anna,
-        "the friend on the other map",
-        shows(true, Some(hunting_map)),
-    )
-    .await?;
     let seen = anna.view.social.notices.len();
     ben.leave_world().await?;
     noticed(
@@ -451,12 +433,11 @@ async fn friends(bots: &mut [Bot]) -> Result<()> {
         SocialNotice::FriendOnline { name: name.clone() },
     )
     .await?;
-    until_state(anna, "the friend back", shows(true, Some(hunting_map))).await?;
-    ben.travel("town").await?;
-    until_state(anna, "the friend back in town", shows(true, Some(town))).await?;
+    until_state(anna, "the friend back", shows(true, Some(world))).await?;
+    ben.travel(TOWN).await?;
     anna.social(&SocialRequest::FriendRemove { name: name.clone() })?;
     until_state(anna, "no friends", |s| s.friends.is_empty()).await?;
-    println!("friends: added, seen changing maps, leaving and coming back, removed");
+    println!("friends: added, seen leaving and coming back, removed");
     Ok(())
 }
 
@@ -513,7 +494,7 @@ async fn party(bots: &mut [Bot]) -> Result<()> {
         },
     )
     .await?;
-    // Both know where the other is, across the maps.
+    // Both know where the other is, across the cores.
     let place = |s: &SocialState, name: &str| {
         let members = s.party.iter().flat_map(|p| &p.members);
         members
@@ -522,13 +503,10 @@ async fn party(bots: &mut [Bot]) -> Result<()> {
             .and_then(|m| m.map)
     };
     let backend = anna.backend();
-    let (town, hunting_map) = (backend.map_id("town")?, backend.map_id(HUNTING_MAP)?);
+    let world = backend.map_id(WORLD)?;
     let (a, c) = (anna.name.clone(), cara.name.clone());
-    until_state(cara, "Anna in town", |s| place(s, &a) == Some(town)).await?;
-    until_state(anna, "Cara on the other map", |s| {
-        place(s, &c) == Some(hunting_map)
-    })
-    .await?;
+    until_state(cara, "Anna in town", |s| place(s, &a) == Some(world)).await?;
+    until_state(anna, "Cara outside", |s| place(s, &c) == Some(world)).await?;
 
     let (anna, eve) = two(bots, ANNA, EVE)?;
     join_party(anna, eve).await?;
@@ -628,8 +606,8 @@ async fn shared_experience(bots: &mut [Bot]) -> Result<String> {
     cara.go_to(FAR_FROM_THE_WOLVES, 1.0).await?;
     hunt(bots, "one of three too far away", &[ANNA, EVE]).await?;
     let eve = bots.get_mut(EVE).context("no such bot")?;
-    eve.travel("town").await?;
-    hunt(bots, "another on the other map", &[ANNA]).await?;
+    eve.travel(TOWN).await?;
+    hunt(bots, "another in town", &[ANNA]).await?;
     let eve = bots.get_mut(EVE).context("no such bot")?;
     eve.social(&SocialRequest::PartyLeave)?;
     until_state(eve, "no party", |s| s.party.is_none()).await?;

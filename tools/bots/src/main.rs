@@ -18,6 +18,7 @@ mod load;
 mod nav;
 mod netsim;
 mod pair;
+mod places;
 mod playthrough;
 mod seed;
 mod suite;

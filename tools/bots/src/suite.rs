@@ -41,6 +41,16 @@ pub async fn run(backend: &'static Backend, bots: usize, length: Duration) -> Re
         let needs_items = ["core-kill-loot", "play2", "social", "trade", "edge-kill"];
         all.retain(|(name, _)| !needs_items.contains(name));
     }
+    let start = backend.data.game.world.start_map;
+    let portals = backend
+        .data
+        .maps
+        .get(start)
+        .map_or(0, |map| map.portal.len());
+    if portals == 0 {
+        println!("transfer is left out: it goes through a portal, and the start map has none");
+        all.retain(|(name, _)| *name != "transfer");
+    }
     let mut table = Vec::new();
     for (name, check) in all {
         println!("\n=== {name}");

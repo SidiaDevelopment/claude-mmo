@@ -4,7 +4,7 @@ Backend control. Run from anywhere:  scripts\mmo.ps1 <command>
   up              Build and start the whole backend in Docker.
   down            Stop the backend. Data is kept.
   status          Show the state of every container, and which area cores of dev-run are up.
-  logs [service]  Follow the logs (all services, or one: login, gateway, world, core-1, core-2, social, chat, postgres).
+  logs [service]  Follow the logs (all services, or one: login, gateway, world, core-a0 to core-a8, social, chat, postgres).
   dev             Development mode: only PostgreSQL in Docker; prints how to run services natively.
   dev-run         Development mode: start PostgreSQL, apply the schema, run all services natively:
                   the map "world" on nine cores, core-a0 to core-a8, one for each area
@@ -187,7 +187,7 @@ switch ($Command) {
         Initialize-EnvFile ".env" @{}
         Initialize-Certs
         # Stop containerised services so ports and core ids do not clash.
-        Invoke-Compose ".env" @("stop", "gateway", "chat", "social", "core-1", "core-2", "world", "login")
+        Invoke-Compose ".env" (@("stop", "gateway", "chat", "social") + $AreaCores.Name + @("world", "login"))
         Invoke-Compose ".env" @("up", "-d", "--wait", "postgres")
         $e = Read-EnvFile ".env"
         $env:DATABASE_URL = "postgres://mmo:$($e.POSTGRES_PASSWORD)@127.0.0.1:$($e.POSTGRES_PORT)/mmo"
@@ -254,7 +254,7 @@ switch ($Command) {
         $file = $Rest[0]
         Confirm-Destructive "This replaces ALL current game data with the contents of $file."
         # Game services must not write while the data is replaced.
-        Invoke-Compose ".env" @("stop", "gateway", "chat", "social", "core-1", "core-2", "world", "login")
+        Invoke-Compose ".env" (@("stop", "gateway", "chat", "social") + $AreaCores.Name + @("world", "login"))
         Invoke-Compose ".env" @("up", "-d", "--wait", "postgres")
         docker compose --env-file .env cp $file postgres:/tmp/restore.dump
         if ($LASTEXITCODE -ne 0) { throw "could not copy the backup into the container" }
@@ -267,7 +267,7 @@ switch ($Command) {
     "reset-db" {
         Confirm-Destructive "This DELETES every account, character and item in the development database. A backup is saved first."
         & $PSCommandPath backup
-        Invoke-Compose ".env" @("stop", "gateway", "chat", "social", "core-1", "core-2", "world", "login")
+        Invoke-Compose ".env" (@("stop", "gateway", "chat", "social") + $AreaCores.Name + @("world", "login"))
         docker compose --env-file .env exec -T postgres psql -U mmo -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS mmo WITH (FORCE)" -c "CREATE DATABASE mmo OWNER mmo"
         if ($LASTEXITCODE -ne 0) { throw "reset failed" }
         Invoke-Compose ".env" @("up", "-d", "--wait")

@@ -9,22 +9,20 @@ login ${user} ${user}-password
 character ${user}
 screenshot ${out}/walk-1-characters.png
 enter
-# New characters start in town; this walk is on the meadow.
-repeat_until map meadow
-  enter_portal
-end
-walk_to 2 2
+# The places are those of the town, which stands here on the large map.
+origin 140 1464
+walk_to 0 -10
 camera 140 20 9
 wait 0.7
 screenshot ${out}/walk-2-start.png
 help close
-# The box obstacle at (8, -6) is between these two points.
-walk_to 4 -6
+# The maypole at (-10.8, -6.4) is between these two points.
+walk_to -10.8 -3.5
 camera_behind
 wait 1
 screenshot ${out}/walk-3-before-obstacle.png
-walk_to 13 -6
-expect near 13 -6 0.5
+walk_to -10.8 -9.5
+expect near -10.8 -9.5 0.5
 camera_behind
 wait 1
 screenshot ${out}/walk-4-behind-obstacle.png
@@ -36,10 +34,10 @@ drag 300 -60
 scroll 3
 wait 0.5
 screenshot ${out}/walk-6-camera-dragged.png
-walk_to -9 -11
+walk_to 6 -11
 camera 45 25 10
 wait 1
-screenshot ${out}/walk-7-tree.png
-walk_to -6 6
+screenshot ${out}/walk-7-square.png
+walk_to 4 -8
 leave
 exit

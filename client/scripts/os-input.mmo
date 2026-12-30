@@ -1,6 +1,6 @@
 # Checks real window input. Run by os-input.ps1, which sends the window
 # messages; this script waits for their effect. Needs a second player ${other}
-# standing at 0 6 (os-input-dummy.mmo).
+# standing at 0 6 of the town (os-input-dummy.mmo).
 set me OsInput
 set other OsDummy
 set out client/screenshots
@@ -8,6 +8,8 @@ login ${me} ${me}-password
 character ${me}
 enter
 help close
+# The places are those of the town, which stands here on the large map.
+origin 140 1464
 walk_to 0 -2
 timeout 40
 wait_until player ${other} 8.3

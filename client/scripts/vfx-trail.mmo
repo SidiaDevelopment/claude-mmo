@@ -12,7 +12,9 @@ overall_timeout 280
 login showcase showcase1
 character Mira
 enter
-expect map town
+expect map world
+# The places below are those of the town, which stands here on the large map.
+origin 140 1464
 panel none
 interface off
 # The forge, for the particles that were there before: its fire and sparks
@@ -28,9 +30,13 @@ wait 0.5
 screenshot ${out}/chimneys.png
 eye off
 
-enter_portal
-expect map meadow
-walk_to 14 8
+# An open meadow before the gate.
+origin 0 0
+cue story_go world 252 1216
+wait 3
+walk_to 250 1218
+# Nobody else joins in.
+cue calm
 cue line_up
 wait 1
 film_rate 240
@@ -121,6 +127,7 @@ at 13.40
 screenshot ${out}/left-01.png
 at 14.66
 screenshot ${out}/left-02.png
+cue level_up
 at 15.92
 screenshot ${out}/left-03.png
 at 17.18

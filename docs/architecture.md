@@ -427,8 +427,9 @@ Tests that need a backend run against a separate Compose project
 
 ## 13. What changes
 
-* Two cores: `core-1` hosts `town` (safe, the start map), `core-2` hosts
-  `meadow` (hunting). Portals link them. A core can host any number of maps.
+* Several cores. At first `core-1` hosted `town` and `core-2` `meadow`, linked by
+  portals; now nine cores share the map `world` (see `compose.yaml`), and no
+  core hosts the two small maps. A core can host any number of maps.
 * Two new services, `social` and `chat`, reached by clients over the *social
   stream* through the gateway. **Neither is needed to fight**: cores never
   wait for them, and the gateway answers social requests with `Unavailable`
@@ -649,8 +650,8 @@ Views that must always be empty: `item_audit_mismatches`,
 | `CHAT_GRPC_URL` | gateway | `http://127.0.0.1:50056` |
 | `DATABASE_URL` | social | required |
 
-In Compose: `core-1` (`CORE_MAPS=town`), `core-2` (`CORE_MAPS=meadow`),
-`social`, `chat`. New characters start on `world.start_map` (`town`).
+In Compose: `core-a0` to `core-a8`, one for each area of `world`, `social`,
+`chat`. New characters start on `world.start_map` (`world`).
 
 ## 19. Client and bots additions
 
