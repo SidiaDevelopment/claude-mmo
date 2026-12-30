@@ -3,12 +3,12 @@ Backend control. Run from anywhere:  scripts\mmo.ps1 <command>
 
   up              Build and start the whole backend in Docker.
   down            Stop the backend. Data is kept.
-  status          Show the state of every container, and which area cores of dev-run are up.
+  status          Show the state of every container, and which area cores of dev are up.
   logs [service]  Follow the logs (all services, or one: login, gateway, world, core-a0 to core-a8, social, chat, postgres).
-  dev             Development mode: only PostgreSQL in Docker; prints how to run services natively.
-  dev-run         Development mode: start PostgreSQL, apply the schema, run all services natively:
+  dev             Development mode: start PostgreSQL, apply the schema, run all services natively:
                   the map "world" on nine cores, core-a0 to core-a8, one for each area
-                  (ports 50061 to 50069, logs\core-a0.log to logs\core-a8.log).
+                  (ports 50061 to 50069, logs\core-a0.log to logs\core-a8.log). "dev-run" is the same.
+  db              Only PostgreSQL in Docker, nothing else.
   backup          Save the database to backups\mmo-<time>.dump.
   restore <file>  Replace the database contents with a backup (asks first).
   reset-db        Delete ALL accounts, characters and items (asks first).
@@ -177,13 +177,14 @@ switch ($Command) {
         if ($Rest) { $logArgs += $Rest }
         Invoke-Compose ".env" $logArgs
     }
-    "dev" {
+    "db" {
         Initialize-EnvFile ".env" @{}
         Initialize-Certs
         Invoke-Compose ".env" @("up", "-d", "--wait", "postgres")
-        Write-Host "PostgreSQL is running in Docker. To run everything else natively:  scripts\mmo.ps1 dev-run"
+        Write-Host "PostgreSQL is running in Docker. To run everything else natively:  scripts\mmo.ps1 dev"
     }
-    "dev-run" {
+    # "dev-run" is the old name; "dev run" with a space lands here too.
+    { $_ -in "dev", "dev-run" } {
         Initialize-EnvFile ".env" @{}
         Initialize-Certs
         # Stop containerised services so ports and core ids do not clash.

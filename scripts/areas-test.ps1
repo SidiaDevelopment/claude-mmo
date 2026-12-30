@@ -34,7 +34,7 @@ function Find-Beside([string]$Name) {
     foreach ($folder in $Root, $Main) {
         if (Test-Path (Join-Path $folder $Name)) { return Join-Path $folder $Name }
     }
-    throw "$Name was not found in $Root or $Main (scripts\mmo.ps1 dev creates it)"
+    throw "$Name was not found in $Root or $Main (scripts\mmo.ps1 db creates it)"
 }
 
 $Settings = @{}

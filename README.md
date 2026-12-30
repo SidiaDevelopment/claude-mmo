@@ -189,7 +189,7 @@ reachable from this computer only.
 | `scripts\mmo.ps1 backup` | save the database to `backups\` |
 | `scripts\mmo.ps1 restore <file>` | load a backup (asks first) |
 | `scripts\mmo.ps1 reset-db` | delete all game data (asks first, saves a backup) |
-| `scripts\mmo.ps1 dev-run` | faster development mode: only PostgreSQL in Docker, services run natively, the map `world` on nine cores (`core-a0` to `core-a8`) |
+| `scripts\mmo.ps1 dev` | faster development mode: only PostgreSQL in Docker, services run natively, the map `world` on nine cores (`core-a0` to `core-a8`) |
 | `scripts\mmo.ps1 check` | quick check, about 3 minutes, no Docker: format, compile, lint, fast tests |
 | `scripts\mmo.ps1 check-full` | full diagnostic on a separate test backend (under an hour); run it only on purpose |
 | `scripts\mmo.ps1 maps` | check the maps, and find the ways of the townsfolk again where they changed |
