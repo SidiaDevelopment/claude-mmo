@@ -7,6 +7,7 @@
 use std::io::Write;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
+use std::thread::JoinHandle;
 
 use engine::{
     AmbientOcclusion, CloudQuality, Effects, GraphicsInterface, Lighting, RainQuality,
@@ -810,6 +811,8 @@ pub struct PreferencesFile {
     /// As they were in the last frame.
     current: Preferences,
     changed_at: Option<f64>,
+    /// The thread that writes the file: that waits for the disk.
+    writing: Option<JoinHandle<()>>,
 }
 
 impl PreferencesFile {
@@ -834,6 +837,7 @@ impl PreferencesFile {
             document,
             current,
             changed_at: None,
+            writing: None,
         }
     }
 
@@ -847,23 +851,47 @@ impl PreferencesFile {
             self.current = chosen;
             self.changed_at = Some(now);
         } else if self.changed_at.is_some_and(|at| now - at >= PAUSE) {
-            self.save();
+            // One after the other. Asked again in the next frame.
+            if self.writing.as_ref().is_none_or(JoinHandle::is_finished) {
+                self.write();
+            }
         }
     }
 
     /// Saves a change that is still waiting. Call before the program ends.
     pub fn save(&mut self) {
+        self.wait();
+        self.write();
+        self.wait();
+    }
+
+    fn wait(&mut self) {
+        if let Some(thread) = self.writing.take() {
+            let _ = thread.join();
+        }
+    }
+
+    fn write(&mut self) {
         // Also after a failure: the next change tries again, not every frame.
         if self.changed_at.take().is_none() {
             return;
         }
-        let Some(path) = &self.path else {
+        let Some(path) = self.path.clone() else {
             return;
         };
         self.current.write(&mut self.document);
-        if let Err(error) = write_document(path, &self.document) {
-            tracing::warn!("cannot save the settings in {}: {error}", path.display());
-        }
+        let document = self.document.clone();
+        self.writing = Some(std::thread::spawn(move || {
+            if let Err(error) = write_document(&path, &document) {
+                tracing::warn!("cannot save the settings in {}: {error}", path.display());
+            }
+        }));
+    }
+}
+
+impl Drop for PreferencesFile {
+    fn drop(&mut self) {
+        self.wait();
     }
 }
 
@@ -1040,9 +1068,11 @@ mod tests {
         assert!(!folder.file().exists(), "still being dragged");
         file.update(chosen, 12.0);
         file.update(chosen, 12.5);
+        file.wait();
         assert_eq!(folder.open().preferences(), chosen);
         std::fs::remove_file(folder.file()).unwrap();
         file.update(chosen, 20.0);
+        file.wait();
         assert!(!folder.file().exists(), "saved already");
     }
 

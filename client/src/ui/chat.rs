@@ -1,6 +1,8 @@
 //! The chat window: lines of all channels, a row of buttons that choose where
 //! the next line goes, and the text field.
 
+use std::collections::HashMap;
+
 use engine::egui::{self, Align2, Color32, Key, RichText, ScrollArea, TextEdit, Ui};
 use protocol::{ChatChannel, ChatScope, MAX_CHAT_LEN};
 
@@ -19,7 +21,11 @@ pub struct ChatWindow {
     input: String,
     /// The text field gets the keyboard in the next frame.
     focus: bool,
+    heights: Heights,
 }
+
+/// Of the lines, by their number and time: those out of sight are only left space for.
+type Heights = HashMap<(u64, u64), f32>;
 
 impl ChatWindow {
     pub fn focus(&mut self) {
@@ -35,7 +41,7 @@ impl ChatWindow {
                     .show(ui, |ui| {
                         ui.set_width(WIDTH);
                         ui.spacing_mut().item_spacing.y = 6.0;
-                        lines(ui, social, actions);
+                        lines(ui, social, &mut self.heights, actions);
                         channels(ui, social, actions);
                         self.field(ui, social, actions);
                     });
@@ -128,7 +134,7 @@ fn channels(ui: &mut Ui, social: &Social, actions: &mut Vec<Action>) {
     });
 }
 
-fn lines(ui: &mut Ui, social: &Social, actions: &mut Vec<Action>) {
+fn lines(ui: &mut Ui, social: &Social, heights: &mut Heights, actions: &mut Vec<Action>) {
     ScrollArea::vertical()
         .max_height(LINES_HEIGHT)
         .min_scrolled_height(LINES_HEIGHT)
@@ -139,8 +145,21 @@ fn lines(ui: &mut Ui, social: &Social, actions: &mut Vec<Action>) {
             if social.chat.lines().next().is_none() {
                 theme::note(ui, "Nobody has said anything yet.");
             }
-            for line in social.chat.lines() {
-                show_line(ui, social, line, actions);
+            let first = social.chat.total - social.chat.lines().count() as u64;
+            heights.retain(|(number, _), _| *number >= first);
+            for (number, line) in (first..).zip(social.chat.lines()) {
+                let id = (number, line.time.to_bits());
+                let top = ui.cursor().top();
+                let seen = ui.clip_rect().y_range().expand(20.0);
+                match heights.get(&id) {
+                    Some(height) if top + height < seen.min || top > seen.max => {
+                        ui.allocate_space(egui::vec2(1.0, *height));
+                    }
+                    _ => {
+                        let shown = ui.push_id(id, |ui| show_line(ui, social, line, actions));
+                        heights.insert(id, shown.response.rect.height());
+                    }
+                }
             }
         });
 }
@@ -195,5 +214,51 @@ fn scope_color(scope: &ChatScope) -> Color32 {
         ChatScope::Party => channel_color(&ChatChannel::Party),
         ChatScope::Guild => channel_color(&ChatChannel::Guild),
         ChatScope::Whisper | ChatScope::WhisperTo { .. } => WHISPER,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The texts that are laid out in a frame, without those that are not in view.
+    fn frame(ctx: &egui::Context, chat: &mut ChatWindow, social: &Social) -> Vec<String> {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0));
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| chat.show(ui.ctx(), social, &mut Vec::new()));
+        output.textures_delta.clear();
+        let texts = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        });
+        texts.filter(|text| text.contains("line")).collect()
+    }
+
+    #[test]
+    fn the_newest_lines_are_shown_and_none_is_laid_out_that_is_not() {
+        let ctx = egui::Context::default();
+        let (mut chat, mut social) = (ChatWindow::default(), Social::default());
+        for i in 0..150 {
+            // Some of them need more than one row.
+            let text = format!("line {i} {}", "and more ".repeat(i % 7 * 3));
+            social.chat.message(ChatScope::Map, "Mira", &text, i as f64);
+        }
+        for _ in 0..4 {
+            frame(&ctx, &mut chat, &social);
+        }
+        let all: f32 = chat.heights.values().sum();
+        for i in 150..260 {
+            let text = format!("line {i}");
+            social.chat.message(ChatScope::Map, "Mira", &text, i as f64);
+            frame(&ctx, &mut chat, &social);
+            let shown = frame(&ctx, &mut chat, &social);
+            assert!(shown.last().unwrap().ends_with(&text), "{shown:?}");
+            assert!((4..20).contains(&shown.len()), "{shown:?}");
+        }
+        assert!(all > 150.0 * 15.0);
+        assert_eq!(chat.heights.len(), 200, "old ones are forgotten");
     }
 }

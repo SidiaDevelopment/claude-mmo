@@ -35,13 +35,13 @@ pub fn sweep(ctx: &egui::Context) {
 }
 
 /// The panel as it is now, for this frame.
-fn screen(ctx: &egui::Context, name: &str) -> Option<Screen> {
+fn screen(ctx: &egui::Context, name: &str) -> Option<Arc<Screen>> {
     styles(ctx);
     let library = library(ctx);
     let mut library = library.lock().unwrap_or_else(PoisonError::into_inner);
     let frame = ctx.cumulative_frame_nr();
     library.sweep(frame);
-    let screen = library.open(name, frame).cloned();
+    let screen = library.open(name, frame);
     if screen.is_none() {
         tracing::warn!(panel = name, "the game has no such panel");
     }

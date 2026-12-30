@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use crate::catalogue::{flag, text, Catalogue, GamePart};
 use crate::file::{locate, ScreenFile};
@@ -443,7 +444,7 @@ impl Library {
     /// The panel, for showing it in the frame with this number: reads it if
     /// it is not open, reads it again if its file has changed. `None`: the
     /// game has no such panel.
-    pub fn open(&mut self, name: &str, frame: u64) -> Option<&Screen> {
+    pub fn open(&mut self, name: &str, frame: u64) -> Option<Arc<Screen>> {
         let panel = find(name)?;
         let folder = &self.folder;
         let (file, shown) = self.open.entry(panel.name).or_insert_with(|| {
@@ -455,7 +456,7 @@ impl Library {
         });
         *shown = frame;
         file.refresh();
-        Some(file.screen())
+        Some(file.shared())
     }
 
     /// What is wrong with a panel that is open, such as a component that is missing. Said
@@ -510,8 +511,8 @@ mod tests {
     fn a_panel_is_only_kept_while_it_is_open() {
         let mut library = Library::new(None);
         assert!(!library.is_open("death"));
-        let name = library.open("death", 1).map(|s| s.name.as_str());
-        assert_eq!(name, Some("death"));
+        let name = library.open("death", 1).map(|s| s.name.clone());
+        assert_eq!(name.as_deref(), Some("death"));
         library.sweep(2);
         assert!(library.is_open("death"), "it was shown in the last frame");
         library.sweep(3);

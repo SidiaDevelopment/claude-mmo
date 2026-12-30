@@ -40,7 +40,12 @@ struct Minimap {
     map: Option<MapId>,
     picture: Picture,
     reach: usize,
+    /// When they were worked out, and the goals.
+    goals: Option<(f64, Arc<[Goal]>)>,
 }
+
+/// Seconds between two looks at where the quests lead.
+const GOALS_EVERY: f64 = 0.25;
 
 enum Picture {
     /// A thread works on it.
@@ -51,10 +56,23 @@ enum Picture {
 }
 
 impl Minimap {
+    fn goals(&mut self, world: &World, now: f64) -> Arc<[Goal]> {
+        match &self.goals {
+            // Not if the clock was set back.
+            Some((at, goals)) if (*at..*at + GOALS_EVERY).contains(&now) => goals.clone(),
+            _ => {
+                let goals: Arc<[Goal]> = world.goals().into();
+                self.goals = Some((now, goals.clone()));
+                goals
+            }
+        }
+    }
+
     /// Has the picture of this map made, if it is another one, and takes it when it is done.
     fn follow(&mut self, ctx: &egui::Context, world: &World) {
         if self.map != Some(world.map.id) {
             self.map = Some(world.map.id);
+            self.goals = None;
             let (done, coming) = channel();
             let (map, ctx) = (world.map.clone(), ctx.clone());
             let work = move || {
@@ -99,6 +117,7 @@ fn kept(ctx: &egui::Context) -> Arc<Mutex<Minimap>> {
                 map: None,
                 picture: Picture::Missing,
                 reach: USUAL,
+                goals: None,
             }))
         };
         data.get_temp_mut_or_insert_with(id, new).clone()
@@ -133,7 +152,7 @@ fn whole(ui: &mut egui::Ui, world: &World, social: &Social, now: f64) {
     let view = View::whole(rect, world.map.min, world.map.max);
     let painter = ui.painter().with_clip_rect(rect);
     ground(&painter, &view, &kept.picture);
-    let goals = world.goals();
+    let goals = kept.goals(world, now);
     let markers = draw(&painter, &view, world, social, &goals, now);
     for marker in markers.iter().filter(|m| m.look == Look::Portal) {
         let font = theme::display(painter.ctx(), 18.0);
@@ -207,7 +226,7 @@ pub fn show(ctx: &egui::Context, world: &World, social: &Social, place: &Placed,
         let painter = ui.painter();
         ground(painter, &view, &kept.picture);
         north(painter, &view);
-        let goals = world.goals();
+        let goals = kept.goals(world, now);
         let markers = draw(painter, &view, world, social, &goals, now);
         rim(painter, &view);
 

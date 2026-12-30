@@ -126,6 +126,25 @@ milliseconds in each frame, and the thread spent most of its time waiting. The f
 a texture is used its smaller versions are made and it is compressed, up to 0.8 s for one
 model: `Textures` holds no lock meanwhile, and nothing else may either.
 
+### A part of the screen jumps for one frame
+
+**Cause:** an egui `Area` that hangs by its lower or right edge (`anchor`, `pivot`) is
+placed by the size it had in the **last** frame. The action bar stood 48 px off for a
+frame whenever the hint "E Talk to ..." above it came or went; the messages above the
+chat jumped with every line.
+**Fix:** what comes and goes gets an area of its own, or the size is worked out before
+and the area is put there with `fixed_pos` from its upper left corner. The test
+`the_bar_stays_where_it_is_when_a_hint_comes_and_goes` in `client/src/ui/hud.rs` shows
+how to compare the places of an area frame by frame without a window.
+
+### Names blink while one walks
+
+**Cause:** whether a name is behind something is asked of the obstacles for walking, and
+those of thin things are much thicker than what one sees (the maypole of the town: 1.2 m).
+**Fix:** `NARROW` in `client/src/view/nameplates.rs`: things up to 1.4 m wide hide no
+name, and others only after 0.3 s. To find such a case, print each change of
+`Sight::hidden` with the obstacle that was hit; pictures do not show it.
+
 ### egui 0.38, as it is used here
 
 * Panels: `egui::Panel::left/right/top/bottom(id).show(&mut ui, ..)` on a

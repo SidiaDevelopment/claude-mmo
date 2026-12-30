@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use bytemuck::{Pod, Zeroable};
@@ -870,8 +871,18 @@ impl MeshPass {
         }
         queue.write_buffer(&self.instances, 0, bytes);
 
-        let palette = scene.draws.palette();
-        let bytes: &[u8] = bytemuck::cast_slice(palette);
+        // The wind is put in before: each upload of its own costs more than the copy.
+        let mut palette = Cow::Borrowed(scene.draws.palette());
+        if !scene.draws.sways().is_empty() {
+            let wind = wind_settings(&scene.grass);
+            let wind: &[u8] = bytemuck::bytes_of(&wind);
+            let palette = palette.to_mut();
+            for place in scene.draws.sways() {
+                let settings = bytemuck::bytes_of_mut(&mut palette[*place as usize]);
+                settings[..wind.len()].copy_from_slice(wind);
+            }
+        }
+        let bytes: &[u8] = bytemuck::cast_slice(&palette);
         if bytes.len() as u64 > self.palette.size() {
             self.palette = palette_buffer(device, palette.len().next_power_of_two());
             self.globals_bind_group =
@@ -882,13 +893,6 @@ impl MeshPass {
             }
         }
         queue.write_buffer(&self.palette, 0, bytes);
-        if !scene.draws.sways().is_empty() {
-            let wind = wind_settings(&scene.grass);
-            for place in scene.draws.sways() {
-                let offset = u64::from(*place) * size_of::<Mat4>() as u64;
-                queue.write_buffer(&self.palette, offset, bytemuck::bytes_of(&wind));
-            }
-        }
 
         let quality = effects.ambient_occlusion;
         let new_occlusion = self.occlusion.prepare(device, targets.size(), quality);

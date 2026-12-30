@@ -2,7 +2,7 @@
 //! saves shows in the running game at once.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::component::Components;
@@ -16,7 +16,7 @@ pub struct ScreenFile {
     /// As it is in the file.
     stored: Screen,
     /// With the elements of its components in its instances: what is drawn.
-    screen: Screen,
+    screen: Arc<Screen>,
     components: Components,
     changed: Option<SystemTime>,
     looked: Instant,
@@ -33,7 +33,7 @@ impl ScreenFile {
     pub fn open(path: Option<PathBuf>, built_in: Screen) -> Self {
         let mut file = Self {
             path,
-            screen: built_in.clone(),
+            screen: Arc::new(built_in.clone()),
             components: Components::located(),
             stored: built_in,
             changed: None,
@@ -51,6 +51,11 @@ impl ScreenFile {
         &self.screen
     }
 
+    /// The same, to keep for a frame without a copy.
+    pub fn shared(&self) -> Arc<Screen> {
+        self.screen.clone()
+    }
+
     /// Looks for the components in this folder instead of that of the game.
     pub fn with_components(mut self, folder: Option<PathBuf>) -> Self {
         self.components = Components::new(folder);
@@ -59,7 +64,7 @@ impl ScreenFile {
     }
 
     fn expand(&mut self) {
-        self.screen = self.components.expand(&self.stored);
+        self.screen = Arc::new(self.components.expand(&self.stored));
         let missing = || self.components.missing_in(&self.stored).into_iter().next();
         self.problem = self.unread.clone().or_else(missing);
     }

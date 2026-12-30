@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use engine::egui::{
-    self, pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Response, RichText, Sense,
-    Stroke, StrokeKind, Ui,
+    self, pos2, vec2, Align2, Color32, FontId, Galley, Painter, Pos2, Rect, Response, RichText,
+    Sense, Stroke, StrokeKind, Ui,
 };
 use gamedata::SkillEffect;
 use interface::{Placed, Screen, ScreenFile};
@@ -117,7 +117,7 @@ pub fn show(
 
 /// The screen as the editor last saved it; the one that comes with the
 /// program where there is no file. The file is read again when it changes.
-fn screen(ctx: &egui::Context) -> Screen {
+fn screen(ctx: &egui::Context) -> Arc<Screen> {
     let id = egui::Id::unique("screen of the world");
     let file = ctx.data_mut(|data| {
         data.get_temp_mut_or_insert_with(id, || {
@@ -132,7 +132,7 @@ fn screen(ctx: &egui::Context) -> Screen {
     });
     let mut file = file.lock().unwrap_or_else(PoisonError::into_inner);
     file.refresh();
-    file.screen().clone()
+    file.shared()
 }
 
 /// The values of [`interface::hud::VALUES`], from the game.
@@ -191,10 +191,6 @@ impl interface::Source for Live<'_> {
             _ => return None,
         })
     }
-}
-
-fn area(id: &str, anchor: Align2, offset: [f32; 2]) -> egui::Area {
-    egui::Area::new(egui::Id::unique(id)).anchor(anchor, offset)
 }
 
 fn party(ctx: &egui::Context, world: &World, social: &Social, place: &Placed) {
@@ -259,7 +255,12 @@ fn target_frame(
     let (Some(id), Some(target)) = (world.target(), world.target_entity()) else {
         return;
     };
-    place.area("target").show(ctx, |ui| {
+    // One for each width: an area hangs where its size in the last frame puts it.
+    let area = match target.is_player() {
+        true => "target player",
+        false => "target",
+    };
+    place.area(area).show(ctx, |ui| {
         theme::panel().show(ui, |ui| {
             ui.set_width(if target.is_player() { 500.0 } else { 380.0 });
             ui.horizontal(|ui| {
@@ -394,16 +395,10 @@ fn banner(ctx: &egui::Context, world: &World, now: f64, at: Pos2) -> f32 {
 }
 
 fn messages(ctx: &egui::Context, world: &World, now: f64) {
-    let above_chat = chat::bottom(ctx) - chat::HEIGHT;
-    area(
-        "messages",
-        Align2::LEFT_BOTTOM,
-        [theme::EDGE_GAP, above_chat],
-    )
-    .interactable(false)
-    .show(ctx, |ui| {
-        ui.spacing_mut().item_spacing.y = 3.0;
-        for line in world.log.recent(now, MESSAGE_SECONDS, MAX_MESSAGES) {
+    let painter = ctx.layer_painter(egui::LayerId::background());
+    let lines = world.log.recent(now, MESSAGE_SECONDS, MAX_MESSAGES);
+    let lines: Vec<_> = lines
+        .map(|line| {
             let left = ((MESSAGE_SECONDS - (now - line.time)) as f32).clamp(0.0, 1.0);
             let color = match line.tone {
                 Tone::Info => theme::TEXT,
@@ -414,10 +409,26 @@ fn messages(ctx: &egui::Context, world: &World, now: f64) {
             if line.count > 1 {
                 text += &format!(" (x{})", line.count);
             }
-            let font = FontId::proportional(16.5);
-            let words = ui.painter().layout(text, font, color, 440.0);
-            let size = words.size() + vec2(24.0, 9.0);
-            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            let words = painter.layout(text, FontId::proportional(16.5), color, 440.0);
+            (words, color, left)
+        })
+        .collect();
+    if lines.is_empty() {
+        return;
+    }
+    let size = |words: &Galley| words.size() + vec2(24.0, 9.0);
+    let gap = 3.0;
+    let height: f32 = lines.iter().map(|(words, ..)| size(words).y + gap).sum();
+    // Put there by the height they have now. By that of the last frame, as an area does
+    // by itself, all of them would jump whenever one comes or goes.
+    let bottom = ctx.content_rect().bottom() + chat::bottom(ctx) - chat::HEIGHT;
+    let left_edge = ctx.content_rect().left() + theme::EDGE_GAP;
+    let corner = pos2(left_edge, bottom - (height - gap));
+    let area = egui::Area::new(egui::Id::unique("messages")).interactable(false);
+    area.fixed_pos(corner).constrain(false).show(ctx, |ui| {
+        ui.spacing_mut().item_spacing.y = gap;
+        for (words, color, left) in lines {
+            let (rect, _) = ui.allocate_exact_size(size(&words), Sense::hover());
             let painter = ui.painter();
             theme::plate(painter, rect, left);
             let strip = rect.with_max_x(rect.left() + 3.0);
@@ -436,13 +447,8 @@ fn action_bar(
     now: f64,
     actions: &mut Vec<Action>,
 ) {
-    place.area("actions").show(ctx, |ui| {
+    let bar = place.area("actions").show(ctx, |ui| {
         ui.vertical_centered(|ui| {
-            if let Some(hint) = interaction(world) {
-                if key_hint(ui, "E", &hint).clicked() {
-                    actions.push(Action::Interact);
-                }
-            }
             theme::panel()
                 .inner_margin(egui::Margin::same(BAR_MARGIN))
                 .show(ui, |ui| {
@@ -483,6 +489,20 @@ fn action_bar(
                 });
         });
     });
+    // Not in the area of the bar: that hangs by its lower edge where its size in the last
+    // frame puts it, so the bar would jump whenever a hint comes or goes.
+    if let Some(hint) = interaction(world) {
+        let words = key_words(ctx, &hint);
+        let size = key_hint_size(&words);
+        let gap = ctx.global_style().spacing.item_spacing.y;
+        let corner = bar.response.rect.center_top() - vec2(size.x * 0.5, size.y + gap);
+        let area = egui::Area::new(egui::Id::unique("interaction"));
+        area.fixed_pos(corner).default_size(size).show(ctx, |ui| {
+            if key_hint(ui, "E", words).clicked() {
+                actions.push(Action::Interact);
+            }
+        });
+    }
 }
 
 /// The way to the next level, in ten parts.
@@ -504,13 +524,19 @@ fn experience(ui: &mut Ui, world: &World, width: f32) {
     bar.on_hover_text(text);
 }
 
-/// A key and what it would do now, to click as well.
-fn key_hint(ui: &mut Ui, key: &str, text: &str) -> Response {
+fn key_words(ctx: &egui::Context, text: &str) -> Arc<Galley> {
     let font = FontId::proportional(theme::BODY);
-    let words = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), font, theme::GOLD);
-    let size = vec2(words.size().x + 78.0, 44.0);
+    let painter = ctx.layer_painter(egui::LayerId::background());
+    painter.layout_no_wrap(text.to_owned(), font, theme::GOLD)
+}
+
+fn key_hint_size(words: &Galley) -> egui::Vec2 {
+    vec2(words.size().x + 78.0, 44.0)
+}
+
+/// A key and what it would do now, to click as well.
+fn key_hint(ui: &mut Ui, key: &str, words: Arc<Galley>) -> Response {
+    let size = key_hint_size(&words);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let painter = ui.painter();
     painter.extend(theme::panel_shapes(rect));
@@ -761,5 +787,58 @@ fn death_notice(ctx: &egui::Context, dead: bool, actions: &mut Vec<Action>) {
     let clicked = window::show(ctx, "death", &interface::Values::new(), |_, _| {});
     if script.respawn.clicked(&clicked) {
         actions.push(Action::Respawn);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::testing;
+
+    /// Where the bar and the hint are in each of some frames.
+    fn frames(ctx: &egui::Context, world: &World, count: usize) -> Vec<(Rect, Option<Rect>)> {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0));
+        let layout = interface::hud::built_in().layout(screen);
+        let place = Placed {
+            reference: "action_bar".to_owned(),
+            part: "action_bar".to_owned(),
+            rect: layout.rect("action_bar").unwrap(),
+            anchor: interface::Anchor::Bottom,
+        };
+        let frame = |_| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let status = Status {
+                    dock: None,
+                    ping: None,
+                    fps: None,
+                    quests: false,
+                };
+                action_bar(ui.ctx(), world, &status, &place, 1.0, &mut Vec::new());
+            });
+            output.textures_delta.clear();
+            let area = |id: &str| ctx.memory(|m| m.area_rect(egui::Id::unique(id)));
+            (area("actions").unwrap(), area("interaction"))
+        };
+        (0..count).map(frame).collect()
+    }
+
+    #[test]
+    fn the_bar_stays_where_it_is_when_a_hint_comes_and_goes() {
+        let ctx = egui::Context::default();
+        let mut world = testing::world();
+        let bar = frames(&ctx, &world, 3)[2].0;
+        world.on_event(testing::loot(9, 1.0, true), 1.0);
+        assert!(interaction(&world).is_some());
+        for (now, hint) in frames(&ctx, &world, 3) {
+            assert_eq!(now, bar);
+            let hint = hint.unwrap();
+            assert!(hint.bottom() < bar.top() && bar.top() - hint.bottom() < 20.0);
+        }
+        let without = testing::world();
+        assert!(frames(&ctx, &without, 3).iter().all(|(now, _)| *now == bar));
     }
 }

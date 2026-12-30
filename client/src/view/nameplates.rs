@@ -2,8 +2,9 @@
 //! cover each other are moved apart; numbers may cover each other.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use engine::egui::{self, Align2, Color32, FontId, Painter, Pos2, Rect, Stroke};
+use engine::egui::{self, Align2, Color32, FontId, Galley, Painter, Pos2, Rect, Stroke};
 use engine::{Context, Ray, Vec2, Vec3};
 use gamedata::Obstacle;
 use protocol::{EntityId, Mark};
@@ -33,25 +34,31 @@ const ROLE: Color32 = Color32::from_rgb(178, 188, 168);
 const BAR: egui::Vec2 = egui::vec2(104.0, 10.0);
 /// Space between two plates.
 const GAP: f32 = 5.0;
-/// A plate that would have to move up farther than this is left out: it would
-/// no longer be clear whose it is.
+/// A plate that would have to move up farther than this stays at its place, over the
+/// others: it would no longer be clear whose it is.
 const MAX_LIFT: f32 = 150.0;
-/// Names of townsfolk move no farther than about one line: in a crowd only the nearest
-/// have one, close above their heads.
+/// Names of townsfolk move no farther than about one line, close above their heads.
 const TOWNSFOLK_LIFT: f32 = 26.0;
 /// An obstacle whose middle is this close to an open thing is that thing.
 const SAME: f32 = 0.2;
 /// Whoever is this far inside the box of an obstacle, in metres, is not hidden by it: it
 /// is there for a terrace with tables, on which nobody can walk.
 const WITHIN: f32 = 0.05;
+/// Half the width up to which a thing hides no name, in metres: posts, trunks, pillars. A
+/// name is wider, and what one walks around is often thicker than what one sees: the
+/// maypole takes 1.2 m.
+const NARROW: f32 = 0.7;
 /// Opacity of the target's plate while the target is behind an obstacle.
 const HIDDEN_TARGET: f32 = 0.3;
 /// Metres that a plate at its own place counts as nearer, so that two plates
 /// do not keep swapping.
 const KEEP_PLACE: f32 = 1.0;
-/// Seconds between two looks at whether somebody is hidden: every look compares two rays
+/// Seconds between two looks at whether somebody is hidden: every look compares a ray
 /// with all obstacles of the map.
 const LOOK_EVERY: f64 = 0.1;
+/// Seconds that something has to be in front of a name before the name goes. A post that
+/// passes between would make it blink.
+const HIDES_AFTER: f64 = 0.3;
 /// How large a mark above a name is, and the space between the two.
 const MARK: f32 = 25.0;
 const MARK_GAP: f32 = 7.0;
@@ -60,6 +67,8 @@ const OBJECT_WITHIN: f32 = 30.0;
 const OBJECT_HEIGHT: f32 = 1.1;
 /// How far a number rises, in pixels.
 const RISE: f32 = 70.0;
+/// Where it starts.
+const NUMBER_ABOVE: Vec3 = Vec3::new(0.0, 1.2, 0.0);
 
 /// Remembers where plates and numbers were, so that they move smoothly.
 #[derive(Default)]
@@ -74,25 +83,36 @@ pub struct Nameplates {
 #[derive(Clone, Copy)]
 struct Sight {
     hidden: bool,
+    /// Since when something is in front, if it is.
+    behind: Option<f64>,
     /// When to look again.
     again: f64,
 }
 
 impl Sight {
-    /// `look`: whether they are hidden now.
+    /// `look`: whether something is in front now.
     fn next(before: Option<Self>, id: EntityId, now: f64, look: impl FnOnce() -> bool) -> Self {
-        match before {
-            // Not if the clock was set back.
-            Some(before) if (now..=now + LOOK_EVERY).contains(&before.again) => before,
-            // Whoever came at the same time is not looked at together ever after.
-            None => Self {
-                hidden: look(),
-                again: now + LOOK_EVERY * (id.0 % 7 + 1) as f64 / 7.0,
-            },
-            Some(_) => Self {
-                hidden: look(),
-                again: now + LOOK_EVERY,
-            },
+        // Not if the clock was set back.
+        if let Some(before) = before {
+            if (now..=now + LOOK_EVERY).contains(&before.again) {
+                return before;
+            }
+        }
+        let since = before.and_then(|b| b.behind).filter(|since| *since <= now);
+        let behind = look().then(|| since.unwrap_or(now));
+        let hides = |since: f64| {
+            // Whoever comes into view behind something has no name from the start.
+            before.is_none_or(|b| b.hidden) || now - since >= HIDES_AFTER
+        };
+        // Whoever came at the same time is not looked at together ever after.
+        let part = match before {
+            Some(_) => 1.0,
+            None => (id.0 % 7 + 1) as f64 / 7.0,
+        };
+        Self {
+            hidden: behind.is_some_and(hides),
+            behind,
+            again: now + LOOK_EVERY * part,
         }
     }
 }
@@ -106,8 +126,9 @@ struct Shown {
 struct Plate<'a> {
     id: EntityId,
     entity: &'a Entity,
+    name: Arc<Galley>,
     /// A second line.
-    role: Option<&'a str>,
+    role: Option<Arc<Galley>>,
     /// What they have for the player, drawn above the name.
     mark: Mark,
     style: Style,
@@ -183,20 +204,22 @@ impl Nameplates {
         let blend = 1.0 - (-25.0 * ctx.frame_dt()).exp();
 
         let mut shown = HashMap::new();
+        let mut states = Vec::with_capacity(plates.len());
         for (plate, lift) in plates.iter().zip(lifts(&wanted)) {
             let before = self.plates.get(&plate.id);
-            let opacity = if lift.is_some() { plate.opacity } else { 0.0 };
-            let state = match (before, lift) {
-                (Some(before), lift) => Shown {
-                    lift: before.lift + (lift.unwrap_or(before.lift) - before.lift) * blend,
+            let opacity = plate.opacity;
+            let state = match before {
+                Some(before) => Shown {
+                    lift: before.lift + (lift - before.lift) * blend,
                     opacity: before.opacity + (opacity - before.opacity) * blend,
                 },
-                (None, lift) => Shown {
-                    lift: lift.unwrap_or(0.0),
-                    opacity,
-                },
+                None => Shown { lift, opacity },
             };
             shown.insert(plate.id, state);
+            states.push(state);
+        }
+        // Where they cover each other, the one that comes first is in front.
+        for (plate, state) in plates.iter().zip(states).rev() {
             if state.opacity > 0.02 {
                 let up = egui::vec2(0.0, -state.lift);
                 let mut painter = painter.clone();
@@ -251,10 +274,11 @@ impl Nameplates {
             } else {
                 models.height(&entity.kind) - lower
             };
-            let at = project(ctx, feet + Vec3::Y * (height + 0.25))?;
+            let place = feet + Vec3::Y * (height + 0.25);
+            let at = project(ctx, place)?;
             let stands = Vec2::new(feet.x, feet.z);
             let look = || {
-                is_hidden(eye, feet, height, |ray, reach| {
+                is_hidden(eye, place, |ray, reach| {
                     raycast::first_opaque(ray, world, reach, |obstacle| {
                         is_open(obstacle, open) || distance_to(obstacle, stands) < -WITHIN
                     })
@@ -274,14 +298,21 @@ impl Nameplates {
                 return None;
             }
             let at_its_place = shown.is_some_and(|s| s.lift < 1.0);
+            let (name, color, size) = plate_text(entity, style);
+            let name = painter.layout_no_wrap(name, FontId::proportional(size), color);
+            let role = role.filter(|_| !has_bar(entity, style));
+            let role = role.map(|role| {
+                painter.layout_no_wrap(role.to_owned(), FontId::proportional(14.0), ROLE)
+            });
             Some(Plate {
                 id: *id,
                 entity,
-                role,
                 mark,
                 style,
                 at,
-                rect: plate_rect(painter, at, (entity, mark), role, style),
+                rect: plate_rect(at, (entity, mark), (&name, role.as_deref()), style),
+                name,
+                role,
                 opacity,
                 distance: feet.distance(eye) - if at_its_place { KEEP_PLACE } else { 0.0 },
             })
@@ -303,7 +334,7 @@ impl Nameplates {
         for number in &world.effects.numbers {
             let known = self.numbers.get(&number.id).copied();
             let hidden = known.unwrap_or_else(|| {
-                is_hidden(eye, number.at, 1.0, |ray, reach| {
+                is_hidden(eye, number.at + NUMBER_ABOVE, |ray, reach| {
                     raycast::first_opaque(ray, world, reach, |o| is_open(o, open))
                 })
             });
@@ -311,7 +342,7 @@ impl Nameplates {
             if hidden {
                 continue;
             }
-            let Some(start) = project(ctx, number.at + Vec3::Y * 1.2) else {
+            let Some(start) = project(ctx, number.at + NUMBER_ABOVE) else {
                 continue;
             };
             let age = ((now - number.start) / NUMBER_SECONDS) as f32;
@@ -320,7 +351,11 @@ impl Nameplates {
             let font = theme::display(painter.ctx(), size);
             let at = start - egui::vec2(0.0, RISE * age);
             let fade = ((1.0 - age) * 2.0).clamp(0.0, 1.0);
-            label(painter, at, &number.text, color.gamma_multiply(fade), font);
+            // Not in the colour: egui would lay out the text again in every frame.
+            let mut painter = painter.clone();
+            painter.set_opacity(fade);
+            let text = painter.layout_no_wrap(number.text.clone(), font, color);
+            label(&painter, at, &text, color);
         }
         self.numbers = numbers;
     }
@@ -338,8 +373,8 @@ fn name_objects(ctx: &Context, painter: &Painter, world: &World, own_position: V
         let mut painter = painter.clone();
         painter.set_opacity(clear);
         let font = FontId::proportional(19.0);
-        let line = painter.layout_no_wrap(object.name.clone(), font.clone(), STEP);
-        label(&painter, at, &object.name, STEP, font);
+        let line = painter.layout_no_wrap(object.name.clone(), font, STEP);
+        label(&painter, at, &line, STEP);
         let up = line.size().y + MARK_GAP + MARK * 0.5;
         draw_mark(&painter, at - egui::vec2(0.0, up), MARK, Mark::Step);
     }
@@ -350,12 +385,19 @@ fn is_passer_by(plate: &Plate) -> bool {
     matches!(plate.entity.kind, Kind::Townsperson { .. }) && plate.mark == Mark::Nothing
 }
 
-/// Whether one sees through what the obstacle is there for. `open`: where such things
-/// stand.
+/// Whether one sees through what the obstacle is there for, or past it. `open`: where
+/// things stand that one sees through.
 fn is_open(obstacle: &Obstacle, open: &[Vec2]) -> bool {
-    let (Obstacle::Box { center, .. } | Obstacle::Cylinder { center, .. }) = obstacle;
+    let (center, half) = match obstacle {
+        Obstacle::Box {
+            center,
+            half_extents: [x, z],
+            ..
+        } => (center, x.max(*z)),
+        Obstacle::Cylinder { center, radius, .. } => (center, *radius),
+    };
     let middle = Vec2::from(*center);
-    open.iter().any(|at| at.distance(middle) < SAME)
+    half <= NARROW || open.iter().any(|at| at.distance(middle) < SAME)
 }
 
 fn number_style(number: &FloatingText) -> (Color32, f32) {
@@ -370,8 +412,8 @@ fn number_style(number: &FloatingText) -> (Color32, f32) {
 }
 
 /// How far each plate must move up to be clear of those before it in the
-/// list, or `None` if that is farther than it may.
-fn lifts(wanted: &[(Rect, f32)]) -> Vec<Option<f32>> {
+/// list. Not at all if that is farther than it may.
+fn lifts(wanted: &[(Rect, f32)]) -> Vec<f32> {
     let mut placed: Vec<Rect> = Vec::new();
     let mut place = |(rect, most): &(Rect, f32)| {
         let mut lift = 0.0;
@@ -380,11 +422,11 @@ fn lifts(wanted: &[(Rect, f32)]) -> Vec<Option<f32>> {
             let here = rect.translate(egui::vec2(0.0, -lift));
             let Some(other) = placed.iter().find(|p| overlap(p, &here)) else {
                 placed.push(here);
-                return Some(lift);
+                return lift;
             };
             lift = rect.max.y - other.min.y + GAP;
         }
-        None
+        0.0
     };
     wanted.iter().map(&mut place).collect()
 }
@@ -393,22 +435,15 @@ fn overlap(a: &Rect, b: &Rect) -> bool {
     a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y
 }
 
-/// Neither the upper nor the lower half of a body can be seen from `eye`.
+/// Whether a place, where a name is, cannot be seen from `eye`.
 /// `opaque`: the distance to the first thing on a ray, up to a distance.
-fn is_hidden(
-    eye: Vec3,
-    feet: Vec3,
-    height: f32,
-    opaque: impl Fn(&Ray, f32) -> Option<f32>,
-) -> bool {
-    [0.9, 0.35].iter().all(|part| {
-        let to = feet + Vec3::Y * height * *part - eye;
-        let ray = Ray {
-            origin: eye,
-            direction: to.normalize_or_zero(),
-        };
-        opaque(&ray, to.length()).is_some_and(|d| d < to.length())
-    })
+fn is_hidden(eye: Vec3, place: Vec3, opaque: impl Fn(&Ray, f32) -> Option<f32>) -> bool {
+    let to = place - eye;
+    let ray = Ray {
+        origin: eye,
+        direction: to.normalize_or_zero(),
+    };
+    opaque(&ray, to.length()).is_some_and(|d| d < to.length())
 }
 
 fn project(ctx: &Context, world: Vec3) -> Option<Pos2> {
@@ -448,23 +483,14 @@ fn has_bar(entity: &Entity, style: Style) -> bool {
     style.bar && !entity.dead && entity.max_hp > 0
 }
 
-/// What a townsperson is, below the name.
-fn role_font() -> FontId {
-    FontId::proportional(14.0)
-}
-
 /// What a plate covers if its bottom centre is at `at`.
 fn plate_rect(
-    painter: &Painter,
     at: Pos2,
     (entity, mark): (&Entity, Mark),
-    role: Option<&str>,
+    (name, role): (&Galley, Option<&Galley>),
     style: Style,
 ) -> Rect {
-    let (name, color, size) = plate_text(entity, style);
-    let text = painter
-        .layout_no_wrap(name, FontId::proportional(size), color)
-        .size();
+    let text = name.size();
     let above = match mark {
         Mark::Nothing => 0.0,
         _ => MARK + MARK_GAP,
@@ -473,10 +499,7 @@ fn plate_rect(
     let (width, bar) = if has_bar(entity, style) {
         (text.x.max(size.x + 4.0), size.y + 5.0)
     } else {
-        let role = role.map_or(egui::Vec2::ZERO, |role| {
-            let line = painter.layout_no_wrap(role.to_owned(), role_font(), ROLE);
-            line.size()
-        });
+        let role = role.map_or(egui::Vec2::ZERO, Galley::size);
         (text.x.max(role.x), role.y)
     };
     Rect::from_min_max(
@@ -487,8 +510,7 @@ fn plate_rect(
 
 fn draw_plate(painter: &Painter, at: Pos2, plate: &Plate) {
     let (entity, style) = (plate.entity, plate.style);
-    let (name, color, size) = plate_text(entity, style);
-    let font = FontId::proportional(size);
+    let (name, color) = (&plate.name, name_color(&entity.kind));
     if plate.mark != Mark::Nothing {
         let size = MARK;
         let top = at.y - plate.rect.height() + 2.0;
@@ -500,17 +522,16 @@ fn draw_plate(painter: &Painter, at: Pos2, plate: &Plate) {
         );
     }
     if !has_bar(entity, style) {
-        let height = plate.role.map_or(0.0, |role| {
-            label(painter, at, role, ROLE, role_font());
-            let line = painter.layout_no_wrap(role.to_owned(), role_font(), ROLE);
-            line.size().y
+        let height = plate.role.as_ref().map_or(0.0, |role| {
+            label(painter, at, role, ROLE);
+            role.size().y
         });
-        label(painter, at - egui::vec2(0.0, height), &name, color, font);
+        label(painter, at - egui::vec2(0.0, height), name, color);
         return;
     }
     let size = BAR;
     let above = at - egui::vec2(0.0, size.y + 5.0);
-    label(painter, above, &name, color, font);
+    label(painter, above, name, color);
     let bar = Rect::from_center_size(at - egui::vec2(0.0, size.y * 0.5), size);
     let fill = theme::health_color(entity);
     let part = entity.hp as f32 / entity.max_hp.max(1) as f32;
@@ -608,19 +629,15 @@ fn bubble(painter: &Painter, middle: Pos2, size: f32) {
     }
 }
 
-/// `at` is the bottom centre of the text.
-fn label(painter: &Painter, at: Pos2, text: &str, color: Color32, font: FontId) {
+/// `at` is the bottom centre of the text, which is laid out in `color`.
+fn label(painter: &Painter, at: Pos2, text: &Arc<Galley>, color: Color32) {
+    let corner = Align2::CENTER_BOTTOM.anchor_size(at, text.size()).min;
     let shadow = Color32::from_black_alpha((color.a() as f32 * 0.85) as u8);
     for offset in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
-        painter.text(
-            at + egui::vec2(offset.0, offset.1),
-            Align2::CENTER_BOTTOM,
-            text,
-            font.clone(),
-            shadow,
-        );
+        let at = corner + egui::vec2(offset.0, offset.1);
+        painter.galley_with_override_text_color(at, text.clone(), shadow);
     }
-    painter.text(at, Align2::CENTER_BOTTOM, text, font, color);
+    painter.galley(corner, text.clone(), color);
 }
 
 /// `part` is how much of it is filled, 0..1.
@@ -662,11 +679,11 @@ mod tests {
             rect(300.0, 0.0),
         ];
         let lifts = lifts(&wanted.map(|r| (r, MAX_LIFT)));
-        assert_eq!((lifts[0], lifts[3]), (Some(0.0), Some(0.0)));
+        assert_eq!((lifts[0], lifts[3]), (0.0, 0.0));
         let placed: Vec<Rect> = wanted
             .iter()
             .zip(&lifts)
-            .map(|(r, lift)| r.translate(egui::vec2(0.0, -lift.unwrap())))
+            .map(|(r, lift)| r.translate(egui::vec2(0.0, -lift)))
             .collect();
         for (i, a) in placed.iter().enumerate() {
             assert!(placed[..i].iter().all(|b| !overlap(a, b)), "{placed:?}");
@@ -675,20 +692,17 @@ mod tests {
 
     #[test]
     fn a_crowd_does_not_become_a_tower() {
-        let shown = |most| {
+        let moved = |most| {
             let lifts = lifts(&[(rect(0.0, 0.0), most); 30]);
-            lifts.iter().flatten().count()
+            assert_eq!(lifts.len(), 30, "each keeps its name");
+            lifts.iter().filter(|lift| **lift > 0.0).count()
         };
-        assert!((3..=5).contains(&shown(MAX_LIFT)), "{}", shown(MAX_LIFT));
-        assert_eq!(
-            shown(TOWNSFOLK_LIFT),
-            1,
-            "only the nearest of the townsfolk"
-        );
+        assert!((2..=4).contains(&moved(MAX_LIFT)), "{}", moved(MAX_LIFT));
+        assert_eq!(moved(TOWNSFOLK_LIFT), 0);
     }
 
     #[test]
-    fn one_sees_through_a_stall_but_not_through_a_house() {
+    fn one_sees_through_a_stall_and_past_a_pole_but_not_through_a_house() {
         let boxed = |x: f32| Obstacle::Box {
             center: [x, 5.0],
             half_extents: [1.5, 0.8],
@@ -698,6 +712,13 @@ mod tests {
         let stalls = [Vec2::new(4.02, 5.02)];
         assert!(is_open(&boxed(4.0), &stalls));
         assert!(!is_open(&boxed(7.0), &stalls));
+        let round = |radius| Obstacle::Cylinder {
+            center: [7.0, 5.0],
+            radius,
+            height: 8.0,
+        };
+        assert!(is_open(&round(0.62), &[]), "the maypole");
+        assert!(!is_open(&round(2.0), &[]), "a tower");
     }
 
     #[test]
@@ -714,12 +735,31 @@ mod tests {
             assert!(if frame < 50 {
                 !hidden
             } else {
-                hidden || frame < 61
+                hidden || frame < 95
             });
         }
         assert!((9..=12).contains(&looks), "{looks}");
         let back = Sight::next(sight, EntityId(3), 1.0, || false);
         assert!(!back.hidden, "the clock was set back");
+    }
+
+    #[test]
+    fn a_name_does_not_blink_when_a_post_passes() {
+        // Something is in front from 1.0 to 1.2 and from 2.0 to 3.0.
+        let behind = |now: f64| (1.0..1.2).contains(&now) || (2.0..3.0).contains(&now);
+        let mut sight = None;
+        for frame in 0..400 {
+            let now = f64::from(frame) * 0.01;
+            let next = Sight::next(sight, EntityId(3), now, || behind(now));
+            match now {
+                n if n < 2.25 || n > 3.15 => assert!(!next.hidden, "{n}"),
+                n if n > 2.45 && n < 2.95 => assert!(next.hidden, "{n}"),
+                _ => {}
+            }
+            sight = Some(next);
+        }
+        let first = Sight::next(None, EntityId(3), 5.0, || true);
+        assert!(first.hidden, "who comes into view behind something");
     }
 
     #[test]
@@ -732,10 +772,11 @@ mod tests {
         }];
         let wall = |ray: &Ray, _| raycast::first_obstacle(ray, &wall);
         let eye = Vec3::new(0.0, 1.5, 0.0);
-        let behind = Vec3::new(0.0, 0.0, 10.0);
-        assert!(is_hidden(eye, behind, 1.8, wall));
-        assert!(!is_hidden(eye, Vec3::new(0.0, 0.0, 3.0), 1.8, wall));
-        assert!(!is_hidden(eye.with_y(20.0), behind, 1.8, wall));
-        assert!(!is_hidden(eye, Vec3::new(8.0, 0.0, 10.0), 1.8, wall));
+        let behind = Vec3::new(0.0, 2.0, 10.0);
+        assert!(is_hidden(eye, behind, wall));
+        assert!(!is_hidden(eye, behind.with_y(4.0), wall), "above the wall");
+        assert!(!is_hidden(eye, Vec3::new(0.0, 2.0, 3.0), wall));
+        assert!(!is_hidden(eye.with_y(20.0), behind, wall));
+        assert!(!is_hidden(eye, Vec3::new(8.0, 2.0, 10.0), wall));
     }
 }

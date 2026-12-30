@@ -37,8 +37,9 @@ pub fn server_config(cert: &Path, key: &Path) -> anyhow::Result<ServerConfig> {
         .receive_window(VarInt::from_u32(64 * 1024))
         .datagram_receive_buffer_size(Some(32 * 1024))
         // When this is full, quinn drops the oldest datagrams, which is what
-        // outdated positions deserve.
-        .datagram_send_buffer_size(128 * 1024)
+        // outdated positions deserve. Small, so that a slow line gets new ones: they go
+        // out before what happens in a fight. A few updates of a crowd fit.
+        .datagram_send_buffer_size(16 * 1024)
         .max_idle_timeout(Some(IdleTimeout::from(IDLE_TIMEOUT)))
         .keep_alive_interval(Some(KEEP_ALIVE));
 
