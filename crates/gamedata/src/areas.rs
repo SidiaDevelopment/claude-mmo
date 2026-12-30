@@ -22,7 +22,12 @@ pub struct AreaGrid {
 impl AreaGrid {
     /// The cut of this map. None: the map is one piece and one core runs all of it.
     pub fn of(map: &MapDef) -> Option<Self> {
-        (map.key == WORLD_KEY).then_some(Self { columns: 3, rows: 3, min: map.min, max: map.max })
+        (map.key == WORLD_KEY).then_some(Self {
+            columns: 3,
+            rows: 3,
+            min: map.min,
+            max: map.max,
+        })
     }
 
     pub fn count(&self) -> u8 {
@@ -41,7 +46,10 @@ impl AreaGrid {
         let (column, row) = (index % self.columns, index / self.columns);
         let width = (self.max[0] - self.min[0]) / f32::from(self.columns);
         let depth = (self.max[1] - self.min[1]) / f32::from(self.rows);
-        let min = [self.min[0] + width * f32::from(column), self.min[1] + depth * f32::from(row)];
+        let min = [
+            self.min[0] + width * f32::from(column),
+            self.min[1] + depth * f32::from(row),
+        ];
         (min, [min[0] + width, min[1] + depth])
     }
 
@@ -97,7 +105,12 @@ mod tests {
     use super::AreaGrid;
 
     fn grid() -> AreaGrid {
-        AreaGrid { columns: 3, rows: 3, min: [0.0, 0.0], max: [1536.0, 1536.0] }
+        AreaGrid {
+            columns: 3,
+            rows: 3,
+            min: [0.0, 0.0],
+            max: [1536.0, 1536.0],
+        }
     }
 
     #[test]
