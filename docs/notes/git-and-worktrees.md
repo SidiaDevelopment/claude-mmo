@@ -56,3 +56,11 @@ take away what the shared crate has.
 ### Worktrees of other agents
 
 `git worktree list` shows them. Remove only your own.
+
+### Edits land in the worktree of another agent
+
+**Cause:** agents of one session share the scratchpad. A helper file there with a common name
+(`env.sh`, with a `cd` in it) was overwritten by another agent, and the next edits went to
+that agent's worktree.
+**Fix:** a folder of your own in the scratchpad, and a helper that stops if
+`git branch --show-current` is not your branch.

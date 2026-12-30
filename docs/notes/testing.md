@@ -43,6 +43,26 @@ engine` since.
 checks and at `git log` of the file. If it is plainly out of date and
 small, correct it and say so in the report; otherwise report it.
 
+### `cargo test -p bots`: the four tests of `thin.rs` fail in a new worktree
+
+**Cause:** there is no `certs/ca.pem`; it is made by `scripts\mmo.ps1 up` and not checked in.
+
+### `scripts\areas-test.ps1 up` while another agent uses it
+
+**Cause:** ports and the database `mmo_test_areas` are the same for all worktrees, and `up`
+makes the database anew. It does not see a stack that was started from another worktree.
+**Fix:** first `netstat -ano | grep ":22051 "`; if something listens there, wait.
+
+### `bots suite` leaves out `transfer`
+
+It goes from map to map through a portal, and `world` has none. It is run again as soon as the
+start map has one.
+
+### The character dies in the middle of a script about the large map
+
+**Cause:** in the showcase the monsters of `world` fight back. `cue calm` before the pictures,
+`cue level_up` to fill the health.
+
 ## Tips
 
 ### What a player sees at the start, with a script
