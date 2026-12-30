@@ -903,5 +903,13 @@ runs whole maps as described above.
   (`HandOverCharacter`, fenced by the epoch like every write), sends the state
   over the border and tells the gateway (`HandedOver`), which attaches the
   session to the new core. The client gets no `EnteredWorld`.
+* **What crosses with a player:** also its conversation, its quests and offers, and
+  whoever follows it. A person of the town who follows somebody is always on that
+  player's core (`sim/townsfolk/abroad.rs`); afterwards the core they live on gets
+  them back. It is told every second that they are still away, and after 5 s
+  without a word puts them back into their day. A talker on another core is
+  announced to the core of the one spoken to (`Message::Speaks`), so that they
+  stop. Offers to join a quest go to the cores of the party members nearby
+  (`Message::Offer`). Trades still end, and need both players on one core.
 * **Clock:** all cores count ticks from one moment, kept in `world_clock`.
 * **F6** in the client shows the borders and which core owns whom.

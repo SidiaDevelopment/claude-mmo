@@ -452,10 +452,11 @@ impl Bot {
         while distance(self.position()?, goal) > near {
             ensure!(
                 Instant::now() < deadline,
-                "{} did not get from {:?} to {goal:?} in {} s",
+                "{} did not get from {:?} to {goal:?} in {} s ({} deaths)",
                 self.name,
                 self.position()?,
-                TRAVEL_LIMIT.as_secs()
+                TRAVEL_LIMIT.as_secs(),
+                self.view.counters.deaths
             );
             self.frame_toward(goal, near * 0.5).await?;
         }

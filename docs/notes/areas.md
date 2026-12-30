@@ -53,6 +53,13 @@ sees them, and both cores could write otherwise.
 `Player` or `Character` does not compile in `take_in` until it is set there:
 decide whether it travels or ends, and do not just give it a default.
 
+### People and stories on several cores
+
+`town_world` in `tests/borders.rs` puts chosen people of the real town, with the real stories,
+on the empty test map. Which core somebody lives on follows from the spot of their day, so
+moving the spot moves them to another core. `Realm::enter` puts a player on the core of its
+place: to have one that is kept beyond the border, let it walk there.
+
 ### A test needs a hand-over
 
 It comes 20 m behind the line and not in a fight: a wolf near the way (it notices at 9 m) keeps
@@ -78,6 +85,11 @@ border under the eyes of another and lets six fight at camps that lie on both
 sides of one. It expects no change of the core within the overlap zone. `scripts\areas-test.ps1 up`, `check` and `down` do all of it beside the
 development backend, with ports (22xxx) and a database of their own. Build
 nothing else during `check`: it measures pauses.
+`down` before building again: the running cores lock `core.exe` ("Access is denied").
+A bot that "did not get from A to B" is often dead: `world` has 398 camps, some around every
+place where four areas meet, and a newcomer has 100 health. The message says so.
+Once a hunter "was told of 111 gold and has 125": the check read the database before the messages
+that had just come in. It now compares for up to 8 s. If it still says so, it is a real loss.
 The bots only notice a pause while somebody reads their messages: `idle` a bot
 before its `longest_silence` is reset, or the time you were busy with another
 one is counted.
