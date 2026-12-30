@@ -35,6 +35,7 @@ members = [
     "tools/assetgen",
     "tools/storycheck",
     "tools/maptool",
+    "tools/worldgen",
     "tools/release",
 ]
 

@@ -13,7 +13,7 @@ max_mana = 50                # at level 1
 mana_regen_per_5s = 4        # always, also in combat
 
 [world]
-start_map = "town"           # where new characters begin
+start_map = "world"          # where new characters begin
 view_distance = 80.0         # metres; how far players see entities
 loot_lifetime_secs = 60      # unclaimed drops disappear after this
 loot_pickup_range = 3.0

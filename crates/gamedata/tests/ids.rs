@@ -42,7 +42,7 @@ fn ids_stay_as_they_are() {
             "broken_trap",
         ],
     );
-    check(&data.maps, &["town", "meadow"]);
+    check(&data.maps, &["town", "meadow", "world"]);
     check(&data.monsters, &["wolf", "boar", "bandit", "alpha_wolf"]);
     check(&data.npcs, &["merchant"]);
     check(
@@ -54,7 +54,7 @@ fn ids_stay_as_they_are() {
 #[test]
 fn references_become_ids() {
     let data = GameData::load(repository_data()).unwrap();
-    assert_eq!(data.game.world.start_map, data.maps["town"].id);
+    assert_eq!(data.game.world.start_map, data.maps["world"].id);
     assert_eq!(data.maps["town"].portal[0].target_map, MapId(2));
     assert_eq!(data.maps["town"].npc[0].npc, NpcId(1));
     let pelt = data.monsters["wolf"]
@@ -433,15 +433,21 @@ fn areas_and_objects_are_on_their_maps() {
     }
     assert!(data.area(AreaId(99)).is_none() && data.object(ObjectId(99)).is_none());
 
-    let (map, quay) = data.area(AreaId(1)).unwrap();
-    assert_eq!(map.key, "town");
+    // The large map has them all as well, and it is the one that is played.
+    assert_eq!(data.area(AreaId(1)).unwrap().0.key, "world");
+    assert_eq!(data.object(ObjectId(2)).unwrap().0.key, "world");
+    let area = |map: &str, id: u16| {
+        let map = &data.maps[map];
+        map.area.iter().find(|a| a.id == AreaId(id)).unwrap()
+    };
+    let quay = area("town", 1);
     assert!(quay.contains([9.25, 36.75]) && !quay.contains([9.25, 40.0]));
-    let (map, camp) = data.area(AreaId(2)).unwrap();
-    assert_eq!(map.key, "meadow");
+    let camp = area("meadow", 2);
     assert!(camp.contains([0.0, -62.9]) && !camp.contains([0.0, -63.1]));
     // Whoever is at the fire is in the camp, and the fire is the only one with
     // a model of its own.
-    let fire = data.object(ObjectId(2)).unwrap().1;
+    let fires = data.maps["meadow"].object.iter();
+    let fire = fires.clone().find(|o| o.id == ObjectId(2)).unwrap();
     assert!(camp.contains(fire.position) && fire.model.is_some());
     assert_eq!(data.object(ObjectId(1)).unwrap().1.model, None);
     let models = repository_data().join("../assets");

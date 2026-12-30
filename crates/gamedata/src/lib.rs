@@ -482,6 +482,13 @@ pub struct MapDef {
     pub scene: Arc<Scene>,
 }
 
+impl MapDef {
+    /// Whether nobody can fight there: the whole map is safe, or an area around the place is.
+    pub fn is_safe_at(&self, x: f32, z: f32) -> bool {
+        self.safe || self.area.iter().any(|a| a.safe && a.contains([x, z]))
+    }
+}
+
 // ------------------------------------------------------------- npcs.toml ---
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -740,11 +747,18 @@ impl GameData {
         resolve(&files.drafts, &files.components, kinds, retired)
     }
 
+    /// Areas and objects of the old maps are on the large one as well, which is the one that
+    /// is played.
+    fn large_map_first(&self) -> impl Iterator<Item = &MapDef> {
+        let large = self.maps.by_key(areas::WORLD_KEY);
+        let others = self.maps.iter().filter(|m| m.key != areas::WORLD_KEY);
+        large.into_iter().chain(others)
+    }
+
     /// An area and the map that it is on.
     pub fn area(&self, id: AreaId) -> Option<(&MapDef, &Area)> {
         let mut areas = self
-            .maps
-            .iter()
+            .large_map_first()
             .flat_map(|m| m.area.iter().map(move |a| (m, a)));
         areas.find(|(_, area)| area.id == id)
     }
@@ -752,8 +766,7 @@ impl GameData {
     /// An object and the map that it is on.
     pub fn object(&self, id: ObjectId) -> Option<(&MapDef, &ObjectDef)> {
         let mut objects = self
-            .maps
-            .iter()
+            .large_map_first()
             .flat_map(|m| m.object.iter().map(move |o| (m, o)));
         objects.find(|(_, object)| object.id == id)
     }
