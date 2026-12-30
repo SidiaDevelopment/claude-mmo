@@ -49,8 +49,9 @@ struct Globals {
     // For `ambient_at` in `sky.wgsl`: lowest corner of the space that it is
     // calculated in, 1 if there is one; 1 / its size in metres, side of a cell;
     // layers of the first picture and of those behind it, 1 if the latter are
-    // filled.
-    surroundings: array<vec4<f32>, 3>,
+    // filled, how much there is outside of the part that follows; the corners of
+    // that part along x and z, as parts of the size.
+    surroundings: array<vec4<f32>, 4>,
     // What is worked out once for a place; see `Settings` in `baked.rs`.
     still_sun_view: mat4x4<f32>,
     still_sun: vec4<f32>,
