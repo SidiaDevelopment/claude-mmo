@@ -50,6 +50,7 @@ use crate::ui::performance::{PerformanceWindow, Sources};
 use crate::ui::{self, theme, Action, Dock, Panels};
 use crate::view::actors::{self, Actors, Models};
 use crate::view::backdrop::{self, Backdrop};
+use crate::view::cores::CoreView;
 use crate::view::intro::Intro;
 use crate::view::nameplates::Nameplates;
 use crate::view::picking;
@@ -174,6 +175,8 @@ pub struct Client {
     performance_window: PerformanceWindow,
     /// The sky window is open (F4).
     sky_window: bool,
+    /// Which core runs what (F6).
+    cores: CoreView,
     sky: SkyTuning,
     pub weather: Control,
     /// Spent on the user interface in the last frame.
@@ -283,6 +286,7 @@ impl Client {
             performance: Performance::default(),
             performance_window: PerformanceWindow::default(),
             sky_window: false,
+            cores: CoreView::default(),
             sky: SkyTuning::default(),
             weather: Control::default(),
             ui_time: Duration::ZERO,
@@ -435,6 +439,13 @@ impl Client {
                     &mut actions,
                 );
                 ui_began = Instant::now();
+                self.cores.draw(ctx, &game.world, now);
+                if controls.pressed(KeyCode::F6) {
+                    let wish = ClientMsg::DebugCores(self.cores.toggle());
+                    if let Err(error) = self.network.send(&wish) {
+                        tracing::warn!(%error, "message not sent");
+                    }
+                }
                 if controls.pressed(KeyCode::F3) {
                     self.display.performance = !self.display.performance;
                 }
@@ -817,7 +828,13 @@ impl Client {
                     game.world.refuse(text::world_error(&error), now);
                 }
             }
+            ServerMsg::CoreInfo { area, core } => self.cores.on_core(area, core, now),
+            ServerMsg::Owners(owners) => self.cores.on_owners(owners),
             ServerMsg::EnteredWorld(entered) => {
+                self.cores.entered_world();
+                if self.cores.is_on() {
+                    self.send(&ClientMsg::DebugCores(true));
+                }
                 self.arriving = Some(Arriving {
                     entered: *entered,
                     shown: false,

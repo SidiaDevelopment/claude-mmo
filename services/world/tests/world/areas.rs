@@ -29,6 +29,13 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
+/// Empties a list at the top of a map file.
+fn without_list(map: &str, name: &str) -> String {
+    let (before, list) = map.split_once(&format!("\n  \"{name}\": [")).unwrap();
+    let (_, after) = list.split_once("\n  ]").unwrap();
+    format!("{before}\n  \"{name}\": []{after}")
+}
+
 /// Game data that has the large map. While data/ has none, the meadow takes its
 /// place: where the areas lie follows from the size of the map.
 fn data() -> PathBuf {
@@ -47,6 +54,8 @@ fn data() -> PathBuf {
             "\"key\": \"world\"",
             1,
         );
+        // Their ids may exist only once in all maps.
+        let text = without_list(&without_list(&text, "areas"), "objects");
         std::fs::write(maps.join("world.map"), text).unwrap();
         std::fs::copy(
             maps.join("meadow.height.png"),
@@ -127,9 +136,9 @@ async fn the_saved_place_decides_about_the_core(pool: PgPool) {
         l.put(character, "world", l.middle(area)).await;
         let reply = l.env.enter(account, session, character).await.unwrap();
         assert_eq!(reply.core_id, format!("core-a{area}"));
-        // It is not moved by entering.
-        let [x, z] = l.middle(area);
-        assert_eq!(l.env.row(character).await.at, (x, z));
+        // Entering does not move it. (A fake core that gives it up moves it by a metre.)
+        let ([x, z], at) = (l.middle(area), l.env.row(character).await.at);
+        assert!((at.0 - x).abs() <= 1.01 && at.1 == z, "{at:?}");
     }
     // Nobody runs this area. The character is not sent anywhere else.
     l.put(character, "world", l.middle(4)).await;

@@ -31,7 +31,7 @@ pub struct Controls {
     pub scroll: f32,
 }
 
-const KEYS: [KeyCode; 35] = [
+const KEYS: [KeyCode; 36] = [
     KeyCode::KeyW,
     KeyCode::KeyA,
     KeyCode::KeyS,
@@ -63,6 +63,7 @@ const KEYS: [KeyCode; 35] = [
     KeyCode::KeyN,
     KeyCode::F3,
     KeyCode::F4,
+    KeyCode::F6,
     KeyCode::Enter,
     KeyCode::KeyG,
     KeyCode::ControlLeft,
