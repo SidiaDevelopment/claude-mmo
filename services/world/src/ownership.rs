@@ -5,6 +5,8 @@
 use std::error::Error;
 use std::time::Duration;
 
+use gamedata::areas::{AreaGrid, WORLD_KEY};
+use protocol::MapId;
 use rpc::core::{AdmitCharacterRequest, EvictCharacterRequest};
 use rpc::world::EnterWorldReply;
 use tonic::{Code, Status};
@@ -12,6 +14,7 @@ use uuid::Uuid;
 
 use crate::registry::{Core, Presence};
 use crate::sessions_api::db_status;
+use crate::transfer::Spot;
 use crate::{db, Shared};
 
 enum Eviction {
@@ -98,6 +101,28 @@ impl Shared {
         Ok(())
     }
 
+    /// The live core that runs this place: that of the map, or of the area of the
+    /// map that the place is in.
+    pub fn host_at(&self, at: &Spot) -> Option<Core> {
+        let grid = self.maps.get(at.map).and_then(AreaGrid::of);
+        let area = grid.map(|grid| grid.index_at(at.x, at.z));
+        self.registry.host_of(at.map, area)
+    }
+
+    /// Where a character goes whose map nobody hosts: the spawn of the large
+    /// map, if any core runs that. A map of which only the needed area is without
+    /// a core is not given up.
+    fn refuge_from(&self, map: MapId) -> Option<Spot> {
+        let world = self.maps.iter().find(|m| m.key == WORLD_KEY)?;
+        let lost = !self.registry.is_hosted(map) && self.registry.is_hosted(world.id);
+        let [x, z] = world.spawn;
+        lost.then_some(Spot {
+            map: world.id,
+            x,
+            z,
+        })
+    }
+
     pub async fn enter_world(
         &self,
         account: Uuid,
@@ -126,7 +151,13 @@ impl Shared {
                     .ok_or_else(no_such_character)?;
             }
 
-            let Some(core) = self.registry.host_of(row.map_id) else {
+            let refuge = self.refuge_from(row.map_id);
+            let place = refuge.unwrap_or(Spot {
+                map: row.map_id,
+                x: row.pos_x,
+                z: row.pos_z,
+            });
+            let Some(core) = self.host_at(&place) else {
                 if let (true, Some(owner)) = (evicted, &row.owner_core) {
                     db::release(&self.pool, character, owner, row.owner_epoch)
                         .await
@@ -141,10 +172,14 @@ impl Shared {
                     continue;
                 }
             }
-            let Some(epoch) = db::assign(&self.pool, character, &core.id, row.owner_epoch)
-                .await
-                .map_err(db_status)?
-            else {
+            let assigned = db::assign(
+                &self.pool,
+                character,
+                &core.id,
+                row.owner_epoch,
+                refuge.as_ref(),
+            );
+            let Some(epoch) = assigned.await.map_err(db_status)? else {
                 continue;
             };
             return match self.admit(core.clone(), account, character, epoch).await {

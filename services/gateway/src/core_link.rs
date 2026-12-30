@@ -11,8 +11,8 @@ use std::time::Duration;
 use protocol::{LeaveReason, ServerMsg};
 use rpc::core::core_link_client::CoreLinkClient;
 use rpc::core::{
-    core_to_gateway, gateway_to_core, Attach, ClientGame, ClientMove, CoreToGateway, Detach,
-    DropReason, GatewayToCore, LinkHello,
+    core_to_gateway, gateway_to_core, Attach, ClientGame, ClientMove, CoreToGateway, DebugCores,
+    Detach, DropReason, GatewayToCore, LinkHello,
 };
 use svc_common::AttachSecret;
 use tokio::sync::mpsc;
@@ -55,22 +55,53 @@ pub enum CoreEvent {
         /// For the edge services; the gateway itself does not look at it.
         map_id: u32,
     },
+    /// The character walked into the area of another core. The client does not
+    /// notice, and this core may still send something for a moment.
+    HandedOver {
+        core_grpc_addr: String,
+        owner_epoch: i64,
+    },
     /// The connection to the core broke or could not be made.
     LinkLost,
 }
 
 enum Command {
-    Attach { attach: Attach, client: Attached },
+    Attach {
+        attach: Attach,
+        client: Attached,
+    },
     Detach(Detach),
+    /// Nothing that this core sends for the session under this attachment is
+    /// wanted any more.
+    Forget {
+        session_id: String,
+        attachment: u64,
+    },
     Game(ClientGame),
     Move(ClientMove),
+    DebugCores(DebugCores),
 }
 
 struct Attached {
     mailbox: Mailbox,
     attachment: u64,
+    /// From the beginning if the character was handed over: the client is in the
+    /// world already, and no `EnteredWorld` will come.
     entered: bool,
+    /// Handed over to another core. What still comes are the last messages.
+    left: bool,
 }
+
+/// An attach that waits for the connection, and what the client did since.
+/// Somebody who is handed over goes on playing, so nothing of it may be lost.
+struct Waiting {
+    attach: Attach,
+    client: Attached,
+    then: Vec<Command>,
+}
+
+/// So many inputs are kept while the connection is made; two seconds' worth.
+const WAITING_MOVES: usize = 40;
 
 impl Attached {
     fn tell(&self, event: CoreEvent) {
@@ -82,6 +113,7 @@ impl Attached {
 }
 
 /// A client's side of its place on a core.
+#[derive(Clone)]
 pub struct Attachment {
     pub number: u64,
     pub character: Uuid,
@@ -115,6 +147,24 @@ impl Attachment {
         }));
     }
 
+    /// Turns the debug view of the cores on or off.
+    pub fn debug_cores(&self, on: bool) {
+        self.command(Command::DebugCores(DebugCores {
+            character_id: self.character_id.clone(),
+            session_id: self.session_id.clone(),
+            on,
+        }));
+    }
+
+    /// The character was handed over to another core a moment ago, and whatever
+    /// this core may still have had to say has been said.
+    pub fn forget(self) {
+        self.command(Command::Forget {
+            session_id: self.session_id.clone(),
+            attachment: self.number,
+        });
+    }
+
     pub fn detach(self) {
         let (character_id, session_id) = (self.character_id.clone(), self.session_id.clone());
         self.command(Command::Detach(Detach {
@@ -122,6 +172,13 @@ impl Attachment {
             session_id,
         }));
     }
+}
+
+/// The character a core is asked to serve.
+pub struct Served {
+    pub character: Uuid,
+    pub owner_epoch: i64,
+    pub handed_over: bool,
 }
 
 type Links = Arc<Mutex<HashMap<String, mpsc::UnboundedSender<Command>>>>;
@@ -145,12 +202,16 @@ impl CoreLinks {
 
     /// Asks the core at `addr` to serve a character it has been given by
     /// world. The outcome arrives in the mailbox as `Entered`, `Dropped` or
-    /// `LinkLost`, tagged with `number`.
+    /// `LinkLost`, tagged with `number`. A character that was `handed_over` by
+    /// another core is in the world already: no `Entered` comes.
     pub fn attach(
         &self,
         addr: &str,
-        character: Uuid,
-        owner_epoch: i64,
+        Served {
+            character,
+            owner_epoch,
+            handed_over,
+        }: Served,
         session: Uuid,
         number: u64,
         mailbox: Mailbox,
@@ -160,11 +221,13 @@ impl CoreLinks {
             character_id: character_id.clone(),
             owner_epoch,
             session_id: session_id.clone(),
+            handed_over,
         };
         let client = Attached {
             mailbox,
             attachment: number,
-            entered: false,
+            entered: handed_over,
+            left: false,
         };
 
         // The command is sent under the lock: a link that gives up checks
@@ -233,7 +296,7 @@ impl Link {
         let mut backoff = Backoff::new();
         let mut last_useful = Instant::now();
         // Attaches that arrived while there was no connection.
-        let mut waiting: Vec<(Attach, Attached)> = Vec::new();
+        let mut waiting: Vec<Waiting> = Vec::new();
         loop {
             let mut connecting =
                 std::pin::pin!(open_stream(self.client.clone(), self.gateway_id.clone()));
@@ -271,7 +334,7 @@ impl Link {
                 .attached
                 .drain()
                 .map(|(_, c)| c)
-                .chain(waiting.drain(..).map(|(_, c)| c))
+                .chain(waiting.drain(..).map(|w| w.client))
             {
                 client.tell(CoreEvent::LinkLost);
             }
@@ -306,11 +369,19 @@ impl Link {
         &mut self,
         outbound: mpsc::Sender<GatewayToCore>,
         mut inbound: Streaming<CoreToGateway>,
-        waiting: Vec<(Attach, Attached)>,
+        waiting: Vec<Waiting>,
     ) -> Ended {
-        for (attach, client) in waiting {
-            if let Err(e) = self.forward(&outbound, Command::Attach { attach, client }) {
-                return Ended::Broken(e);
+        for Waiting {
+            attach,
+            client,
+            then,
+        } in waiting
+        {
+            let attach = std::iter::once(Command::Attach { attach, client });
+            for command in attach.chain(then) {
+                if let Err(e) = self.forward(&outbound, command) {
+                    return Ended::Broken(e);
+                }
             }
         }
         loop {
@@ -353,6 +424,21 @@ impl Link {
                 self.attached.remove(&detach.session_id);
                 gateway_to_core::Msg::Detach(detach)
             }
+            Command::Forget {
+                session_id,
+                attachment,
+            } => {
+                // The character may have come back here since.
+                if self
+                    .attached
+                    .get(&session_id)
+                    .is_some_and(|client| client.attachment == attachment)
+                {
+                    self.attached.remove(&session_id);
+                }
+                return Ok(());
+            }
+            Command::DebugCores(debug) => gateway_to_core::Msg::DebugCores(debug),
             Command::Game(game) => gateway_to_core::Msg::Game(game),
             Command::Move(movement) => {
                 may_drop = true;
@@ -398,7 +484,8 @@ impl Link {
                 }
             }
             Some(core_to_gateway::Msg::Dropped(d)) => {
-                let Some(client) = self.attached.get(&d.session_id) else {
+                let client = self.attached.get(&d.session_id);
+                let Some(client) = client.filter(|c| !c.left) else {
                     return;
                 };
                 // Leaving and entering again quickly: world evicted the
@@ -424,7 +511,8 @@ impl Link {
             }
             Some(core_to_gateway::Msg::Transferred(t)) => {
                 // As above: a transfer of the previous visit is history.
-                if !self.attached.get(&t.session_id).is_some_and(|c| c.entered) {
+                let client = self.attached.get(&t.session_id);
+                if !client.is_some_and(|c| c.entered && !c.left) {
                     return;
                 }
                 // Whatever this core still sends for the session is stale.
@@ -436,18 +524,72 @@ impl Link {
                     });
                 }
             }
+            Some(core_to_gateway::Msg::HandedOver(h)) => {
+                let client = self.attached.get_mut(&h.session_id);
+                let Some(client) = client.filter(|c| c.entered && !c.left) else {
+                    return;
+                };
+                // It stays attached until the client's task says `Forget`.
+                client.left = true;
+                client.tell(CoreEvent::HandedOver {
+                    core_grpc_addr: h.core_grpc_addr,
+                    owner_epoch: h.owner_epoch,
+                });
+            }
             None => tracing::warn!(core = self.addr, "the core sent an unknown message"),
         }
     }
 }
 
-/// While there is no connection only attaches matter. The core unloads the
-/// characters of a broken link by itself.
-fn queue(waiting: &mut Vec<(Attach, Attached)>, command: Command) {
+/// While there is no connection only attaches matter, and what their clients do
+/// afterwards. The core unloads the characters of a broken link by itself.
+fn queue(waiting: &mut Vec<Waiting>, command: Command) {
+    let session = match &command {
+        Command::Attach { .. } | Command::Forget { .. } => None,
+        Command::Detach(detach) => Some(&detach.session_id),
+        Command::Game(game) => Some(&game.session_id),
+        Command::Move(movement) => Some(&movement.session_id),
+        Command::DebugCores(debug) => Some(&debug.session_id),
+    };
+    let found = session.and_then(|s| waiting.iter().position(|w| w.attach.session_id == *s));
     match command {
-        Command::Attach { attach, client } => waiting.push((attach, client)),
-        Command::Detach(detach) => waiting.retain(|(a, _)| a.session_id != detach.session_id),
-        Command::Game(_) | Command::Move(_) => {}
+        Command::Attach { attach, client } => waiting.push(Waiting {
+            attach,
+            client,
+            then: Vec::new(),
+        }),
+        Command::Forget {
+            session_id,
+            attachment,
+        } => {
+            waiting
+                .retain(|w| w.attach.session_id != session_id || w.client.attachment != attachment);
+        }
+        Command::Detach(_) => {
+            // The core has a character that was handed over in the world and
+            // must hear that its client is gone.
+            if let Some(at) = found {
+                if waiting[at].attach.handed_over {
+                    waiting[at].then.push(command);
+                } else {
+                    waiting.remove(at);
+                }
+            }
+        }
+        Command::Game(_) | Command::Move(_) | Command::DebugCores(_) => {
+            let Some(waiting) = found.map(|at| &mut waiting[at]) else {
+                return;
+            };
+            let is_move = |command: &Command| matches!(command, Command::Move(_));
+            // Later datagrams repeat the inputs of the last ones only, so the
+            // first are as good as any.
+            if is_move(&command)
+                && waiting.then.iter().filter(|c| is_move(c)).count() >= WAITING_MOVES
+            {
+                return;
+            }
+            waiting.then.push(command);
+        }
     }
 }
 

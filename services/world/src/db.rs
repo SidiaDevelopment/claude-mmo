@@ -1,7 +1,8 @@
 //! All SQL of the world service. It is the only writer of `owner_core` and
 //! `owner_epoch`; every statement that changes one changes the other. The
-//! map and position of a character belong to its core, except in the two
-//! statements of a transfer, which change them together with the owner.
+//! map and position of a character belong to its core, except in the statements
+//! of a transfer, a hand-over and a move to another map at entering, which
+//! change them together with the owner.
 
 use anyhow::Context;
 use gamedata::GameData;
@@ -50,6 +51,8 @@ pub struct Ownership {
     pub name: String,
     #[sqlx(try_from = "i32")]
     pub map_id: MapId,
+    pub pos_x: f32,
+    pub pos_z: f32,
     pub owner_core: Option<String>,
     pub owner_epoch: i64,
 }
@@ -99,7 +102,7 @@ pub async fn ownership(
     account: Uuid,
     character: Uuid,
 ) -> sqlx::Result<Option<Ownership>> {
-    sqlx::query_as("SELECT id, name, map_id, owner_core, owner_epoch FROM characters WHERE id = $1 AND account_id = $2")
+    sqlx::query_as("SELECT id, name, map_id, pos_x, pos_z, owner_core, owner_epoch FROM characters WHERE id = $1 AND account_id = $2")
         .bind(character)
         .bind(account)
         .fetch_optional(pool)
@@ -109,7 +112,7 @@ pub async fn ownership(
 /// The characters of an account that some core owns.
 pub async fn owned_characters(pool: &PgPool, account: Uuid) -> sqlx::Result<Vec<Ownership>> {
     sqlx::query_as(
-        "SELECT id, name, map_id, owner_core, owner_epoch FROM characters \
+        "SELECT id, name, map_id, pos_x, pos_z, owner_core, owner_epoch FROM characters \
          WHERE account_id = $1 AND owner_core IS NOT NULL",
     )
     .bind(account)
@@ -117,21 +120,26 @@ pub async fn owned_characters(pool: &PgPool, account: Uuid) -> sqlx::Result<Vec<
     .await
 }
 
-/// Makes a core the owner and returns the new epoch, or `None` if the epoch
-/// is no longer `seen_epoch`.
+/// Makes a core the owner, puts the character on `to` if that is given, and
+/// returns the new epoch, or `None` if the epoch is no longer `seen_epoch`.
 pub async fn assign(
     pool: &PgPool,
     character: Uuid,
     core: &str,
     seen_epoch: i64,
+    to: Option<&Spot>,
 ) -> sqlx::Result<Option<i64>> {
     sqlx::query_scalar(
-        "UPDATE characters SET owner_core = $2, owner_epoch = owner_epoch + 1 \
+        "UPDATE characters SET owner_core = $2, owner_epoch = owner_epoch + 1, \
+         map_id = COALESCE($4, map_id), pos_x = COALESCE($5, pos_x), pos_z = COALESCE($6, pos_z) \
          WHERE id = $1 AND owner_epoch = $3 RETURNING owner_epoch",
     )
     .bind(character)
     .bind(core)
     .bind(seen_epoch)
+    .bind(to.map(|spot| i32::from(spot.map)))
+    .bind(to.map(|spot| spot.x))
+    .bind(to.map(|spot| spot.z))
     .fetch_optional(pool)
     .await
 }
@@ -183,6 +191,43 @@ pub async fn transfer(
     .bind(to.z)
     .fetch_optional(pool)
     .await
+}
+
+/// Hands a character from the core of one area to that of another on the same
+/// map. Returns the new epoch, or `None` if the owner is not exactly
+/// (`from_core`, `epoch`).
+pub async fn hand_over(
+    pool: &PgPool,
+    character: Uuid,
+    from_core: &str,
+    epoch: i64,
+    to_core: &str,
+    [x, z]: [f32; 2],
+) -> sqlx::Result<Option<i64>> {
+    sqlx::query_scalar(
+        "UPDATE characters SET owner_core = $4, owner_epoch = owner_epoch + 1, \
+         pos_x = $5, pos_z = $6 \
+         WHERE id = $1 AND owner_core = $2 AND owner_epoch = $3 RETURNING owner_epoch",
+    )
+    .bind(character)
+    .bind(from_core)
+    .bind(epoch)
+    .bind(to_core)
+    .bind(x)
+    .bind(z)
+    .fetch_optional(pool)
+    .await
+}
+
+/// The wall-clock time of tick 0: `now`, unless it has been chosen before.
+pub async fn tick_zero(pool: &PgPool, now: i64) -> sqlx::Result<i64> {
+    sqlx::query("INSERT INTO world_clock (tick_zero_unix_ms) VALUES ($1) ON CONFLICT DO NOTHING")
+        .bind(now)
+        .execute(pool)
+        .await?;
+    sqlx::query_scalar("SELECT tick_zero_unix_ms FROM world_clock")
+        .fetch_one(pool)
+        .await
 }
 
 /// Undoes a [`transfer`] whose destination `core` did not take the character:

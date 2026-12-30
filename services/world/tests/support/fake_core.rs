@@ -18,12 +18,12 @@ use rpc::core::core_link_server::{CoreLink, CoreLinkServer};
 use rpc::core::{
     core_to_gateway, gateway_to_core, AdmitCharacterReply, AdmitCharacterRequest, CoreStats,
     CoreToGateway, DropReason, Dropped, EvictCharacterReply, EvictCharacterRequest, GatewayToCore,
-    GetStatsRequest, MoveToClient, ToClient, Transferred,
+    GetStatsRequest, HandedOver, MoveToClient, ToClient, Transferred,
 };
 use rpc::world::world_registry_client::WorldRegistryClient;
 use rpc::world::{
-    HeartbeatRequest, RegisterCoreRequest, ReleaseCharacterRequest, TransferCharacterReply,
-    TransferCharacterRequest,
+    HandOverCharacterRequest, HeartbeatRequest, RegisterCoreRequest, ReleaseCharacterRequest,
+    TransferCharacterReply, TransferCharacterRequest,
 };
 use sqlx::postgres::{PgConnectOptions, PgPool};
 use svc_common::{AttachSecret, RequireSecret};
@@ -39,10 +39,11 @@ use uuid::Uuid;
 use crate::isolated::{small_pool, Isolated, PATIENCE, SECRET};
 
 /// The maps the tests talk about; some are not in the game data.
-const MAPS: [(u32, &str); 6] = [
+const MAPS: [(u32, &str); 7] = [
     (0, ""),
     (1, "town"),
     (2, "meadow"),
+    (3, "world"),
     (900, "atlantis"),
     (901, "elsewhere"),
     (902, "nowhere"),
@@ -183,6 +184,8 @@ impl Line {
 pub struct Options {
     pub id: String,
     pub maps: Vec<String>,
+    /// The area of its only map that it runs.
+    pub area: Option<u8>,
     /// 0 picks a free port.
     pub port: u16,
     pub world_url: String,
@@ -282,6 +285,7 @@ impl FakeCore {
                     boot_id,
                     addr,
                     options.maps,
+                    options.area,
                     registered_tx,
                 ));
                 (state, addr, registered)
@@ -404,6 +408,44 @@ impl FakeCore {
         rx
     }
 
+    /// The character walks into the area of another core, which gets it directly.
+    /// Returns the way to the client that this core had, and the new epoch.
+    #[allow(dead_code)] // Only the gateway's tests use it.
+    pub async fn hand_over(&self, character: Uuid, to: &FakeCore, at: (f32, f32)) -> (Line, i64) {
+        let line = self.line(character).expect("attached");
+        let epoch = self.state.loaded.lock().unwrap()[&character].epoch;
+        let request = HandOverCharacterRequest {
+            from_core_id: self.state.id.clone(),
+            to_core_id: to.state.id.clone(),
+            character_id: character.to_string(),
+            owner_epoch: epoch,
+            x: at.0,
+            z: at.1,
+        };
+        let mut world = self.state.world.clone();
+        let reply = world.hand_over_character(request).await.unwrap();
+        let reply = reply.into_inner();
+        assert!(reply.moved, "{reply:?}");
+        let mut loaded = self.state.loaded.lock().unwrap().remove(&character);
+        let loaded = loaded.take().expect("still here");
+        let moved = Loaded {
+            epoch: reply.owner_epoch,
+            position: at,
+            link: None,
+            ..loaded
+        };
+        to.state.loaded.lock().unwrap().insert(character, moved);
+        line.send(core_to_gateway::Msg::HandedOver(HandedOver {
+            session_id: line.session.clone(),
+            character_id: character.to_string(),
+            core_grpc_addr: reply.core_grpc_addr,
+            owner_epoch: reply.owner_epoch,
+            area: 1,
+        }))
+        .await;
+        (line, reply.owner_epoch)
+    }
+
     pub async fn transfer(&self, character: Uuid, map: &str, to: (f32, f32)) -> Outcome {
         self.start_transfer(character, map, to)
             .await
@@ -416,6 +458,7 @@ async fn stay_registered(
     boot_id: Uuid,
     addr: SocketAddr,
     maps: Vec<String>,
+    area: Option<u8>,
     registered: tokio::sync::oneshot::Sender<()>,
 ) {
     let mut registered = Some(registered);
@@ -444,6 +487,7 @@ async fn stay_registered(
                 boot_id: boot_id.to_string(),
                 grpc_addr: format!("http://{addr}"),
                 map_ids: maps.iter().map(|map| map_id(map)).collect(),
+                area: area.map(u32::from),
             };
             known = world.register_core(request).await.is_ok();
             if let (true, Some(tx)) = (known, registered.take_if(|_| known)) {
@@ -768,7 +812,10 @@ async fn handle(
                 }
                 _ => None,
             };
-            let answer = if let Some((map, (x, z))) = place {
+            let answer = if attach.handed_over && place.is_some() {
+                // The client must not notice; a sign of life is a movement update.
+                return;
+            } else if let Some((map, (x, z))) = place {
                 to_client(
                     &session,
                     &ServerMsg::EnteredWorld(Box::new(EnteredWorld {
@@ -824,6 +871,15 @@ async fn handle(
                 state.save(character, loaded.epoch).await;
                 release(&state, character, loaded.epoch).await;
             });
+        }
+        gateway_to_core::Msg::DebugCores(debug) => {
+            let info = ServerMsg::CoreInfo {
+                area: 0,
+                core: state.id.clone(),
+            };
+            if debug.on {
+                let _ = tx.send(Ok(to_client(&debug.session_id, &info))).await;
+            }
         }
         gateway_to_core::Msg::Game(game) => {
             let character: Uuid = game.character_id.parse().unwrap();

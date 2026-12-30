@@ -46,7 +46,7 @@ pub mod view;
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use gamedata::GameData;
@@ -55,6 +55,7 @@ use rpc::core::DropReason;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
+use crate::area::AreaStart;
 use crate::config::Timings;
 use crate::persistence::{Job, JobResult, StayId};
 use crate::social::{Parties, PartyChange};
@@ -131,6 +132,21 @@ pub enum FromLink {
         character: Uuid,
         epoch: i64,
         session: Arc<str>,
+    },
+    /// As `Attach`, for a character that comes over the border line from another
+    /// area. The contract is at `Attach` in proto/core.proto: no `EnteredWorld`,
+    /// input numbers go on, and the character may not have arrived yet.
+    AttachHandedOver {
+        link: LinkId,
+        character: Uuid,
+        epoch: i64,
+        session: Arc<str>,
+    },
+    /// The client's debug view of the cores; see [`crate::area::OwnerView`].
+    DebugCores {
+        character: Uuid,
+        session: Arc<str>,
+        on: bool,
     },
     Detach {
         character: Uuid,
@@ -222,6 +238,8 @@ struct Leaving {
 }
 
 pub struct Sim {
+    /// The area of this core, its clock and its line to the other areas.
+    pub start: AreaStart,
     data: Arc<GameData>,
     timings: Timings,
     maps: Vec<MapState>,
@@ -245,6 +263,7 @@ pub struct Sim {
 
 impl Sim {
     pub fn new(
+        start: AreaStart,
         data: &GameData,
         map_ids: &[MapId],
         timings: Timings,
@@ -252,11 +271,10 @@ impl Sim {
     ) -> anyhow::Result<Self> {
         // Noted once, before the first tick, and counted in ticks from then on: a clock
         // that is set while the core runs must not make the world jump.
-        let world_time = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .context("the system clock is before 1970")?
-            .as_secs_f64();
-        Self::starting_at(world_time, data, map_ids, timings, outputs)
+        let world_time = start.tick_zero_unix_ms as f64 / 1000.0;
+        let mut sim = Self::starting_at(world_time, data, map_ids, timings, outputs)?;
+        sim.start = start;
+        Ok(sim)
     }
 
     /// The same at any world time, for tests.
@@ -281,6 +299,7 @@ impl Sim {
             })
             .collect::<anyhow::Result<_>>()?;
         Ok(Self {
+            start: AreaStart::whole_maps(),
             longest_timer: timers::longest(&data),
             data,
             timings,
@@ -352,6 +371,14 @@ impl Sim {
                 epoch,
                 session,
             } => self.attach(link, character, epoch, session, now),
+            // For the simulation of areas to fill in; until then nobody is handed over.
+            FromLink::AttachHandedOver {
+                link,
+                character,
+                epoch,
+                session,
+            } => self.attach(link, character, epoch, session, now),
+            FromLink::DebugCores { .. } => {}
             FromLink::Detach { character, session } => {
                 if let Some((map, entity)) = self.find_active(character, &session) {
                     self.disconnected(character, map, entity, now);

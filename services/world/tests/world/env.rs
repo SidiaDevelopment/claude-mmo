@@ -38,8 +38,13 @@ pub struct Env {
 
 impl Env {
     pub async fn new(pool: PgPool) -> Self {
+        let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data");
+        Self::with_data(pool, data.into()).await
+    }
+
+    pub async fn with_data(pool: PgPool, data: std::path::PathBuf) -> Self {
         let _permit = environment_permit().await;
-        let world = WorldProcess::start(&pool.connect_options()).await;
+        let world = WorldProcess::start_with(&pool.connect_options(), data).await;
         let client = connect(&world.url());
         Self {
             pool,
@@ -53,10 +58,24 @@ impl Env {
         self.core_on_port(id, maps, 0).await
     }
 
+    /// The core of one area of the large map.
+    pub async fn area_core(&self, area: u8) -> FakeCore {
+        FakeCore::start(Options {
+            id: format!("core-a{area}"),
+            maps: vec!["world".into()],
+            area: Some(area),
+            port: 0,
+            world_url: self.world.url(),
+            database: (*self.pool.connect_options()).clone(),
+        })
+        .await
+    }
+
     pub async fn core_on_port(&self, id: &str, maps: &[&str], port: u16) -> FakeCore {
         FakeCore::start(Options {
             id: id.into(),
             maps: maps.iter().map(|m| m.to_string()).collect(),
+            area: None,
             port,
             world_url: self.world.url(),
             database: (*self.pool.connect_options()).clone(),
