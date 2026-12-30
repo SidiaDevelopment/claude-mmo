@@ -63,6 +63,11 @@ impl<I: Id> Known<I> {
     fn add(&mut self, map: &str, id: I, key: &str) -> Option<String> {
         let kind = I::KIND;
         let user = format!("{key} of {map}.map");
+        // The large map holds copies of the old ones, with the same people, places and quests.
+        // An entry that is the same in number and key is the same one, not a second.
+        if map == crate::areas::WORLD_KEY && self.ids.get(key) == Some(&id) {
+            return None;
+        }
         if let Err(invalid) = I::from_number(i64::from(id.number())) {
             return Some(invalid.to_string());
         }
@@ -516,6 +521,7 @@ fn area(area: &file::Area) -> Area {
         key: area.key.clone(),
         name: area.name.clone(),
         shape: area.shape.clone(),
+        safe: area.safe,
     }
 }
 

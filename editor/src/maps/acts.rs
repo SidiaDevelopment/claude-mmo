@@ -71,6 +71,7 @@ pub fn new_entry(store: &Store, map: &MapFile, what: New, at: Place, height: f32
             name: "a new area".to_owned(),
             key,
             shape,
+            safe: false,
         }))
     };
     Some(match what {

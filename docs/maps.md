@@ -200,6 +200,30 @@ that spots use exist; things do not stand in each other unless grouped
 (warning); spots and steps are free of obstacles; keys that stories use
 exist.
 
+## The large test map (`tools/worldgen`)
+
+`world.map` (1536 x 1536 m, nine areas of 512 m) is generated, not drawn:
+
+```
+cargo run --release -p worldgen -- --seed 7 --overview FOLDER data
+cargo run --release -p maptool -- data
+```
+
+The first writes the map and its pictures (and, with `--overview`, pictures from
+above), the second the ways of the people. Where hills, rivers, roads and places
+are is in `tools/worldgen/src/plan.rs`; the seed decides the rest. It replaces
+the whole file, also what was changed in the editor.
+
+* The old town is moved by (140, 1464) and stands in area 6, by the sea.
+* `"safe": true` of an *area* makes it a safe zone; ask `MapDef::is_safe_at(x, z)`.
+  A spawner with its centre in one is an error.
+* `look.coast.middle` is the x around which beach and sea are laid out.
+* People, spots, areas and objects of `world` have the ids and keys of those in
+  `town` and `meadow`, so quests work. Only `world` may repeat them.
+  `GameData::area` and `GameData::object` find those of `world` first.
+* Ways are found, and their fingerprint made, only from what is within 40 m of
+  the places of people if a map is longer than 450 m.
+
 ## The editor workspace "Maps"
 
 Opens a `.map`. Layout after Unity: hierarchy at the left (things by

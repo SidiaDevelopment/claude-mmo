@@ -3,8 +3,11 @@
 
 use ids::{PersonId, SpotId};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+use std::sync::Arc;
 
 use super::text::{Fields, Page};
+use super::Scene;
 use crate::{MapDef, Obstacle, People, Stay};
 
 const VERSION: u64 = 1;
@@ -118,9 +121,81 @@ impl Mixer {
     }
 }
 
+/// A map that is longer than this is large: its people live on a part of it.
+const LARGE: f32 = 450.0;
+/// So far from the places of people their ways may lead, in metres.
+const AROUND: f32 = 40.0;
+
+/// The part of a large map on which its people walk, as a map of its own; a small map as it
+/// is. All that has to do with ways looks only at this: otherwise each tree at the other end
+/// of the world would make them out of date, and finding them would take gigabytes.
+pub fn around_people<'a>(map: &'a MapDef, people: &People) -> Cow<'a, MapDef> {
+    if (0..2).all(|i| map.max[i] - map.min[i] <= LARGE) {
+        return Cow::Borrowed(map);
+    }
+    let places = people.spots.iter().flat_map(|spot| spot.places.iter());
+    let homes = people.persons.iter().filter_map(|p| p.home.as_ref());
+    let (mut min, mut max) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+    for at in places.chain(homes) {
+        for i in 0..2 {
+            min[i] = min[i].min(at[i]);
+            max[i] = max[i].max(at[i]);
+        }
+    }
+    if min[0] > max[0] {
+        return Cow::Borrowed(map);
+    }
+    for i in 0..2 {
+        min[i] = (min[i] - AROUND).floor().max(map.min[i]);
+        max[i] = (max[i] + AROUND).ceil().min(map.max[i]);
+    }
+    let near = |obstacle: &Obstacle| {
+        let (center, far) = match obstacle {
+            Obstacle::Box {
+                center,
+                half_extents: [x, z],
+                ..
+            } => (center, x + z),
+            Obstacle::Cylinder { center, radius, .. } => (center, *radius),
+        };
+        // What stands beyond the edge is in the way as well if it reaches over it.
+        (0..2).all(|i| center[i] + far > min[i] - 2.0 && center[i] - far < max[i] + 2.0)
+    };
+    let scene = &map.scene;
+    let part = Scene {
+        look: scene.look.clone(),
+        things: Vec::new(),
+        hard_of: Vec::new(),
+        soft: scene.soft.iter().filter(|o| near(o)).cloned().collect(),
+        waters: scene.waters.clone(),
+        bridges: scene.bridges.clone(),
+        painted: scene.painted.as_ref().map(|p| Arc::new(p.part(min, max))),
+    };
+    let terrain = map.terrain.as_ref().map(|t| Arc::new(t.part(min, max)));
+    Cow::Owned(MapDef {
+        id: map.id,
+        key: map.key.clone(),
+        name: map.name.clone(),
+        safe: map.safe,
+        min,
+        max,
+        spawn: map.spawn,
+        spawn_radius: map.spawn_radius,
+        obstacle: map.obstacle.iter().filter(|o| near(o)).cloned().collect(),
+        spawner: Vec::new(),
+        portal: Vec::new(),
+        npc: map.npc.clone(),
+        area: Vec::new(),
+        object: Vec::new(),
+        terrain,
+        scene: Arc::new(part),
+    })
+}
+
 /// A number for all that the ways on a map depend on: what is in the way, the ground, where
 /// people do something, and who has to get from where to where.
 pub fn fingerprint(map: &MapDef, people: &People) -> String {
+    let map = &*around_people(map, people);
     let mut mixer = Mixer(0xcbf2_9ce4_8422_2325);
     let m = &mut mixer;
     m.add(FINDER);

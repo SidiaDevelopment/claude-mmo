@@ -13,6 +13,10 @@ use gamedata::{MapDef, Obstacle};
 pub struct Coast {
     /// The land ends at this z.
     pub edge: f32,
+    /// The x of the middle of the beach.
+    pub middle: f32,
+    /// How far the coast is drawn to each side of that at least.
+    pub sides: f32,
     /// Where the planks over the sand begin: at the edge.
     pub gate: Vec2,
     /// Half their width, and their length.
@@ -25,6 +29,8 @@ impl Coast {
         let way = &coast.way;
         Some(Self {
             edge: coast.edge,
+            middle: coast.middle,
+            sides: (coast.middle - map.min[0]).max(map.max[0] - coast.middle),
             gate: Vec2::new(way.x, coast.edge),
             way: (way.width / 2.0, way.length),
         })

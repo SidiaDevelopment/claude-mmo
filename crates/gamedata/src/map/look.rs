@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::text::is_zero;
+
 /// `#7fb0dc` in a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(into = "String", try_from = "String")]
@@ -47,6 +49,10 @@ pub enum Beyond {
 pub struct Coast {
     /// The land ends at this z.
     pub edge: f32,
+    /// The x of the middle of the beach, whose models have the harbour in their middle.
+    /// Plain coast goes on to both sides.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub middle: f32,
     /// The planks over the sand.
     pub way: Way,
 }
@@ -142,8 +148,9 @@ impl Look {
         if !self.cloud_wind.iter().all(|v| v.abs() <= 200.0) {
             return Some("cloud_wind is too strong");
         }
-        if let Some(Coast { edge, way }) = &self.coast {
+        if let Some(Coast { edge, middle, way }) = &self.coast {
             let sound = edge.is_finite()
+                && middle.is_finite()
                 && way.x.is_finite()
                 && [way.width, way.length]
                     .iter()
