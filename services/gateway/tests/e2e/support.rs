@@ -109,6 +109,7 @@ impl Env {
             public_gateway_addr: "localhost:4433".into(),
             internal_secret: SECRET.into(),
             ticket_lifetime: Duration::from_secs(120),
+            key_lifetime: Duration::from_secs(3600),
             ticket_cleanup_interval: Duration::from_secs(30),
             requests_per_ip_per_minute: 10_000,
             registrations_per_username_per_minute: 10_000,

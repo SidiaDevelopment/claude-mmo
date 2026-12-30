@@ -34,12 +34,15 @@ struct Credentials {
     username: String,
     password: String,
     mode: Mode,
+    /// Asks for a key to stay logged in with.
+    stay: bool,
 }
 
 enum Stage {
     Offline,
     Registering(Credentials, Pending<(), LoginError>),
-    LoggingIn(Credentials, Pending<Ticket, LoginError>),
+    /// Without credentials: with a key.
+    LoggingIn(Option<Credentials>, Pending<Ticket, LoginError>),
     Connecting(Pending<Session, ConnectError>),
     Online(Session),
     OpeningShowcase,
@@ -50,6 +53,15 @@ enum Stage {
 pub enum NetEvent {
     /// Logging in or connecting failed; the text says why.
     Failed(String),
+    /// The password was right; the connection comes next. The key is there if
+    /// it was asked for.
+    LoggedIn {
+        username: String,
+        key: Option<String>,
+    },
+    /// The key to stay logged in with is not valid any more. The
+    /// text is for the player.
+    KeyRefused(String),
     Connected,
     Session(Event),
 }
@@ -80,7 +92,7 @@ impl Network {
         }
     }
 
-    pub fn start(&mut self, username: &str, password: &str, mode: Mode) {
+    pub fn start(&mut self, username: &str, password: &str, mode: Mode, stay: bool) {
         if self.showcase.is_some() {
             self.stage = Stage::OpeningShowcase;
             return;
@@ -89,11 +101,27 @@ impl Network {
             username: username.to_owned(),
             password: password.to_owned(),
             mode,
+            stay,
         };
         self.stage = match mode {
             Mode::Register => self.register(credentials),
             Mode::LogIn | Mode::LogInOrRegister => self.log_in(credentials),
         };
+    }
+
+    /// Logs in with a key from an earlier [`NetEvent::LoggedIn`].
+    pub fn start_with_key(&mut self, key: &str) {
+        if let Some((client, servers)) = &self.real {
+            let pending = client.login_with_key(&servers.login_url, key);
+            self.stage = Stage::LoggingIn(None, pending);
+        }
+    }
+
+    /// The server forgets the key. Does not disturb what is going on.
+    pub fn revoke_key(&self, key: &str) {
+        if let Some((client, servers)) = &self.real {
+            client.revoke_key(&servers.login_url, key);
+        }
     }
 
     fn register(&self, c: Credentials) -> Stage {
@@ -108,8 +136,12 @@ impl Network {
         let Some((client, servers)) = &self.real else {
             return Stage::Offline;
         };
-        let pending = client.login(&servers.login_url, &c.username, &c.password);
-        Stage::LoggingIn(c, pending)
+        let pending = if c.stay {
+            client.login_to_stay(&servers.login_url, &c.username, &c.password)
+        } else {
+            client.login(&servers.login_url, &c.username, &c.password)
+        };
+        Stage::LoggingIn(Some(c), pending)
     }
 
     /// Cancels whatever is going on, or logs out.
@@ -295,15 +327,24 @@ impl Network {
                 let (client, servers) = self.real.as_ref()?;
                 let address = servers.gateway.as_ref().unwrap_or(&ticket.gateway_addr);
                 self.stage = Stage::Connecting(client.connect(address, &ticket.ticket));
-                None
-            }
-            Err(LoginError::InvalidCredentials) if credentials.mode == Mode::LogInOrRegister => {
-                self.stage = self.register(credentials);
-                None
+                credentials.map(|c| NetEvent::LoggedIn {
+                    username: c.username,
+                    key: ticket.key,
+                })
             }
             Err(error) => {
+                if let (LoginError::InvalidCredentials, Some(c)) = (&error, credentials) {
+                    if c.mode == Mode::LogInOrRegister {
+                        self.stage = self.register(c);
+                        return None;
+                    }
+                }
                 tracing::warn!(%error, "login failed");
-                self.fail(text::login_error(&error))
+                let why = text::login_error(&error);
+                match error {
+                    LoginError::InvalidKey => Some(NetEvent::KeyRefused(why)),
+                    _ => self.fail(why),
+                }
             }
         }
     }

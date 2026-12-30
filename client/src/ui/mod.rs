@@ -42,7 +42,11 @@ pub enum Action {
         username: String,
         password: String,
         mode: Mode,
+        /// Also from the next start on.
+        stay: bool,
     },
+    /// With the key that is kept on this computer.
+    LogInAgain,
     /// Stop logging in, or log out.
     Disconnect,
     CreateCharacter(String),

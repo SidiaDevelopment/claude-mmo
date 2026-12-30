@@ -106,3 +106,14 @@ variable stop one map from being drawn after some hundred frames (`draw: false` 
 `Cascades::update`; the picture stays), run the same script once for each and compare the
 medians. What only happens in every fourth frame does not show in a median: look at the
 draw calls. Take the switch out again.
+
+### Trying a login end to end without Docker
+
+`login`, `world` and `gateway` alone are enough to get to the character selection;
+the dev backend can go on running. Start the three programs with a database
+`mmo_test_<name>` (`cargo run -p migrate` makes it, and `#[sqlx::test]` needs it to
+exist too) and other ports: `LOGIN_HTTPS_ADDR`, `LOGIN_GRPC_ADDR`, `WORLD_GRPC_ADDR`,
+`GATEWAY_QUIC_ADDR`, `GATEWAY_GRPC_ADDR`, `PUBLIC_GATEWAY_ADDR`, and the matching
+`LOGIN_GRPC_URL` and `WORLD_GRPC_URL`. The gateway then warns about the missing chat
+and social services; that does not matter. Give the client `--login-url`, and
+`--login-file` to try staying logged in: scripts have none by themselves.

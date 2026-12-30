@@ -15,6 +15,12 @@ pub struct LoginScreen {
     password: String,
     repeat: String,
     registering: bool,
+    /// Whether one can stay logged in; without that it is not offered.
+    pub can_stay: bool,
+    /// The player wants to stay logged in.
+    pub stay: bool,
+    /// Who is logged in on this computer, and needs no password.
+    pub known: Option<String>,
     /// The user name gets the keyboard in the next frame.
     focus: bool,
     /// Why the last attempt failed or the last session ended.
@@ -63,13 +69,26 @@ impl LoginScreen {
         action
     }
 
+    /// The password is not needed for this user name.
+    fn is_known(&self) -> bool {
+        let name = self.username.trim();
+        let known = self.known.as_ref();
+        !self.registering && self.stay && known.is_some_and(|k| k.eq_ignore_ascii_case(name))
+    }
+
     fn fields(&mut self, ui: &mut egui::Ui) {
+        let hint = if self.is_known() {
+            "Not needed: you are logged in here"
+        } else {
+            ""
+        };
         let field = |ui: &mut egui::Ui, name: &str, value: &mut String, secret: bool| {
             theme::caption(ui, name);
             ui.add(
                 TextEdit::singleline(value)
                     .id_salt(name)
                     .password(secret)
+                    .hint_text(if secret { hint } else { "" })
                     .desired_width(f32::INFINITY)
                     .margin(egui::Margin::symmetric(10, 8)),
             )
@@ -89,9 +108,16 @@ impl LoginScreen {
             );
             ui.label(RichText::new(hint).small().color(theme::MUTED));
         }
+        if self.can_stay {
+            ui.add_space(4.0);
+            ui.checkbox(&mut self.stay, "Stay logged in on this computer");
+        }
     }
 
     fn submit(&mut self) -> Option<Action> {
+        if self.is_known() && self.password.is_empty() {
+            return Some(Action::LogInAgain);
+        }
         self.message = self.mistake();
         self.message.is_none().then(|| Action::LogIn {
             username: self.username.trim().to_owned(),
@@ -101,6 +127,7 @@ impl LoginScreen {
             } else {
                 Mode::LogIn
             },
+            stay: self.can_stay && self.stay,
         })
     }
 
@@ -128,6 +155,15 @@ impl LoginScreen {
         self.registering = false;
         self.username = username.to_owned();
         self.password = password.to_owned();
+    }
+
+    /// This player stays logged in, or nobody any more.
+    pub fn knows(&mut self, user: Option<&str>) {
+        self.known = user.map(str::to_owned);
+        if let Some(user) = user {
+            self.username = user.to_owned();
+            self.stay = true;
+        }
     }
 
     /// The player has logged out and may want to use another account.
@@ -165,5 +201,32 @@ mod tests {
         assert!(screen.mistake().is_none());
         screen.username = "1 bad".into();
         assert!(screen.mistake().unwrap().contains("not allowed"));
+    }
+
+    #[test]
+    fn who_stays_logged_in_needs_no_password() {
+        let mut screen = LoginScreen {
+            can_stay: true,
+            ..Default::default()
+        };
+        screen.knows(Some("Alice"));
+        assert_eq!(screen.submit(), Some(Action::LogInAgain));
+        // Not for somebody else, or without wanting to stay.
+        screen.username = "Bob".into();
+        assert_eq!(screen.submit(), None);
+        screen.username = "alice ".into();
+        assert_eq!(screen.submit(), Some(Action::LogInAgain));
+        screen.stay = false;
+        assert_eq!(screen.submit(), None);
+        assert!(screen.message.is_some());
+        // A password that was typed is used.
+        screen.stay = true;
+        screen.password = "password1".into();
+        let sent = screen.submit();
+        assert!(matches!(sent, Some(Action::LogIn { stay: true, .. })));
+        // After logging out.
+        screen.password.clear();
+        screen.knows(None);
+        assert_eq!(screen.submit(), None);
     }
 }

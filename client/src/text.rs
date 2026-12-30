@@ -27,6 +27,9 @@ pub fn login_error(error: &LoginError) -> String {
             "That user name is already taken. Choose another one, or log in.".into()
         }
         LoginError::InvalidCredentials => "Wrong user name or password.".into(),
+        LoginError::InvalidKey => {
+            "You are not logged in on this computer any more. Enter your password.".into()
+        }
         LoginError::RateLimited => "Too many attempts. Wait a minute and try again.".into(),
         LoginError::UnexpectedAnswer { status, .. } => {
             format!("The login server has a problem (status {status}). Try again later.")

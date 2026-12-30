@@ -35,6 +35,7 @@ fn config() -> Config {
         public_gateway_addr: "localhost:4433".into(),
         internal_secret: SECRET.into(),
         ticket_lifetime: Duration::from_secs(30),
+        key_lifetime: Duration::from_secs(3600),
         ticket_cleanup_interval: Duration::from_secs(30),
         requests_per_ip_per_minute: 1000,
         registrations_per_username_per_minute: 1000,
@@ -544,4 +545,97 @@ async fn database_down_answers_unavailable() {
         Code::Unavailable
     );
     assert!(svc_common::check_health(&server.grpc).await);
+}
+
+impl Server {
+    async fn stay(&self, username: &str, password: &str) -> String {
+        let body = json!({ "username": username, "password": password, "stay": true });
+        let (status, body) = post(self.https, "/v1/login", body).await;
+        assert_eq!(status, 200, "{body}");
+        body["key"].as_str().unwrap().to_owned()
+    }
+    async fn login_with(&self, key: &str) -> (u16, serde_json::Value) {
+        post(self.https, "/v1/login/key", json!({ "key": key })).await
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_key_logs_in_until_it_is_revoked(pool: PgPool) {
+    let server = start(config(), pool.clone()).await;
+    server.register("Alice", "password1").await;
+    let (_, body) = server.login("Alice", "password1").await;
+    assert!(body.get("key").is_none(), "only for who asks");
+
+    let home = server.stay("Alice", "password1").await;
+    let laptop = server.stay("Alice", "password1").await;
+    assert_ne!(home, laptop);
+    let account: uuid::Uuid = sqlx::query_scalar("SELECT id FROM accounts")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    // Again and again, each time with a new ticket.
+    for _ in 0..2 {
+        let (status, body) = server.login_with(&home).await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.get("key").is_none());
+        let ticket = body["ticket"].as_str().unwrap();
+        let redeemed = server.redeem(ticket).await.unwrap();
+        assert_eq!(redeemed.account_id, account.to_string());
+    }
+    // A key is no ticket, and the database does not know it.
+    assert!(server.redeem(&home).await.is_err());
+    let stored: Vec<Vec<u8>> = sqlx::query_scalar("SELECT key_hash FROM login_keys")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(stored.iter().all(|hash| hash != home.as_bytes()));
+
+    for _ in 0..2 {
+        let answer = post(server.https, "/v1/logout", json!({ "key": home })).await;
+        assert_eq!(answer, (200, json!({})), "also when it is gone already");
+    }
+    assert_eq!(server.login_with(&home).await, (401, error("invalid_key")));
+    assert_eq!(server.login_with(&laptop).await.0, 200, "only that one");
+    for wrong in ["", "short", &"x".repeat(43), &"!".repeat(43)] {
+        assert_eq!(server.login_with(wrong).await, (401, error("invalid_key")));
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_key_lasts_from_its_last_use(pool: PgPool) {
+    let server = start(config(), pool.clone()).await;
+    server.register("Alice", "password1").await;
+    let key = server.stay("Alice", "password1").await;
+    let left = "UPDATE login_keys SET expires_at = now() + make_interval(secs => $1)";
+    let set = |secs: f64| sqlx::query(left).bind(secs).execute(&pool);
+    set(60.0).await.unwrap();
+    assert_eq!(server.login_with(&key).await.0, 200);
+    let renewed: bool =
+        sqlx::query_scalar("SELECT expires_at > now() + interval '50 minutes' FROM login_keys")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(renewed);
+    set(-1.0).await.unwrap();
+    assert_eq!(server.login_with(&key).await, (401, error("invalid_key")));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_account_has_at_most_ten_keys(pool: PgPool) {
+    let server = start(config(), pool.clone()).await;
+    server.register("Alice", "password1").await;
+    server.register("Bob", "password1").await;
+    let other = server.stay("Bob", "password1").await;
+    let first = server.stay("Alice", "password1").await;
+    let second = server.stay("Alice", "password1").await;
+    for _ in 0..8 {
+        server.stay("Alice", "password1").await;
+    }
+    // Used: now the second one is the oldest.
+    assert_eq!(server.login_with(&first).await.0, 200);
+    let newest = server.stay("Alice", "password1").await;
+    assert_eq!(server.login_with(&second).await.0, 401);
+    for key in [first, newest, other] {
+        assert_eq!(server.login_with(&key).await.0, 200);
+    }
 }

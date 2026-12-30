@@ -17,6 +17,7 @@ cargo run -p client --bin mmo-client
 | `--data DIR`, `--assets DIR` | `data`, `assets`, found like the CA file |
 | `--settings FILE` | `settings.json` next to the data directory, see below; with `--script` none |
 | `--account FILE` | log in at once with a saved login, see below |
+| `--login-file FILE` | `mmo/login.json` in the user's own application data, see "Staying logged in"; with `--script` or `--account` none |
 | `--size WxH`, `--position X,Y` | start in a window and not in fullscreen; `1280x720`, chosen by Windows |
 | `--title TEXT` | `MMO` |
 | `--showcase` | play offline, without any backend |
@@ -50,6 +51,23 @@ If the login fails, the fields stay filled in, to correct them. After a logout
 it does not log in again by itself. A mistake in the file is explained on the
 login screen. A relative path starts at the working directory. With `--script`
 the file is used only if the script has no `login` or `try_login`.
+
+### Staying logged in
+
+With "Stay logged in on this computer" ticked at the login, the client goes on
+to the character selection by itself from the next start on. It keeps a key
+from the login server, never the password, in `%LOCALAPPDATA%\mmo\login.json`
+(elsewhere `~/.local/share/mmo/login.json`), one for each login server. The file
+is not beside the game, so that a copy of the game has no login in it. **Whoever
+has the file can log in**, until the key ends:
+
+* by logging out (in the menu or at the character selection); quitting keeps it,
+* by logging in with another account or without the tick,
+* 30 days after the last login with it.
+
+After a lost connection, Enter on the login screen is enough. Only one client
+can play an account, so a second client that starts by itself takes over from
+the first: use `--account` for a second one.
 
 ### Stored options
 
@@ -254,6 +272,7 @@ window and saves 42 pictures to `client/screenshots/showcase/`.
 | `client.rs` | screens; connects network, game, view and UI; `Client::perform` carries out every action |
 | `net.rs` | login and connection steps, polled; the real network or the showcase |
 | `account.rs` | the saved login of `--account` |
+| `stay.rs` | the login keys of this computer |
 | `fps.rs` | the frame rate and its limit |
 | `preferences.rs` | `settings.json`: the stored options |
 | `controls.rs` | keyboard and mouse, real or injected by a script |
@@ -322,6 +341,7 @@ Words in `[ ]` may be left out. Positions are map metres, angles degrees.
 |---|---|
 | `login USER PASSWORD` | at character selection; creates the account if it does not exist |
 | `try_login USER PASSWORD` | the server has answered, whatever the answer |
+| `stay on`, `stay off` | at once; ticks "Stay logged in" for the logins that follow. Needs `--login-file` |
 | `logout` | at once; drops the connection without a countdown |
 | `character NAME` | the character is selected; creates it if there is none |
 | `enter` | in the world |

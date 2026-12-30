@@ -898,7 +898,7 @@ impl Drop for PreferencesFile {
 }
 
 /// A missing file is an empty one.
-fn read_document(path: &Path) -> Result<Map<String, Value>, String> {
+pub fn read_document(path: &Path) -> Result<Map<String, Value>, String> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
@@ -913,7 +913,7 @@ fn read_document(path: &Path) -> Result<Map<String, Value>, String> {
 }
 
 /// Through a second file, so that there is always a complete one.
-fn write_document(path: &Path, document: &Map<String, Value>) -> std::io::Result<()> {
+pub fn write_document(path: &Path, document: &Map<String, Value>) -> std::io::Result<()> {
     let mut text = serde_json::to_string_pretty(document)?;
     text.push('\n');
     let mut name = path.file_name().unwrap_or_default().to_owned();

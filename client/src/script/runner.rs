@@ -243,6 +243,13 @@ impl Runner {
                     other => other,
                 }
             }
+            Step::Stay(on) => {
+                if !client.login.can_stay {
+                    return Err("nobody can stay logged in without --login-file".into());
+                }
+                client.login.stay = *on;
+                Ok(Progress::Done)
+            }
             Step::Logout => {
                 client.perform(Action::Disconnect, now);
                 Ok(Progress::Done)
@@ -1145,6 +1152,7 @@ fn log_in(
             username: username.to_owned(),
             password: password.to_owned(),
             mode,
+            stay: client.login.can_stay && client.login.stay,
         };
         client.perform(action, now);
         return Ok(Progress::Running);

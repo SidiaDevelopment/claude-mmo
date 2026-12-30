@@ -5,9 +5,11 @@
 mod config;
 mod grpc;
 mod http;
+mod keys;
 mod login_limits;
 mod password;
 mod rate_limit;
+mod secrets;
 mod tickets;
 mod tls;
 

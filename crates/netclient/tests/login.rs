@@ -77,9 +77,11 @@ async fn every_error_code_is_distinguished() {
             r#"{"error":"invalid_credentials"}"#,
             LoginError::InvalidCredentials,
         ),
+        (401, r#"{"error":"invalid_key"}"#, LoginError::InvalidKey),
         (429, r#"{"error":"rate_limited"}"#, LoginError::RateLimited),
     ] {
         let (_server, client) = answering(status, body).await;
+        assert_eq!(client.login_with_key("k").await.unwrap_err(), expected);
         assert_eq!(
             client.login("Alice", "password").await.unwrap_err(),
             expected
@@ -201,4 +203,38 @@ fn bad_urls_and_ca_files_are_refused() {
         TrustedCa::from_pem(b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn a_key_replaces_the_password() {
+    let server = FakeLogin::start(ServerCert::dev(), |path, body| {
+        let ticket = r#""ticket":"t1","gateway_addr":"localhost:4433","expires_in_secs":30"#;
+        let key = serde_json::json!({ "key": "secret-key" });
+        match path {
+            "/v1/login" => {
+                let expected = serde_json::json!(
+                    { "username": "Alice", "password": "password1", "stay": true }
+                );
+                assert_eq!(body, expected);
+                (200, format!(r#"{{{ticket},"key":"secret-key"}}"#))
+            }
+            "/v1/login/key" => {
+                assert_eq!(body, key);
+                (200, format!("{{{ticket}}}"))
+            }
+            "/v1/logout" => {
+                assert_eq!(body, key);
+                (200, "{}".into())
+            }
+            other => panic!("unexpected path {other}"),
+        }
+    })
+    .await;
+    let client = LoginClient::new(&dev_ca(), &server.url()).unwrap();
+    let first = client.login_to_stay("Alice", "password1").await.unwrap();
+    assert!(!format!("{first:?}").contains("secret-key"));
+    let key = first.key.unwrap();
+    let again = client.login_with_key(&key).await.unwrap();
+    assert_eq!((again.ticket.as_str(), again.key), ("t1", None));
+    client.revoke_key(&key).await.unwrap();
 }

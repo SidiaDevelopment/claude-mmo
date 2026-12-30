@@ -227,6 +227,8 @@ pub enum Step {
         username: String,
         password: String,
     },
+    /// Ticks "Stay logged in" for the logins that follow.
+    Stay(bool),
     Logout,
     Character(String),
     Enter,
@@ -539,6 +541,11 @@ fn step(name: &str, args: &mut Args) -> Result<Step> {
                 Step::TryLogin { username, password }
             }
         }
+        "stay" => match args.word("`on` or `off`")? {
+            "on" => Step::Stay(true),
+            "off" => Step::Stay(false),
+            other => bail!("`stay` needs `on` or `off`, not `{other}`"),
+        },
         "logout" => Step::Logout,
         "character" => {
             let name = args.word("a character name")?;

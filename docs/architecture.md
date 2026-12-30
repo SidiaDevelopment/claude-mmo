@@ -335,7 +335,7 @@ One PostgreSQL database; schema in `migrations/` (applied by `tools/migrate`).
 
 | Table | Written by | Notes |
 |---|---|---|
-| `accounts`, `session_tickets` | login | |
+| `accounts`, `session_tickets`, `login_keys` | login | |
 | `characters` (identity, `owner_core`, `owner_epoch`) | world | world also inserts the row with the start map and spawn position |
 | `characters` (`map_id`, position, `yaw`, `hp`, `saved_at`) | owning core | fenced by `owner_epoch` |
 | `items`, `item_audit` | owning core | one transaction per operation; `item_audit` is append-only |
@@ -354,13 +354,23 @@ All bodies are JSON. Errors are `{ "error": "<code>" }`.
 | Request | Success | Errors |
 |---|---|---|
 | `POST /v1/register` `{ "username", "password" }` | `201 {}` | `400 invalid_username` (see `protocol::is_valid_name`), `400 invalid_password` (8..=128 chars), `409 username_taken`, `429 rate_limited` |
-| `POST /v1/login` `{ "username", "password" }` | `200 { "ticket", "gateway_addr", "expires_in_secs" }` | `401 invalid_credentials`, `429 rate_limited` |
+| `POST /v1/login` `{ "username", "password", "stay"? }` | `200 { "ticket", "gateway_addr", "expires_in_secs", "key"? }` | `401 invalid_credentials`, `429 rate_limited` |
+| `POST /v1/login/key` `{ "key" }` | `200 { "ticket", "gateway_addr", "expires_in_secs" }` | `401 invalid_key`, `429 rate_limited` |
+| `POST /v1/logout` `{ "key" }` | `200 {}`, also for an unknown key | `429 rate_limited` |
 | `GET /healthz` | `200` | |
 
 Any request can also fail with `400 invalid_request`, `413 body_too_large`
 or `503 unavailable` (database unreachable).
 
 `gateway_addr` is `PUBLIC_GATEWAY_ADDR` (for example `localhost:4433`).
+**Staying logged in.** A login with `"stay": true` also returns a `key`: 32
+random bytes, base64url, of which only the SHA-256 hash is stored. It logs in
+again and again without the password, and ends 30 days after its last use or
+with `/v1/logout`. An account has at most 10 (one per computer); with one more
+the longest unused one ends. A key is not changed when it is used: an answer
+that gets lost must not log the player out. Whatever changes a password one day
+must delete the account's `login_keys`.
+
 Rate limits: all requests per client address; wrong passwords per (username,
 address) and, much higher, per username over all addresses the account has
 not logged in from before; registrations per username. Only failures are

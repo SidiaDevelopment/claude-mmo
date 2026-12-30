@@ -16,6 +16,7 @@ mod sea_sound;
 mod showcase;
 mod social;
 mod sound;
+mod stay;
 mod text;
 mod ui;
 mod view;
@@ -39,6 +40,7 @@ use preferences::PreferencesFile;
 use scenery::clock::TimeOfDay;
 use scenery::weather::{Choice, State};
 use script::{Runner, Script};
+use stay::StayFile;
 
 #[derive(Parser)]
 #[command(about = "The game client")]
@@ -70,6 +72,10 @@ struct Options {
     /// logs in itself, the file is not used.
     #[arg(long, value_name = "FILE")]
     account: Option<PathBuf>,
+    /// File for who stays logged in on this computer [default: `mmo/login.json` in
+    /// the user's own application data; with --script or --account none]
+    #[arg(long, value_name = "FILE")]
+    login_file: Option<PathBuf>,
     /// File for what is chosen on the options page [default: `settings.json`
     /// next to the data directory; with --script none]
     #[arg(long, value_name = "FILE")]
@@ -118,6 +124,17 @@ impl Options {
     fn may_be_fullscreen(&self) -> bool {
         let placed = self.size.is_some() || self.position.is_some();
         !placed && self.script.is_none() && self.play.is_none()
+    }
+
+    /// Where it is kept who stays logged in. Who names an account does not want
+    /// to touch that, and a script must work the same for everybody.
+    fn login_file(&self) -> Option<PathBuf> {
+        let offline = self.showcase || self.play.is_some();
+        if offline || self.account.is_some() {
+            return None;
+        }
+        let usual = || StayFile::usual_path().filter(|_| self.script.is_none());
+        self.login_file.clone().or_else(usual)
     }
 
     /// Where the options page is stored. A script must work the same for
@@ -269,6 +286,7 @@ fn run(options: Options) -> anyhow::Result<()> {
     let script_logs_in = script.as_ref().is_some_and(Script::logs_in);
     let account = options.account.as_ref().filter(|_| !script_logs_in);
     let mut account = account.map(|path| SavedAccount::load(path));
+    let login_file = options.login_file();
     let mut options = options;
     let at_once = options.play.is_some();
     let may_be_fullscreen = options.may_be_fullscreen();
@@ -335,6 +353,7 @@ fn run(options: Options) -> anyhow::Result<()> {
     let data = Arc::new(GameData::load(&data_dir)?);
     // Of effects and of what the panels are made of the game says itself what is wrong.
     gamedata::assets::check(&data_dir, &assets).map_err(anyhow::Error::msg)?;
+    let stay = StayFile::open(login_file, &options.login_url);
     let network = if options.showcase {
         Network::showcase(data.clone())
     } else {
@@ -397,6 +416,7 @@ fn run(options: Options) -> anyhow::Result<()> {
         if let Some(account) = account {
             client.use_account(account);
         }
+        client.use_stay(stay, !script_logs_in);
         // Any time will do, if it is always the same.
         client.wind_time = script.is_some().then_some(10.0);
         if script.is_some() {

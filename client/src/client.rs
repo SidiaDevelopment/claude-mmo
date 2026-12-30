@@ -41,6 +41,7 @@ use crate::preferences::{Preferences, PreferencesFile};
 use crate::script::effect_points;
 use crate::social::{Channel, Social};
 use crate::sound::{Around, Outside, Sounds};
+use crate::stay::{Stay, StayFile};
 use crate::text;
 use crate::ui::characters::{CharacterScreen, Waiting};
 use crate::ui::hud::{self, Status};
@@ -160,6 +161,7 @@ pub struct Client {
     pub quitting: bool,
     /// Character of a saved login, to enter with when the list first arrives.
     enter_as: Option<String>,
+    stay: StayFile,
     fps: FpsCounter,
     pub display: Display,
     pub graphics: Graphics,
@@ -273,6 +275,7 @@ impl Client {
             typing: false,
             quitting: false,
             enter_as: None,
+            stay: StayFile::open(None, ""),
             fps: FpsCounter::default(),
             display: chosen.display,
             graphics: chosen.graphics,
@@ -314,7 +317,36 @@ impl Client {
         self.login.fill(&account.user, &account.password);
         self.enter_as = account.character;
         self.network
-            .start(&account.user, &account.password, Mode::LogIn);
+            .start(&account.user, &account.password, Mode::LogIn, false);
+    }
+
+    /// Lets players stay logged in, with the keys in this file. If `at_once`,
+    /// who is logged in on this computer goes on to the characters.
+    pub fn use_stay(&mut self, file: StayFile, at_once: bool) {
+        self.stay = file;
+        self.login.can_stay = self.stay.works();
+        if let Some(stay) = self.stay.current() {
+            self.login.knows(Some(&stay.user));
+            if at_once {
+                self.log_in_again();
+            }
+        }
+    }
+
+    fn log_in_again(&mut self) {
+        self.login.message = None;
+        if let Some(stay) = self.stay.current() {
+            self.network.start_with_key(&stay.key);
+        }
+    }
+
+    /// Who stays logged in on this computer from now on. The key before ends.
+    fn stay_as(&mut self, new: Option<Stay>) {
+        self.login
+            .knows(new.as_ref().map(|stay| stay.user.as_str()));
+        if let Some(old) = self.stay.replace(new) {
+            self.network.revoke_key(&old.key);
+        }
     }
 
     /// For whoever starts the client again and again to try something out.
@@ -683,12 +715,18 @@ impl Client {
                 username,
                 password,
                 mode,
+                stay,
             } => {
                 self.login.message = None;
-                self.network.start(&username, &password, mode);
+                self.network.start(&username, &password, mode, stay);
             }
+            Action::LogInAgain => self.log_in_again(),
             Action::Disconnect => {
                 self.enter_as = None;
+                // And not when a login is cancelled.
+                if matches!(self.screen, Screen::Characters) {
+                    self.stay_as(None);
+                }
                 self.network.disconnect();
                 self.screen = Screen::Login;
             }
@@ -770,6 +808,14 @@ impl Client {
             let now = ctx.elapsed();
             match event {
                 NetEvent::Failed(why) => self.login.message = Some(why),
+                NetEvent::LoggedIn { username, key } => {
+                    let user = username;
+                    self.stay_as(key.map(|key| Stay { user, key }));
+                }
+                NetEvent::KeyRefused(why) => {
+                    self.stay_as(None);
+                    self.login.message = Some(why);
+                }
                 NetEvent::Connected => {
                     self.login.logged_in();
                     self.show_characters(None);
@@ -831,6 +877,7 @@ impl Client {
                 let to = self.in_game().and_then(|g| g.world.leaving).map(|l| l.to);
                 match (&reason, to) {
                     (LeaveReason::Requested, Some(Destination::Login)) => {
+                        self.stay_as(None);
                         self.network.disconnect();
                         self.screen = Screen::Login;
                         self.login.logged_out();
@@ -1205,6 +1252,7 @@ impl InGame {
             Action::Toggle(dock) => self.panels.toggle(dock),
             // Carried out by the client.
             Action::LogIn { .. }
+            | Action::LogInAgain
             | Action::Disconnect
             | Action::QuitNow
             | Action::CreateCharacter(_)

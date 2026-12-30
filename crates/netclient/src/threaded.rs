@@ -64,6 +64,42 @@ impl NetClient {
         self.start(async move { client?.login(&username, &password).await })
     }
 
+    /// Logs in and asks for a key to stay logged in with.
+    pub fn login_to_stay(
+        &self,
+        login_url: &str,
+        username: &str,
+        password: &str,
+    ) -> Pending<Ticket, LoginError> {
+        let client = LoginClient::new(&self.ca, login_url);
+        let (username, password) = (username.to_owned(), password.to_owned());
+        self.start(async move { client?.login_to_stay(&username, &password).await })
+    }
+
+    pub fn login_with_key(&self, login_url: &str, key: &str) -> Pending<Ticket, LoginError> {
+        let client = LoginClient::new(&self.ca, login_url);
+        let key = key.to_owned();
+        self.start(async move { client?.login_with_key(&key).await })
+    }
+
+    /// Revokes a login key in the background. If that fails the key ends by
+    /// itself some time after its last use.
+    pub fn revoke_key(&self, login_url: &str, key: &str) {
+        let client = LoginClient::new(&self.ca, login_url);
+        let key = key.to_owned();
+        if let Some(runtime) = &self.runtime {
+            runtime.spawn(async move {
+                let result = match client {
+                    Ok(client) => client.revoke_key(&key).await,
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = result {
+                    tracing::warn!(%error, "the login key was not revoked");
+                }
+            });
+        }
+    }
+
     /// Connects to the gateway and presents the ticket (see [`crate::connect`]).
     pub fn connect(&self, gateway_addr: &str, ticket: &str) -> Pending<Session, ConnectError> {
         let (ca, shutdown) = (self.ca.clone(), self.shutdown.subscribe());

@@ -10,7 +10,7 @@
       ],
       "size": [
         520.0,
-        384.0
+        436.0
       ],
       "script": {
         "name": "login",
@@ -65,7 +65,7 @@
           ],
           "size": [
             460.0,
-            200.0
+            252.0
           ],
           "type": "game_part",
           "part": "fields"

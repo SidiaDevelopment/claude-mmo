@@ -28,6 +28,9 @@ pub enum LoginError {
     UsernameTaken,
     #[error("wrong user name or password")]
     InvalidCredentials,
+    /// The login key has expired or was revoked.
+    #[error("the login key is not valid any more")]
+    InvalidKey,
     #[error("too many attempts, try again later")]
     RateLimited,
     /// Any answer the API contract does not define, for example a 500.
@@ -54,9 +57,12 @@ pub struct Ticket {
     pub ticket: String,
     pub gateway_addr: String,
     pub expires_in_secs: u64,
+    /// To log in with instead of the password from now on, if asked for.
+    #[serde(default)]
+    pub key: Option<String>,
 }
 
-/// Does not print the ticket: it is a credential.
+/// Does not print the ticket and the key: they are credentials.
 impl fmt::Debug for Ticket {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Ticket")
@@ -70,6 +76,13 @@ impl fmt::Debug for Ticket {
 struct Credentials<'a> {
     username: &'a str,
     password: &'a str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    stay: bool,
+}
+
+#[derive(Serialize)]
+struct Key<'a> {
+    key: &'a str,
 }
 
 /// Talks to one login server. Cheap to clone.
@@ -108,9 +121,12 @@ impl LoginClient {
     }
 
     pub async fn register(&self, username: &str, password: &str) -> Result<(), LoginError> {
-        let (status, body) = self
-            .post("/v1/register", &Credentials { username, password })
-            .await?;
+        let credentials = Credentials {
+            username,
+            password,
+            stay: false,
+        };
+        let (status, body) = self.post("/v1/register", &credentials).await?;
         match status {
             StatusCode::CREATED => Ok(()),
             _ => Err(refusal(status, &body)),
@@ -118,9 +134,44 @@ impl LoginClient {
     }
 
     pub async fn login(&self, username: &str, password: &str) -> Result<Ticket, LoginError> {
-        let (status, body) = self
-            .post("/v1/login", &Credentials { username, password })
-            .await?;
+        self.log_in(username, password, false).await
+    }
+
+    /// Like [`login`](Self::login); the answer also has a key for
+    /// [`login_with_key`](Self::login_with_key). Keep it like a password.
+    pub async fn login_to_stay(&self, name: &str, password: &str) -> Result<Ticket, LoginError> {
+        self.log_in(name, password, true).await
+    }
+
+    async fn log_in(
+        &self,
+        username: &str,
+        password: &str,
+        stay: bool,
+    ) -> Result<Ticket, LoginError> {
+        let credentials = Credentials {
+            username,
+            password,
+            stay,
+        };
+        self.ticket("/v1/login", &credentials).await
+    }
+
+    pub async fn login_with_key(&self, key: &str) -> Result<Ticket, LoginError> {
+        self.ticket("/v1/login/key", &Key { key }).await
+    }
+
+    /// Ends a key, also one that is not valid any more.
+    pub async fn revoke_key(&self, key: &str) -> Result<(), LoginError> {
+        let (status, body) = self.post("/v1/logout", &Key { key }).await?;
+        match status {
+            StatusCode::OK => Ok(()),
+            _ => Err(refusal(status, &body)),
+        }
+    }
+
+    async fn ticket(&self, path: &str, body: &impl Serialize) -> Result<Ticket, LoginError> {
+        let (status, body) = self.post(path, body).await?;
         if status != StatusCode::OK {
             return Err(refusal(status, &body));
         }
@@ -134,7 +185,7 @@ impl LoginClient {
     async fn post(
         &self,
         path: &str,
-        body: &Credentials<'_>,
+        body: &impl Serialize,
     ) -> Result<(StatusCode, Bytes), LoginError> {
         tokio::time::timeout(self.timeout, self.post_inner(path, body))
             .await
@@ -144,7 +195,7 @@ impl LoginClient {
     async fn post_inner(
         &self,
         path: &str,
-        body: &Credentials<'_>,
+        body: &impl Serialize,
     ) -> Result<(StatusCode, Bytes), LoginError> {
         let unreachable = |e: &dyn fmt::Display| LoginError::Unreachable(e.to_string());
 
@@ -212,6 +263,7 @@ fn refusal(status: StatusCode, body: &[u8]) -> LoginError {
         (400, "invalid_password") => LoginError::InvalidPassword,
         (409, "username_taken") => LoginError::UsernameTaken,
         (401, "invalid_credentials") => LoginError::InvalidCredentials,
+        (401, "invalid_key") => LoginError::InvalidKey,
         (429, "rate_limited") => LoginError::RateLimited,
         (status, _) => {
             let body = String::from_utf8_lossy(body).chars().take(200).collect();

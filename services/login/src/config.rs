@@ -17,7 +17,9 @@ pub struct Config {
     pub public_gateway_addr: String,
     pub internal_secret: String,
     pub ticket_lifetime: Duration,
-    /// How often expired tickets are deleted.
+    /// A player stays logged in for so long after the last login.
+    pub key_lifetime: Duration,
+    /// How often expired tickets and login keys are deleted.
     pub ticket_cleanup_interval: Duration,
     /// Requests per minute (and burst) for one client address.
     pub requests_per_ip_per_minute: u32,
@@ -50,6 +52,7 @@ impl Config {
             public_gateway_addr: env_or("PUBLIC_GATEWAY_ADDR", "localhost:4433"),
             internal_secret: internal_secret()?,
             ticket_lifetime: Duration::from_secs(30),
+            key_lifetime: Duration::from_secs(30 * 24 * 60 * 60),
             ticket_cleanup_interval: Duration::from_secs(30),
             requests_per_ip_per_minute: env_parse("LOGIN_RATE_PER_IP_PER_MINUTE", 60)?,
             registrations_per_username_per_minute: per_username,

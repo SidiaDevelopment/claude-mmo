@@ -10,10 +10,12 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::keys;
 use crate::login_limits::LoginLimits;
 use crate::password::{Overloaded, Passwords};
 use crate::rate_limit::{ip_key, RateLimiter};
@@ -28,6 +30,7 @@ pub struct App {
     passwords: Passwords,
     gateway_addr: String,
     ticket_lifetime: std::time::Duration,
+    key_lifetime: std::time::Duration,
     per_ip: RateLimiter,
     registrations: RateLimiter,
     logins: LoginLimits,
@@ -40,6 +43,7 @@ impl App {
             passwords,
             gateway_addr: config.public_gateway_addr.clone(),
             ticket_lifetime: config.ticket_lifetime,
+            key_lifetime: config.key_lifetime,
             per_ip: RateLimiter::per_minute(
                 config.requests_per_ip_per_minute,
                 config.max_tracked_keys,
@@ -61,6 +65,8 @@ pub fn router(app: App) -> Router {
     Router::new()
         .route("/v1/register", post(register))
         .route("/v1/login", post(login))
+        .route("/v1/login/key", post(login_with_key))
+        .route("/v1/logout", post(logout))
         .route("/healthz", get(|| async { StatusCode::OK }))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(Arc::new(app))
@@ -71,6 +77,15 @@ pub fn router(app: App) -> Router {
 struct Credentials {
     username: String,
     password: String,
+    /// Asks a login for a key to stay logged in with.
+    #[serde(default)]
+    stay: bool,
+}
+
+// No Debug: it is worth as much as a password.
+#[derive(Deserialize)]
+struct Key {
+    key: String,
 }
 
 #[derive(Serialize)]
@@ -78,6 +93,8 @@ struct LoginReply<'a> {
     ticket: String,
     gateway_addr: &'a str,
     expires_in_secs: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
 }
 
 enum ApiError {
@@ -87,6 +104,7 @@ enum ApiError {
     InvalidPassword,
     UsernameTaken,
     InvalidCredentials,
+    InvalidKey,
     RateLimited,
     Unavailable,
 }
@@ -100,6 +118,7 @@ impl IntoResponse for ApiError {
             Self::InvalidPassword => (StatusCode::BAD_REQUEST, "invalid_password"),
             Self::UsernameTaken => (StatusCode::CONFLICT, "username_taken"),
             Self::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid_credentials"),
+            Self::InvalidKey => (StatusCode::UNAUTHORIZED, "invalid_key"),
             Self::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
             Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
         };
@@ -123,11 +142,11 @@ impl From<Overloaded> for ApiError {
 
 /// Applies the limit per address and parses the body. The address is checked
 /// before anything else so that a flood costs as little as possible.
-fn accept(
+fn accept<T: DeserializeOwned>(
     app: &App,
     ip: ClientIp,
     body: Result<Bytes, BytesRejection>,
-) -> Result<Credentials, ApiError> {
+) -> Result<T, ApiError> {
     if !app.per_ip.allow(&ip_key(ip.0), Instant::now()) {
         return Err(ApiError::RateLimited);
     }
@@ -143,7 +162,9 @@ async fn register(
     Extension(ip): Extension<ClientIp>,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Response, ApiError> {
-    let Credentials { username, password } = accept(&app, ip, body)?;
+    let Credentials {
+        username, password, ..
+    } = accept(&app, ip, body)?;
     if !protocol::is_valid_name(&username) {
         return Err(ApiError::InvalidUsername);
     }
@@ -186,7 +207,11 @@ async fn login(
     Extension(ip): Extension<ClientIp>,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Response, ApiError> {
-    let Credentials { username, password } = accept(&app, ip, body)?;
+    let Credentials {
+        username,
+        password,
+        stay,
+    } = accept(&app, ip, body)?;
     if !protocol::is_valid_name(&username) {
         // No account can have such a name, so there is nothing to protect
         // and nothing to keep in the limiter's tables. Takes the usual time.
@@ -209,17 +234,55 @@ async fn login(
         }
     };
 
+    let key = if stay {
+        let key = keys::issue(&app.pool, account, app.key_lifetime).await;
+        Some(key.map_err(cannot_issue)?)
+    } else {
+        None
+    };
+    tracing::info!(%account, stay, "logged in");
+    let_in(&app, account, key).await
+}
+
+/// Without a limit per account: a key cannot be guessed.
+async fn login_with_key(
+    State(app): State<Arc<App>>,
+    Extension(ip): Extension<ClientIp>,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Response, ApiError> {
+    let Key { key } = accept(&app, ip, body)?;
+    let account = keys::renew(&app.pool, &key, app.key_lifetime)
+        .await?
+        .ok_or(ApiError::InvalidKey)?;
+    tracing::info!(%account, "logged in with a key");
+    let_in(&app, account, None).await
+}
+
+/// Ends a key. The answer does not tell whether there was one.
+async fn logout(
+    State(app): State<Arc<App>>,
+    Extension(ip): Extension<ClientIp>,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Response, ApiError> {
+    let Key { key } = accept(&app, ip, body)?;
+    keys::revoke(&app.pool, &key).await?;
+    Ok(Json(serde_json::json!({})).into_response())
+}
+
+fn cannot_issue(e: anyhow::Error) -> ApiError {
+    tracing::error!("cannot issue a ticket or key: {e}");
+    ApiError::Unavailable
+}
+
+async fn let_in(app: &App, account: Uuid, key: Option<String>) -> Result<Response, ApiError> {
     let ticket = tickets::issue(&app.pool, account, app.ticket_lifetime)
         .await
-        .map_err(|e| {
-            tracing::error!("cannot issue a ticket: {e}");
-            ApiError::Unavailable
-        })?;
-    tracing::info!(%account, "logged in");
+        .map_err(cannot_issue)?;
     let reply = LoginReply {
         ticket,
         gateway_addr: &app.gateway_addr,
         expires_in_secs: app.ticket_lifetime.as_secs(),
+        key,
     };
     Ok(Json(reply).into_response())
 }
