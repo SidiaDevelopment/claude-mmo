@@ -19,6 +19,19 @@ takes the first match of `data.people` or `data.maps` finds the old town instead
 **Cause:** the distance to a line was measured to its points only.
 **Fix:** measure to the pieces between them (`tools/worldgen/src/ground.rs`).
 
+### Trees and flowers, but no grass, outside the town of `world`
+
+**Cause:** grass fades out 42 m outside `look.settled`, the outline of the town
+(`crates/scenery/src/turf.rs`). The sounds of the town need that outline.
+**Fix:** let turf count from the edge of the map on large maps. Do not do that
+without streamed grass: 2.4 km2 of it do not fit into memory.
+
+### maptool says that people cannot be reached after the spawn was moved
+
+**Cause:** on a large map only what is near the people is looked at, and a spawn
+far from the town is not in that part.
+**Fix:** keep the spawn in the town.
+
 ## Tips
 
 ### Look at a map without the client
