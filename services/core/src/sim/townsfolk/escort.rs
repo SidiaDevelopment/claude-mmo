@@ -63,9 +63,15 @@ pub(super) struct Streets {
 }
 
 impl Streets {
-    pub fn of(map: &MapDef, people: Option<&People>, collision: &CollisionWorld) -> Self {
+    /// `window`: the part of the map that is of interest.
+    pub fn of(
+        map: &MapDef,
+        people: Option<&People>,
+        collision: &CollisionWorld,
+        (min, max): ([f32; 2], [f32; 2]),
+    ) -> Self {
         Self {
-            grid: people.map(|_| NavGrid::new(map, collision, BODY_RADIUS)),
+            grid: people.map(|_| NavGrid::within(map, collision, BODY_RADIUS, min, max)),
             finder: PathFinder::with_limit(MAX_VISITED),
         }
     }

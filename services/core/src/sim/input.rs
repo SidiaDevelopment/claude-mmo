@@ -1,6 +1,7 @@
 //! Movement inputs of one player: ordering, duplicates and the speed limit.
 
 use protocol::MoveInput;
+use serde::{Deserialize, Serialize};
 
 /// Inputs a player may bank while none arrive, to absorb network jitter
 /// (400 ms). Also the most that are applied in one tick.
@@ -12,10 +13,14 @@ pub const MAX_BURST: u32 = 8;
 /// bogus far-future number would make all its real inputs look old.
 const SEQ_SLACK: u32 = 128;
 
+/// How many ticks a queue that has come from another core waits for inputs that are missing in
+/// between: the newest reach this core directly, the ones before still go through the other.
+const DETOUR: u8 = 4;
+
 /// Bound on the inputs kept between two ticks.
 const MAX_PENDING: usize = 64;
 
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct InputQueue {
     /// Last sequence number consumed (applied or dropped).
     last_seq: u32,
@@ -24,6 +29,8 @@ pub struct InputQueue {
     pending: Vec<MoveInput>,
     budget: u32,
     ticks_since_input: u32,
+    /// So many ticks more it waits for missing inputs.
+    patience: u8,
 }
 
 impl Default for InputQueue {
@@ -33,6 +40,7 @@ impl Default for InputQueue {
             pending: Vec::new(),
             budget: MAX_BURST,
             ticks_since_input: 0,
+            patience: 0,
         }
     }
 }
@@ -65,6 +73,11 @@ impl InputQueue {
         }
     }
 
+    /// The queue goes on in another core.
+    pub fn await_missing(&mut self) {
+        self.patience = DETOUR;
+    }
+
     /// Forgets inputs that were received but not applied yet.
     pub fn clear_pending(&mut self) {
         self.pending.clear();
@@ -89,13 +102,22 @@ impl InputQueue {
     pub fn take(&mut self, out: &mut Vec<MoveInput>) {
         out.clear();
         self.budget = (self.budget + 1).min(MAX_BURST);
-        let Some(newest) = self.pending.last() else {
+        self.patience = self.patience.saturating_sub(1);
+        let count = if self.patience > 0 {
+            // Up to the first that is missing.
+            let expected = (1..).map(|n| self.last_seq.wrapping_add(n));
+            let known = self.pending.iter().zip(expected);
+            known.take_while(|(input, seq)| input.seq == *seq).count()
+        } else {
+            self.pending.len()
+        };
+        let Some(newest) = count.checked_sub(1).and_then(|at| self.pending.get(at)) else {
             self.ticks_since_input = self.ticks_since_input.saturating_add(1);
             return;
         };
         self.last_seq = newest.seq;
         self.ticks_since_input = 0;
-        out.extend(self.pending.drain(..).take(self.budget as usize));
+        out.extend(self.pending.drain(..count).take(self.budget as usize));
         self.budget -= out.len() as u32;
     }
 }
@@ -173,6 +195,22 @@ mod tests {
             resumed.push(&(1..=8).map(input).collect::<Vec<_>>());
             assert_eq!(tick(&mut resumed).len(), expected, "after {waited} ticks");
         }
+    }
+
+    #[test]
+    fn inputs_that_come_by_a_detour_are_waited_for() {
+        let mut q = InputQueue::default();
+        q.push(&[input(1)]);
+        assert_eq!(tick(&mut q), [1]);
+        q.await_missing();
+        q.push(&[input(3), input(4)]);
+        assert!(tick(&mut q).is_empty());
+        q.push(&[input(2), input(3)]);
+        assert_eq!(tick(&mut q), [2, 3, 4]);
+        // But not for ever.
+        q.push(&[input(6)]);
+        assert!(tick(&mut q).is_empty());
+        assert_eq!(tick(&mut q), [6]);
     }
 
     proptest! {

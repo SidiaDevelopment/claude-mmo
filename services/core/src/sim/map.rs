@@ -23,6 +23,8 @@ use uuid::Uuid;
 
 use super::attributes::self_stats;
 use super::belongings::Belongings;
+use super::border::travel::Heard;
+use super::border::{Area, Ghost};
 use super::combat::{Blast, Fighter};
 use super::fixtures::{Fixture, PortalEntry};
 use super::grid::{Grid, GridEntry};
@@ -39,6 +41,7 @@ use super::timers::{Arrival, Timers};
 use super::townsfolk::Townsfolk;
 use super::trade::{Deal, OfferVersions};
 use super::view::{Broadcast, SETTLE_TICKS};
+use crate::area::OwnerView;
 use crate::social::Parties;
 
 /// How far from where it should be a character may enter a map.
@@ -135,6 +138,16 @@ pub struct Player {
     pub(super) stats_changed: bool,
     /// Entities this player has been sent a `Spawn` for; sorted.
     pub(super) view: Vec<EntityId>,
+    /// What its client was told about who owns what, if it wants to know.
+    pub(super) owners: Option<OwnerView>,
+    /// How often it was handed to another core.
+    pub(super) hop: u32,
+    /// Another core is about to own it; see [`super::border::crossing`].
+    pub(super) crossing: bool,
+    /// It is not handed over before this tick.
+    pub(super) stays_until: u32,
+    /// What it was told by the core that it came from.
+    pub(super) heard: Option<Heard>,
 }
 
 /// A character taken off the map.
@@ -218,31 +231,48 @@ pub struct MapState {
     pub(super) shares: Vec<(EntityId, Entry)>,
     pub(super) portal_entries: Vec<PortalEntry>,
     last_entity: u32,
+    /// Set if this core runs only a part of the map.
+    pub(super) area: Option<Area>,
+    /// Copies of what is near and owned by the cores of other areas.
+    pub(super) ghosts: HashMap<EntityId, Ghost>,
 }
 
+/// Ids of entities are unique among all cores of a map: above so many bits is the area that an
+/// entity began to exist in.
+const AREA_SHIFT: u32 = 28;
+
 impl MapState {
-    /// Fails if the map has no room for a player or for one of its monsters.
+    /// Fails if the map has no room for a player or for one of its monsters. `area`: the only one
+    /// that is run here, `tick`: the current one.
     pub(super) fn new(
         def: MapDef,
         data: Arc<GameData>,
         versions: OfferVersions,
         world_time_at_tick_zero: f64,
+        area: Option<Area>,
+        tick: u32,
     ) -> anyhow::Result<Self> {
         let collision = CollisionWorld::new(&def);
         let radius = data.game.player.radius;
         let Some(start) = collision.nearest_free(collision.ground_at(def.spawn), radius) else {
             anyhow::bail!("map {}: there is no free place for a player", def.key);
         };
-        let walkable = Region::around(&def, &collision, radius, start);
-        let spawners = Spawner::load(&def, &data, &collision)?;
-        let townsfolk = Townsfolk::of(&def, &data, &collision);
+        let walkable = match &area {
+            None => Region::around(&def, &collision, radius, start),
+            Some(area) => {
+                let (min, max) = area.window();
+                Region::largest(&def, &collision, radius, min, max)
+            }
+        };
+        let spawners = Spawner::load(&def, &data, &collision, area.as_ref())?;
+        let townsfolk = Townsfolk::of(&def, &data, &collision, area.as_ref());
         let mut map = Self {
             id: def.id,
             grid: Grid::new(def.min, def.max, data.game.world.view_distance),
             data,
             def,
             collision,
-            tick: 0,
+            tick,
             players: HashMap::new(),
             monsters: HashMap::new(),
             drops: HashMap::new(),
@@ -265,7 +295,10 @@ impl MapState {
             stirred: Vec::new(),
             shares: Vec::new(),
             portal_entries: Vec::new(),
-            last_entity: 0,
+            // A core that starts again must not give out numbers that live on elsewhere.
+            last_entity: area.as_ref().map_or(0, |_| fastrand::u32(..)),
+            area,
+            ghosts: HashMap::new(),
         };
         let def = map.def.clone();
         map.place_fixtures(&def);
@@ -286,9 +319,13 @@ impl MapState {
         self.monsters.len()
     }
 
-    /// One step of everything on the map.
-    pub fn tick(&mut self, tick: u32, parties: &Parties) {
+    /// Before anything of this tick is done.
+    pub(super) fn begin_tick(&mut self, tick: u32) {
         self.tick = tick;
+    }
+
+    /// One step of everything on the map.
+    pub fn tick(&mut self, parties: &Parties) {
         self.move_players();
         self.auto_attack();
         self.strike_blasts();
@@ -306,7 +343,9 @@ impl MapState {
         self.offer_quests(parties);
         self.retry_exchanges();
         self.check_portals();
+        self.share_broadcasts();
         self.update_clients();
+        self.show_owners();
         self.update_hints();
     }
 
@@ -380,6 +419,11 @@ impl MapState {
                 portal_ready: self.tick,
                 stats_changed: false,
                 view: Vec::new(),
+                owners: None,
+                hop: 0,
+                crossing: false,
+                stays_until: self.tick,
+                heard: None,
             },
         );
         id
@@ -416,6 +460,7 @@ impl MapState {
             return;
         };
         player.view.clear();
+        player.heard = None;
         player.stats_changed = false;
         player.input.clear_pending();
         player.fighter.target = None;
@@ -501,11 +546,18 @@ impl MapState {
     pub(super) fn new_entity_id(&mut self) -> EntityId {
         loop {
             self.last_entity = self.last_entity.wrapping_add(1);
-            let id = EntityId(self.last_entity);
+            let id = match &self.area {
+                None => EntityId(self.last_entity),
+                Some(area) => {
+                    let counter = self.last_entity & ((1 << AREA_SHIFT) - 1);
+                    EntityId((u32::from(area.index) + 1) << AREA_SHIFT | counter)
+                }
+            };
             let used = self.players.contains_key(&id)
                 || self.monsters.contains_key(&id)
                 || self.drops.contains_key(&id)
                 || self.fixtures.contains_key(&id)
+                || self.ghosts.contains_key(&id)
                 || self.townsfolk.person(id).is_some();
             if !used {
                 return id;

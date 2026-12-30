@@ -304,6 +304,18 @@ impl CollisionWorld {
         clear
     }
 
+    /// Whether there is nothing at all within a square around a position, so that every way inside
+    /// of it is free. Cheaper than asking for each; false does not mean that one is blocked.
+    pub(crate) fn is_open_around(&self, position: Vec3, reach: f32) -> bool {
+        let p = Vector::new(position.x, position.z);
+        let (low, high) = self.bounds(reach);
+        let inside = p.x >= low.x && p.x <= high.x && p.y >= low.y && p.y <= high.y;
+        let reach = reach + self.skin;
+        let area = Aabb::from_half_extents(p, Vector::new(reach, reach));
+        let open = inside && self.solids_in(&area).next().is_none();
+        open
+    }
+
     /// What a circle at a free position pushes against when it wants to go in
     /// the direction `dir`, as in [`step`](Self::step): of all it touches what
     /// is most in the way. `None`: nothing holds it up. To tell people; moving

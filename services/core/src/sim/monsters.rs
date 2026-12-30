@@ -20,6 +20,7 @@ use gamedata::{GameData, MapDef, MonsterDef};
 use protocol::{EntityId, GameEvent, Vec3, TICK_DT, TICK_HZ};
 use uuid::Uuid;
 
+use super::border::Area;
 use super::grid::GridEntry;
 use super::map::{facing, ticks, MapState};
 use super::view::Audience;
@@ -49,10 +50,13 @@ impl Spawner {
         map: &MapDef,
         data: &GameData,
         collision: &CollisionWorld,
+        area: Option<&Area>,
     ) -> anyhow::Result<Vec<Self>> {
         let mut grids: HashMap<u32, Arc<NavGrid>> = HashMap::new();
+        let (min, max) = area.map_or((map.min, map.max), Area::window);
         map.spawner
             .iter()
+            .filter(|s| area.is_none_or(|area| area.is_home(s.center)))
             .map(|s| {
                 let def = data
                     .monsters
@@ -64,7 +68,9 @@ impl Spawner {
                     .with_context(|| format!("map {}: no free place for {}", map.key, def.key))?;
                 let nav = grids
                     .entry(def.radius.to_bits())
-                    .or_insert_with(|| Arc::new(NavGrid::new(map, collision, def.radius)))
+                    .or_insert_with(|| {
+                        Arc::new(NavGrid::within(map, collision, def.radius, min, max))
+                    })
                     .clone();
                 Ok(Self {
                     def: Arc::new(def.clone()),
@@ -96,7 +102,7 @@ pub(super) struct Monster {
     pub position: Vec3,
     pub hp: u32,
     pub state: State,
-    yaw: f32,
+    pub yaw: f32,
     spawner: usize,
     /// Its own spawn point.
     home: Vec3,
@@ -216,6 +222,14 @@ impl MapState {
 
     pub(super) fn move_monsters(&mut self) {
         let tick = self.tick;
+        // Where somebody is whom monsters can go for, of ours or a copy.
+        let (players, ghosts, def) = (&self.players, &self.ghosts, &self.def);
+        let prey = |id: &EntityId| {
+            let own = players.get(id).filter(|p| p.is_active());
+            let copy = || ghosts.get(id).filter(|g| g.is_prey()).map(|g| g.position);
+            let at = own.map(|p| p.character.position).or_else(copy);
+            at.filter(|at| !def.is_safe_at(at.x, at.z))
+        };
         let mut hits = Vec::new();
         let mut healed = Vec::new();
         let mut terrain = Terrain {
@@ -233,10 +247,7 @@ impl MapState {
                 self.grid
                     .for_each_within(monster.position, monster.def.aggro_radius, |e| {
                         let d = distance(monster.position, e.position);
-                        if e.is_player
-                            && d < nearest.0
-                            && self.players.get(&e.id).is_some_and(|p| p.is_active())
-                        {
+                        if e.is_player && d < nearest.0 && prey(&e.id).is_some() {
                             nearest = (d, Some(e.id));
                         }
                     });
@@ -245,11 +256,7 @@ impl MapState {
                 }
             }
             if let State::Chase { target } = monster.state {
-                let target_position = self
-                    .players
-                    .get(&target)
-                    .filter(|p| p.is_active())
-                    .map(|p| p.character.position);
+                let target_position = prey(&target);
                 let strayed = distance(monster.position, monster.home) > monster.def.leash_radius;
                 match target_position.filter(|_| !strayed) {
                     Some(at) => {
@@ -304,7 +311,7 @@ impl MapState {
             self.tell(Audience::near(id), GameEvent::Health { id, hp, max_hp: hp });
         }
         for (monster, attack, player) in hits {
-            self.hit_player(monster, attack, player);
+            self.bite(monster, attack, player);
         }
     }
 }

@@ -46,6 +46,9 @@ impl MapState {
         if let Some((npc, position)) = self.npc(id) {
             return Some((Who::Npc(npc.id), position));
         }
+        if let Some(ghost) = self.ghosts.get(&id) {
+            return Some((Who::Person(ghost.person()?), ghost.position));
+        }
         let (person, [x, z]) = self.townsfolk.whereabouts(id)?;
         Some((Who::Person(person), Vec3::new(x, 0.0, z)))
     }
@@ -204,9 +207,14 @@ impl MapState {
 
     fn entity_of(&self, who: Who) -> Option<EntityId> {
         match who {
-            Who::Person(person) => self.townsfolk.entity_of(person),
+            Who::Person(person) => {
+                let mut ghosts = self.ghosts.iter();
+                let copy = ghosts.find(|(_, g)| g.person() == Some(person));
+                let own = self.townsfolk.entity_of(person);
+                own.or(copy.map(|(id, _)| *id))
+            }
             Who::Npc(npc) => {
-                let mut fixtures = self.fixtures.keys().copied();
+                let mut fixtures = self.fixtures.keys().chain(self.ghosts.keys()).copied();
                 fixtures.find(|id| self.npc(*id).is_some_and(|(def, _)| def.id == npc))
             }
         }

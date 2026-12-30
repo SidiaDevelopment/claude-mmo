@@ -5,10 +5,12 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use protocol::{ItemId, StoryId};
+use serde::{Deserialize, Serialize};
 use story::{
     By, Change, Entry, Exchange, Quest, QuestBook, Reason, Run, Stories, Target, VarId, Who,
 };
 
+use super::wire;
 use crate::store::StoredStories;
 
 /// Runs that may wait for an exchange to be written. Only a story that makes
@@ -18,7 +20,7 @@ const MAX_WAITING: usize = 256;
 /// and again comes near it.
 const MAX_LATER: usize = 64;
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Memory {
     pub quests: QuestBook,
     pub vars: BTreeMap<(StoryId, VarId), i32>,
@@ -36,8 +38,9 @@ pub(super) struct Order {
 
 /// Where a run without a conversation began, until it has moved its quest: the
 /// quest is still in the stage that was completed.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub(super) struct Origin {
+    #[serde(with = "wire::entry")]
     pub entry: Entry,
     /// The run has changed something that is stored. It must not begin again.
     pub saved: bool,
@@ -62,9 +65,10 @@ impl Origin {
 
 /// A run that waits for its exchange. Nothing else begins or goes on for the
 /// character until the outcome is known.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Pending {
     pub run: Run,
+    #[serde(with = "wire::order")]
     pub order: Arc<Order>,
     /// Set if the exchange could not be written: when to try again. It is
     /// tried until it works or proves impossible, since the run cannot tell
@@ -81,7 +85,7 @@ pub(super) struct Pending {
 
 /// A run that lets time pass. It keeps nothing from happening, is not stored,
 /// and is forgotten when the character leaves the map.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 struct Later {
     /// The tick at which it goes on.
     at: u32,
@@ -89,11 +93,12 @@ struct Later {
     origin: Option<Origin>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub(super) struct StoryState {
     pub now: Memory,
     /// Stages whose objectives are met, and entries that apply. A run has to
     /// begin at each.
+    #[serde(with = "wire::entries")]
     pub waiting: VecDeque<Entry>,
     pub pending: Option<Pending>,
     later: Vec<Later>,

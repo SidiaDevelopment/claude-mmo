@@ -86,7 +86,8 @@ fn trade_error(error: rules::TradeError) -> TradeError {
 
 impl Player {
     fn is_dealing(&self) -> bool {
-        self.deal.is_some() || self.character.belongings.is_trading()
+        // Whoever is about to go to another core cannot begin to trade.
+        self.deal.is_some() || self.crossing || self.character.belongings.is_trading()
     }
 }
 
@@ -134,6 +135,13 @@ impl MapState {
             .player(id)
             .filter(|p| p.is_active())
             .ok_or(TradeError::WrongState)?;
+        if self.ghosts.get(&target).is_some_and(|g| g.is_prey()) {
+            self.notice(
+                id,
+                "Stand closer together to trade: there is a border between you.",
+            );
+            return Err(TradeError::OutOfRange);
+        }
         // Somebody whose connection is gone cannot answer.
         let other = self
             .player(target)

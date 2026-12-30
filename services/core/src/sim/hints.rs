@@ -10,16 +10,18 @@
 use std::collections::{BTreeMap, HashMap};
 
 use protocol::{
-    EntityId, GameEvent, ObjectId, QuestPhase, StoryId, MAX_TALK_OPTIONS, MAX_TALK_TEXT, TICK_HZ,
+    EntityId, GameEvent, Mark, ObjectId, QuestPhase, StoryId, MAX_TALK_OPTIONS, MAX_TALK_TEXT,
+    TICK_HZ,
 };
-use story::{Mark, NodeId, Phase, Weather, Who};
+use serde::{Deserialize, Serialize};
+use story::{NodeId, Phase, Weather, Who};
 
 use super::map::MapState;
 
 const INTERVAL: u32 = TICK_HZ;
 
 /// What the client of a player knows.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Hints {
     pub stale: bool,
     /// Not to be worked out again before this tick.
@@ -53,13 +55,13 @@ impl Hints {
     }
 }
 
-fn mark(mark: Mark) -> protocol::Mark {
+fn mark(mark: story::Mark) -> Mark {
     match mark {
-        Mark::Nothing => protocol::Mark::Nothing,
-        Mark::Talk => protocol::Mark::Talk,
-        Mark::Step => protocol::Mark::Step,
-        Mark::New => protocol::Mark::New,
-        Mark::HandIn => protocol::Mark::HandIn,
+        story::Mark::Nothing => Mark::Nothing,
+        story::Mark::Talk => Mark::Talk,
+        story::Mark::Step => Mark::Step,
+        story::Mark::New => Mark::New,
+        story::Mark::HandIn => Mark::HandIn,
     }
 }
 
@@ -159,7 +161,7 @@ impl MapState {
             .ask_stories(id, |stories, view, _| {
                 let marks = in_view.iter();
                 marks
-                    .map(|(id, who)| (*id, stories.mark(*who, view)))
+                    .map(|(id, who)| (*id, mark(stories.mark(*who, view))))
                     .collect()
             })
             .unwrap_or_default();
@@ -173,8 +175,8 @@ impl MapState {
                 Mark::Nothing => known.remove(&id),
                 new => known.insert(id, new),
             };
-            if old.unwrap_or_default() != new {
-                changed.push((id, mark(new)));
+            if old.unwrap_or(Mark::Nothing) != new {
+                changed.push((id, new));
             }
         }
         if !changed.is_empty() {

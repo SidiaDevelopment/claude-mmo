@@ -506,6 +506,8 @@ fn a_conversation_ends_when_the_player_is_hit() {
         let id = wolf.id;
         let [x, z] = d.people["town"].spots.by_key("sell_bread").unwrap().step;
         let town = d.maps.by_key_mut("town").unwrap();
+        // Where it is safe monsters leave everybody alone.
+        town.safe = false;
         town.spawner.push(Spawner {
             monster: id,
             center: [x, z - 7.5],

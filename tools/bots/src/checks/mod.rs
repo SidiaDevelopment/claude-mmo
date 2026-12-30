@@ -1,5 +1,6 @@
 //! The named checks of `bots check` and their common parts.
 
+mod borders;
 mod core_kill_loot;
 mod double_login;
 mod edge_kill;
@@ -12,6 +13,7 @@ mod social;
 mod trade;
 mod transfer;
 
+pub use borders::run as borders;
 pub use core_kill_loot::run as core_kill_loot;
 pub use double_login::run as double_login;
 pub use edge_kill::run as edge_kill;
