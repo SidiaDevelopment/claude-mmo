@@ -63,6 +63,20 @@ start map has one.
 **Cause:** in the showcase the monsters of `world` fight back. `cue calm` before the pictures,
 `cue level_up` to fill the health.
 
+### `bots check quests` takes over an hour, and stops at the crew
+
+**Cause:** the bot waits for people who sleep, and a day of the world is 60 real minutes. On
+the large map the camp of the crew is 300 m from the town: a bot that dies there comes back to
+the town and attacks whatever it sees on the way, so 30 minutes were not enough (3 of 5
+bandits). `Fighter` with a home far away would have to walk there first.
+**Fix:** none yet. The steps before it (flour, wolves, pelt, trap, fire) pass.
+
+### `bots check social`: "Anna got [20, 20] for her kills"
+
+**Cause:** those who wait at `places::NEAR_THE_WOLVES` are killed there while Anna hunts, and the
+dead do not share. Look at `hp` in `characters`: it is 0.
+**Fix:** none yet; the others need a safer place or more health.
+
 ## Tips
 
 ### What a player sees at the start, with a script
