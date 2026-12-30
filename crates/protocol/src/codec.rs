@@ -116,6 +116,23 @@ mod tests {
         assert_eq!(reader.next_frame().unwrap(), None);
     }
 
+    /// Ids of a core that runs one area are large: the area is in the upper bits.
+    #[test]
+    fn what_the_view_of_the_cores_needs_survives() {
+        let owners = vec![(EntityId(1), 0), (EntityId(9 << 28 | 12_345), 8)];
+        for msg in [
+            ServerMsg::Owners(owners),
+            ServerMsg::CoreInfo {
+                area: 8,
+                core: "core-a8".into(),
+            },
+        ] {
+            assert_eq!(decode::<ServerMsg>(&encode(&msg).unwrap()).unwrap(), msg);
+        }
+        let on = ClientMsg::DebugCores(true);
+        assert_eq!(decode::<ClientMsg>(&encode(&on).unwrap()).unwrap(), on);
+    }
+
     #[test]
     fn oversized_frame_is_rejected() {
         let mut reader = FrameReader::new(16);

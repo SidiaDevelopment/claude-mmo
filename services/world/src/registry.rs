@@ -1,4 +1,5 @@
-//! Which cores exist, whether they are alive, and which maps they host.
+//! Which cores exist, whether they are alive, and which maps, or which area of
+//! a map, they host.
 //!
 //! A core is dead when it has sent nothing for the heartbeat timeout. That is
 //! only fair while world could have received something. When world itself did
@@ -12,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use protocol::MapId;
 use rpc::core::core_control_client::CoreControlClient;
+use rpc::world::CorePeer;
 use svc_common::AttachSecret;
 use tonic::service::interceptor::InterceptedService;
 use tonic::transport::Channel;
@@ -29,6 +31,8 @@ struct Entry {
     core: Core,
     boot_id: Uuid,
     maps: Vec<MapId>,
+    /// The only area of its only map that it runs.
+    area: Option<u8>,
     last_seen: Instant,
     /// World has stalled since it last heard from this core.
     unheard: bool,
@@ -163,6 +167,7 @@ impl Registry {
         boot_id: Uuid,
         grpc_addr: String,
         maps: Vec<MapId>,
+        area: Option<u8>,
     ) -> anyhow::Result<()> {
         let channel = svc_common::lazy_channel(&grpc_addr)?;
         let client = CoreControlClient::with_interceptor(channel, self.secret.clone());
@@ -176,6 +181,7 @@ impl Registry {
             core,
             boot_id,
             maps,
+            area,
             last_seen: now,
             unheard: false,
             must_clear: false,
@@ -219,15 +225,49 @@ impl Registry {
         }
     }
 
-    /// The live core hosting a map. If several do, always the same one.
-    pub fn host_of(&self, map: MapId) -> Option<Core> {
+    /// The live core hosting a map or, if the map is cut into areas, this area of
+    /// it. If several do, always the same one. A core without an area hosts all
+    /// of its maps.
+    pub fn host_of(&self, map: MapId, area: Option<u8>) -> Option<Core> {
         let (state, now) = self.state();
         state
             .cores
             .values()
             .filter(|e| self.is_alive(e, now) && e.maps.contains(&map))
-            .min_by(|a, b| a.core.id.cmp(&b.core.id))
+            .filter(|e| e.area.is_none() || e.area == area)
+            .min_by_key(|e| (e.area.is_none(), &e.core.id))
             .map(|e| e.core.clone())
+    }
+
+    /// Whether any part of the map is hosted by a live core.
+    pub fn is_hosted(&self, map: MapId) -> bool {
+        let (state, now) = self.state();
+        let mut cores = state.cores.values();
+        cores.any(|e| self.is_alive(e, now) && e.maps.contains(&map))
+    }
+
+    /// The live cores that run the other areas of this core's map.
+    pub fn peers_of(&self, core_id: &str) -> Vec<CorePeer> {
+        let (state, now) = self.state();
+        let Some(me) = state.cores.get(core_id) else {
+            return Vec::new();
+        };
+        if me.area.is_none() {
+            return Vec::new();
+        }
+        let others = state.cores.values().filter(|e| {
+            self.is_alive(e, now) && e.core.id != core_id && e.maps == me.maps && e.area != me.area
+        });
+        others
+            .filter_map(|e| {
+                Some(CorePeer {
+                    area: e.area?.into(),
+                    core_id: e.core.id.clone(),
+                    boot_id: e.boot_id.to_string(),
+                    grpc_addr: e.core.grpc_addr.clone(),
+                })
+            })
+            .collect()
     }
 }
 
@@ -256,9 +296,18 @@ mod tests {
         }
 
         fn register(&self, core: &str, boot: Uuid) {
-            let maps = vec![TOWN];
+            self.register_area(core, boot, TOWN, None);
+        }
+
+        fn register_area(&self, core: &str, boot: Uuid, map: MapId, area: Option<u8>) {
             let addr = "http://127.0.0.1:1".into();
-            self.registry.insert(core.into(), boot, addr, maps).unwrap();
+            self.registry
+                .insert(core.into(), boot, addr, vec![map], area)
+                .unwrap();
+        }
+
+        fn host(&self, map: MapId, area: Option<u8>) -> Option<String> {
+            self.registry.host_of(map, area).map(|core| core.id)
         }
 
         /// Time passes in which world does not run.
@@ -289,7 +338,7 @@ mod tests {
         s.register("core-1", boot);
         s.stall(9);
         assert_eq!(s.presence("core-1"), "unknown");
-        assert!(s.registry.host_of(TOWN).is_none());
+        assert!(s.host(TOWN, None).is_none());
         // The same process may heartbeat or register, even after the grace.
         assert!(!s.registry.must_clear("core-1", boot));
         s.run(7);
@@ -331,5 +380,52 @@ mod tests {
         s.stall(9);
         assert_eq!(s.presence("core-1"), "down");
         assert!(s.registry.must_clear("core-1", boot));
+    }
+
+    #[tokio::test]
+    async fn every_area_has_its_own_core() {
+        let s = Simulated::new();
+        const WORLD: MapId = MapId(3);
+        for area in 0..9 {
+            s.register_area(&format!("core-a{area}"), Uuid::new_v4(), WORLD, Some(area));
+        }
+        for area in 0..9 {
+            assert_eq!(s.host(WORLD, Some(area)), Some(format!("core-a{area}")));
+            let peers = s.registry.peers_of(&format!("core-a{area}"));
+            let mut areas: Vec<u32> = peers.iter().map(|p| p.area).collect();
+            areas.sort_unstable();
+            let others: Vec<u32> = (0..9).filter(|a| *a != u32::from(area)).collect();
+            assert_eq!(areas, others);
+        }
+        assert_eq!(s.host(TOWN, None), None);
+        assert!(s.registry.is_hosted(WORLD) && !s.registry.is_hosted(TOWN));
+        assert!(s.registry.peers_of("nobody").is_empty());
+
+        // One dies: only its area is without a core, and nobody is sent to it.
+        let boots: Vec<(String, Uuid)> = {
+            let (state, _) = s.registry.state();
+            let cores = state.cores.values();
+            cores.map(|e| (e.core.id.clone(), e.boot_id)).collect()
+        };
+        for _ in 0..7 {
+            s.run(1);
+            for (core, boot) in boots.iter().filter(|(core, _)| core != "core-a4") {
+                assert!(s.registry.heartbeat(core, *boot));
+            }
+        }
+        assert_eq!(s.host(WORLD, Some(4)), None);
+        assert_eq!(s.host(WORLD, Some(5)).as_deref(), Some("core-a5"));
+        assert_eq!(s.registry.peers_of("core-a5").len(), 7);
+    }
+
+    #[tokio::test]
+    async fn a_core_without_an_area_hosts_the_whole_map() {
+        let s = Simulated::new();
+        s.register("core-1", Uuid::new_v4());
+        assert_eq!(s.host(TOWN, None).as_deref(), Some("core-1"));
+        assert_eq!(s.host(TOWN, Some(4)).as_deref(), Some("core-1"));
+        s.register_area("core-a4", Uuid::new_v4(), TOWN, Some(4));
+        assert_eq!(s.host(TOWN, Some(4)).as_deref(), Some("core-a4"));
+        assert_eq!(s.host(TOWN, Some(5)).as_deref(), Some("core-1"));
     }
 }

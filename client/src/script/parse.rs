@@ -1131,6 +1131,7 @@ fn key(name: &str) -> Result<KeyCode> {
         "esc" => KeyCode::Escape,
         "f3" => KeyCode::F3,
         "f4" => KeyCode::F4,
+        "f6" => KeyCode::F6,
         other => bail!("unknown key {other:?}"),
     })
 }

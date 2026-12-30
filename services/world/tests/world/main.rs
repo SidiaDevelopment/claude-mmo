@@ -9,6 +9,7 @@ mod fake_core;
 #[path = "../support/isolated.rs"]
 mod isolated;
 
+mod areas;
 mod env;
 mod interleavings;
 mod transfer;

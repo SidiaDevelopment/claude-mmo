@@ -23,7 +23,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::backoff::Backoff;
-use crate::core_link::{Attachment, CoreEvent};
+use crate::core_link::{Attachment, CoreEvent, Served};
 use crate::edge_link::Service;
 use crate::flood::{FloodGuard, Verdict};
 use crate::frames::{FrameError, Frames};
@@ -47,6 +47,8 @@ pub mod close_code {
 const QUIC_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a last message (kick, rejection) may take to reach the client.
 const FAREWELL_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long the core that handed the player over is still listened to.
+const LAST_WORDS: Duration = Duration::from_millis(500);
 /// Longer strings cannot be tickets; login need not be bothered.
 const MAX_TICKET_LEN: usize = 128;
 
@@ -126,6 +128,9 @@ pub async fn serve(shared: Arc<Shared>, incoming: Incoming) {
         mailbox,
         out,
         place: Place::Selection,
+        joining: None,
+        previous: None,
+        debug_cores: false,
         attachments: 0,
         world_request: None,
         messages: FloodGuard::new(30, 60, now),
@@ -146,6 +151,7 @@ pub async fn serve(shared: Arc<Shared>, incoming: Incoming) {
 
     // The character leaves the world first; the client may be slow.
     client.go_offline();
+    client.forget_previous();
     if let Place::Entering { attachment, .. }
     | Place::Transferring { attachment, .. }
     | Place::InWorld(attachment) = client.place
@@ -294,6 +300,14 @@ struct Client {
     mailbox: Mailbox,
     out: Outbox,
     place: Place,
+    /// In the world, but handed over to a core that has not sent anything yet:
+    /// when to give it up.
+    joining: Option<tokio::time::Instant>,
+    /// The core that handed the player over, and until when it may still have
+    /// something to say.
+    previous: Option<(Attachment, tokio::time::Instant)>,
+    /// The client wants to see which cores there are.
+    debug_cores: bool,
     /// Number of attaches so far; see [`ClientEvent::Core`].
     attachments: u64,
     /// The request to world in progress. Until it is answered no further
@@ -327,8 +341,10 @@ impl Client {
                 Place::Entering { deadline, .. } | Place::Transferring { deadline, .. } => {
                     Some(*deadline)
                 }
-                Place::Selection | Place::InWorld(_) => None,
+                Place::InWorld(_) => self.joining,
+                Place::Selection => None,
             };
+            let last_words = self.previous.as_ref().map(|(_, until)| *until);
             let step = tokio::select! {
                 () = stop.cancelled() => Err(End::Kick(KickReason::ServerShutdown)),
                 _ = connection.closed() => Err(End::Disconnected),
@@ -348,6 +364,11 @@ impl Client {
                 frame = social_stream::next_frame(&mut self.social) => self.on_social_frame(frame),
                 () = tokio::time::sleep_until(attach_deadline.unwrap_or_else(tokio::time::Instant::now)),
                     if attach_deadline.is_some() => self.on_attach_timeout(),
+                () = tokio::time::sleep_until(last_words.unwrap_or_else(tokio::time::Instant::now)),
+                    if last_words.is_some() => {
+                    self.forget_previous();
+                    Ok(())
+                }
             };
             if let Err(end) = step {
                 return end;
@@ -425,6 +446,13 @@ impl Client {
                 self.on_game_request(&GameRequest::Logout);
             }
             ClientMsg::Game(request) => self.on_game_request(&request),
+            ClientMsg::DebugCores(on) => {
+                // Before that no core can be asked; it is told at `Entered`.
+                self.debug_cores = on;
+                if let Place::InWorld(attachment) = &self.place {
+                    attachment.debug_cores(on);
+                }
+            }
         }
         Ok(())
     }
@@ -549,7 +577,7 @@ impl Client {
             character_name: reply.character_name,
             map_id: reply.map_id,
         });
-        match self.attach(&reply.core_grpc_addr, character, reply.owner_epoch) {
+        match self.attach(&reply.core_grpc_addr, character, reply.owner_epoch, false) {
             Some((attachment, deadline)) => {
                 self.place = Place::Entering {
                     attachment,
@@ -569,12 +597,16 @@ impl Client {
         core_grpc_addr: &str,
         character: Uuid,
         owner_epoch: i64,
+        handed_over: bool,
     ) -> Option<(Attachment, tokio::time::Instant)> {
         self.attachments += 1;
         let attached = self.shared.links.attach(
             core_grpc_addr,
-            character,
-            owner_epoch,
+            Served {
+                character,
+                owner_epoch,
+                handed_over,
+            },
             self.session,
             self.attachments,
             self.mailbox.clone(),
@@ -601,7 +633,7 @@ impl Client {
         if let Some(character) = &mut self.character {
             character.map_id = map_id;
         }
-        match self.attach(core_grpc_addr, character, owner_epoch) {
+        match self.attach(core_grpc_addr, character, owner_epoch, false) {
             Some((attachment, deadline)) => {
                 self.place = Place::Transferring {
                     attachment,
@@ -611,6 +643,54 @@ impl Client {
                 Ok(())
             }
             None => self.lose_place(LeaveReason::TransferFailed),
+        }
+    }
+
+    /// The character walked over the border to the area of another core. The
+    /// client is not told. From here on its input goes there; input numbers
+    /// go on, so the input gate stays as it is.
+    fn on_handed_over(&mut self, core_grpc_addr: &str, owner_epoch: i64) -> Step {
+        let Place::InWorld(old) = &self.place else {
+            return Ok(());
+        };
+        let character = old.character;
+        let Some((attachment, deadline)) =
+            self.attach(core_grpc_addr, character, owner_epoch, true)
+        else {
+            return self.lose_place(LeaveReason::CoreUnavailable);
+        };
+        if self.debug_cores {
+            attachment.debug_cores(true);
+        }
+        self.forget_previous();
+        self.joining = Some(deadline);
+        if let Place::InWorld(old) = std::mem::replace(&mut self.place, Place::InWorld(attachment))
+        {
+            self.previous = Some((old, tokio::time::Instant::now() + LAST_WORDS));
+        }
+        Ok(())
+    }
+
+    fn forget_previous(&mut self) {
+        if let Some((attachment, _)) = self.previous.take() {
+            attachment.forget();
+        }
+    }
+
+    /// Something that the core which handed the player over still had to say.
+    fn on_last_words(&mut self, attachment: u64, event: CoreEvent) -> Step {
+        let current = self.previous.as_ref().map(|(a, _)| a.number);
+        if current != Some(attachment) {
+            return Ok(());
+        }
+        match event {
+            CoreEvent::Message(message) => Ok(self.out.send_encoded(&message)?),
+            // Only as long as the new core is silent; then it knows better.
+            CoreEvent::Movement(update) if self.joining.is_some() => {
+                self.send_movement(&update);
+                Ok(())
+            }
+            _ => Ok(()),
         }
     }
 
@@ -624,9 +704,15 @@ impl Client {
             Place::Transferring { attachment, .. } => {
                 attachment.detach();
                 self.go_offline();
+                self.debug_cores = false;
                 self.say(ServerMsg::LeftWorld {
                     reason: LeaveReason::TransferFailed,
                 })
+            }
+            Place::InWorld(attachment) if self.joining.is_some() => {
+                self.place = Place::InWorld(attachment.clone());
+                attachment.detach();
+                self.lose_place(LeaveReason::CoreUnavailable)
             }
             other => {
                 self.place = other;
@@ -647,7 +733,10 @@ impl Client {
             | Place::InWorld(attachment) => attachment.number,
         };
         if attachment != current {
-            return Ok(());
+            return self.on_last_words(attachment, event);
+        }
+        if matches!(event, CoreEvent::Message(_) | CoreEvent::Movement(_)) {
+            self.joining = None;
         }
         match event {
             CoreEvent::Entered {
@@ -671,6 +760,9 @@ impl Client {
                 self.inputs.restart(next_input_seq, Instant::now());
                 self.out.send_encoded(&message)?;
                 self.go_online();
+                if let (true, Place::InWorld(attachment)) = (self.debug_cores, &self.place) {
+                    attachment.debug_cores(true);
+                }
                 if leave {
                     self.on_game_request(&GameRequest::Logout);
                 }
@@ -686,6 +778,10 @@ impl Client {
                 owner_epoch,
                 map_id,
             } => self.on_transferred(&core_grpc_addr, owner_epoch, map_id),
+            CoreEvent::HandedOver {
+                core_grpc_addr,
+                owner_epoch,
+            } => self.on_handed_over(&core_grpc_addr, owner_epoch),
             CoreEvent::Dropped(reason) => self.lose_place(reason),
             CoreEvent::LinkLost => self.lose_place(LeaveReason::CoreUnavailable),
         }
@@ -694,6 +790,9 @@ impl Client {
     /// The core no longer serves the player.
     fn lose_place(&mut self, reason: LeaveReason) -> Step {
         self.go_offline();
+        self.forget_previous();
+        self.joining = None;
+        self.debug_cores = false;
         match std::mem::replace(&mut self.place, Place::Selection) {
             // The client is still waiting for the answer to `EnterWorld`.
             Place::Entering { .. } => self.fail(WorldError::Unavailable),

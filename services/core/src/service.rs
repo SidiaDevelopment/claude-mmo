@@ -6,22 +6,26 @@ use std::time::Duration;
 
 use anyhow::Context;
 use gamedata::GameData;
+use rpc::core::border_link_server::BorderLinkServer;
 use rpc::core::core_control_server::CoreControlServer;
 use rpc::core::core_link_server::CoreLinkServer;
 use rpc::world::RegisterCoreRequest;
 use svc_common::{tonic_health, RequireSecret};
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tonic::transport::server::TcpIncoming;
 use tonic::transport::Server;
 use uuid::Uuid;
 
-use crate::config::{Config, Timings};
+use crate::area::AreaStart;
+use crate::border_link::{self, Identity, Peers};
+use crate::config::{areas_of, Config, Timings};
 use crate::grpc::control::ControlService;
 use crate::grpc::link::LinkService;
 use crate::sim::{runner, Control, Outputs, Sim};
 use crate::stats::Stats;
 use crate::store::Store;
+use crate::world::PeerWatch;
 use crate::{persistence, reload, social, world};
 
 /// Messages from all links waiting for the next tick. When it is full the
@@ -56,7 +60,52 @@ pub async fn run(
     let (releases, release_receiver) = mpsc::unbounded_channel();
     let (transfers, transfer_receiver) = mpsc::unbounded_channel();
 
+    let boot_id = Uuid::new_v4().to_string();
+    let mut shutdown = std::pin::pin!(shutdown);
+    let mut lines = None;
+    let mut peer_watch = None;
+    let start = match (config.area, &maps[..]) {
+        (Some(area), [map]) => {
+            // The other cores count their ticks from the same moment, so there is
+            // no simulation before it is known.
+            let tick_zero_unix_ms = tokio::select! {
+                clock = world::shared_clock(world.clone()) => clock,
+                () = &mut shutdown => return Ok(()),
+            };
+            let areas = areas_of(&data, *map);
+            let (peers, known_peers) = watch::channel(Peers::new());
+            let identity = Identity {
+                core_id: config.core_id.clone(),
+                boot_id: boot_id.clone(),
+                map: *map,
+                area,
+                areas,
+            };
+            let border = border_link::start(identity, &config.secret, known_peers.clone())?;
+            lines = Some((border.lines, border.service));
+            peer_watch = Some(PeerWatch {
+                peers,
+                expected: usize::from(areas) - 1,
+            });
+            let hand_overs = world::hand_overs(
+                world.clone(),
+                config.core_id.clone(),
+                timings.hand_over_timeout,
+                known_peers,
+            );
+            AreaStart {
+                area: Some(area),
+                tick_zero_unix_ms,
+                border: Some(Box::new(border.port)),
+                hand_overs: Some(Box::new(hand_overs)),
+            }
+        }
+        _ => AreaStart::whole_maps(),
+    };
+    let (lines, border_service) = lines.unzip();
+
     let sim = Sim::new(
+        start,
         &data,
         &maps,
         timings.clone(),
@@ -107,9 +156,12 @@ pub async fn run(
                 secret.clone(),
             ))
             .add_service(CoreLinkServer::with_interceptor(
-                LinkService::new(link_commands),
-                secret,
+                LinkService::new(link_commands, config.area, &config.core_id),
+                secret.clone(),
             ))
+            .add_optional_service(
+                border_service.map(|service| BorderLinkServer::with_interceptor(service, secret)),
+            )
             .serve_with_incoming_shutdown(
                 TcpIncoming::from(listener).with_nodelay(Some(true)),
                 async {
@@ -119,15 +171,17 @@ pub async fn run(
     );
     let registration = RegisterCoreRequest {
         core_id: config.core_id.clone(),
-        boot_id: Uuid::new_v4().to_string(),
+        boot_id,
         grpc_addr: config.advertise_url.clone(),
         map_ids: maps.iter().map(|map| (*map).into()).collect(),
+        area: config.area.map(u32::from),
     };
     let heartbeat = tokio::spawn(world::keep_registered(
         world.clone(),
         registration,
         stats,
         timings.heartbeat_interval,
+        peer_watch,
     ));
     let party_watch = tokio::spawn(social::watch_parties(
         social,
@@ -139,10 +193,10 @@ pub async fn run(
         config.core_id.clone(),
         release_receiver,
     ));
-    tracing::info!(core = %config.core_id, maps = ?config.maps, %address, "core started");
+    tracing::info!(core = %config.core_id, maps = ?config.maps, area = ?config.area, %address, "core started");
 
     tokio::select! {
-        () = shutdown => {}
+        () = &mut shutdown => {}
         // Neither ends by itself. If one does, exit and let the supervisor
         // restart the process; without them the core is useless.
         _ = &mut sim_finished => anyhow::bail!("the simulation stopped unexpectedly"),
@@ -173,6 +227,9 @@ pub async fn run(
     party_watch.abort();
     if let Some(watch) = story_watch {
         watch.abort();
+    }
+    if let Some(lines) = lines {
+        lines.close();
     }
     let _ = stop_serving.send(());
     if tokio::time::timeout(CLOSE_LIMIT, &mut server)

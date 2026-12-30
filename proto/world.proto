@@ -44,6 +44,48 @@ service WorldRegistry {
   // its ownership from the database: still owner at its epoch -> unfreeze;
   // otherwise unload without saving and send Dropped(TRANSFER_FAILED).
   rpc TransferCharacter(TransferCharacterRequest) returns (TransferCharacterReply);
+
+  // A character walks over the border between two areas of one map. Called by
+  // the core that owns it, after its pending item and gold operations are done.
+  // Moves ONLY the ownership: in one statement, under the account lock, to_core
+  // becomes the owner at owner_epoch + 1 and the position is set. The live state
+  // goes from core to core over the border line; nothing is loaded and
+  // AdmitCharacter is not called.
+  //  - moved = true: send the state with the new owner_epoch over the border
+  //    line and HandedOver to the gateway. Whatever this core still writes at
+  //    the old epoch is refused.
+  //  - moved = false, still_owner = true: nothing changed (to_core is not
+  //    alive, or the account is busy). Keep the character, try again later.
+  //  - moved = false, still_owner = false: the caller is not the owner at that
+  //    epoch any more. Drop the character without saving.
+  // If the call fails, the caller reads its ownership from the database.
+  rpc HandOverCharacter(HandOverCharacterRequest) returns (HandOverCharacterReply);
+
+  // The one clock of all cores that share a map: the wall-clock time of tick 0,
+  // chosen once and kept in the database. A core with an area asks before it
+  // starts its simulation.
+  rpc GetClock(GetClockRequest) returns (GetClockReply);
+}
+
+message HandOverCharacterRequest {
+  string from_core_id = 1;
+  string to_core_id = 2;
+  string character_id = 3;
+  int64 owner_epoch = 4; // the epoch at which from_core owns it
+  float x = 5;
+  float z = 6;
+}
+message HandOverCharacterReply {
+  bool moved = 1;
+  bool still_owner = 2;
+  // Set when moved = true:
+  int64 owner_epoch = 3;
+  string core_grpc_addr = 4;
+}
+
+message GetClockRequest {}
+message GetClockReply {
+  uint64 tick_zero_unix_ms = 1;
 }
 
 message TransferCharacterRequest {
@@ -72,8 +114,20 @@ message RegisterCoreRequest {
   string boot_id = 2;          // random UUID chosen at process start
   string grpc_addr = 3;        // how world and gateways reach it, e.g. "http://core-1:50053"
   repeated uint32 map_ids = 4;
+  // Set: this core runs only that area (gamedata::areas::AreaGrid) of its only map.
+  optional uint32 area = 5;
 }
-message RegisterCoreReply {}
+message RegisterCoreReply {
+  repeated CorePeer peers = 1;
+}
+
+// A live core that runs another area of the same map.
+message CorePeer {
+  uint32 area = 1;
+  string core_id = 2;
+  string boot_id = 3;
+  string grpc_addr = 4;
+}
 
 message HeartbeatRequest {
   string core_id = 1;
@@ -82,6 +136,7 @@ message HeartbeatRequest {
 }
 message HeartbeatReply {
   bool known = 1; // false: call RegisterCore again
+  repeated CorePeer peers = 2;
 }
 
 message ReleaseCharacterRequest {
@@ -118,8 +173,10 @@ service WorldSessions {
   // RESOURCE_EXHAUSTED: account has the maximum number of characters.
   rpc CreateCharacter(CreateCharacterRequest) returns (CreateCharacterReply);
 
-  // Places a character on the core hosting its map and makes that core the
-  // owner (increments owner_epoch). On success the gateway attaches to the
+  // Places a character on the core hosting its map, or the area of the map that
+  // its saved position is in, and makes that core the owner (increments
+  // owner_epoch). A character on a map that no live core hosts goes to the spawn
+  // of the map "world" if a core hosts that. On success the gateway attaches to the
   // returned core over CoreLink.
   // NOT_FOUND: no such character on this account.
   // FAILED_PRECONDITION: session_id is not the account's current session.

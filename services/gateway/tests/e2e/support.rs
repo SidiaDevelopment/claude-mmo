@@ -167,6 +167,7 @@ impl Env {
         FakeCore::start(Options {
             id: id.into(),
             maps: maps.iter().map(|m| m.to_string()).collect(),
+            area: None,
             port,
             world_url: self.world.url(),
             database: (*self.pool.connect_options()).clone(),

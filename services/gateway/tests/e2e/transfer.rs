@@ -281,3 +281,110 @@ async fn old_inputs_do_not_reach_the_new_map(pool: PgPool) {
         return;
     }
 }
+
+// ------------------------------------- the areas of one map: no EnteredWorld ---
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn walking_over_a_border_is_not_noticed(pool: PgPool) {
+    let (env, a, b) = Env::with_two_maps(pool).await;
+    let (mut alice, character) = env.player_in_world("Alice").await;
+    alice.check_playing(1).await;
+    alice.echo_move(1).await;
+    let mut seq = 1;
+    let mut epoch = 1;
+    // The second round finds the links open already, and a session that has been
+    // on that core before.
+    for round in 0..3 {
+        for (from, to) in [(&a, &b), (&b, &a)] {
+            from.clear_events();
+            to.clear_events();
+            let (old, new_epoch) = from.hand_over(character, to, TARGET).await;
+            epoch += 1;
+            assert_eq!(new_epoch, epoch);
+            // Said by the old core at the last moment.
+            old.game(marker()).await;
+            assert_eq!(alice.recv().await, ServerMsg::Game(marker()));
+            // Not for the client: only the core that has the character decides.
+            old.dropped(DropReason::Shutdown).await;
+            old.transferred("http://127.0.0.1:1", 99, "town").await;
+
+            // Requests and input go to the new core; input numbers go on.
+            alice.check_playing(10 + round).await;
+            seq += 1;
+            alice.echo_move(seq).await;
+            assert_eq!(env.owner(character).await.1, epoch);
+            let events = to.events();
+            assert!(
+                events.iter().any(|e| matches!(e,
+                    Event::Attach { epoch: at, session, .. }
+                        if *at == epoch && *session == old.session)),
+                "{events:?}"
+            );
+            assert!(events.contains(&Event::Move(move_input(seq))));
+
+            // Now the new core knows better where everybody is, and later the
+            // old one has nothing to say at all.
+            old.movement(9999).await;
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            old.game(marker()).await;
+            alice.check_playing(20 + round).await;
+            seq += 1;
+            alice.echo_move(seq).await;
+        }
+    }
+    assert_eq!(a.violations(), Vec::<String>::new());
+    assert_eq!(b.violations(), Vec::<String>::new());
+    alice.send(&ClientMsg::LeaveWorld).await;
+    assert_eq!(alice.recv().await, left(LeaveReason::Requested));
+    env.wait_unowned(character).await;
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn what_the_player_does_during_the_switch_arrives(pool: PgPool) {
+    let (env, a, b) = Env::with_two_maps(pool).await;
+    let (mut alice, character) = env.player_in_world("Alice").await;
+    alice.send(&ClientMsg::DebugCores(true)).await;
+    let info = |core: &str| ServerMsg::CoreInfo {
+        area: 0,
+        core: core.into(),
+    };
+    assert_eq!(alice.recv().await, info("core-1"));
+    // The gateway has no connection to the other core yet.
+    let (old, _) = a.hand_over(character, &b, TARGET).await;
+    // Until the new core speaks, the picture of the old one goes on.
+    old.movement(7).await;
+    // The debug view stays on, and all requests arrive once and in order.
+    assert_eq!(alice.recv().await, info("core-2"));
+    for req in 100..130 {
+        alice.check_playing(req).await;
+    }
+    assert_eq!(a.violations(), Vec::<String>::new());
+    assert_eq!(b.violations(), Vec::<String>::new());
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_border_core_that_is_not_there_costs_the_place(pool: PgPool) {
+    let (env, a, b) = Env::with_two_maps(pool).await;
+    let (mut alice, character) = env.player_in_world("Alice").await;
+    let unknown = |addr: String| {
+        rpc::core::core_to_gateway::Msg::HandedOver(rpc::core::HandedOver {
+            session_id: a.line(character).unwrap().session,
+            character_id: character.to_string(),
+            core_grpc_addr: addr,
+            owner_epoch: 77,
+            area: 1,
+        })
+    };
+    // Nobody there, no address, and a core that does not have the character.
+    for (addr, reason) in [
+        ("http://127.0.0.1:1".into(), LeaveReason::CoreUnavailable),
+        ("no address".into(), LeaveReason::CoreUnavailable),
+        (format!("http://{}", b.addr), LeaveReason::Removed),
+    ] {
+        a.line(character).unwrap().send(unknown(addr)).await;
+        assert_eq!(alice.recv().await, left(reason));
+        alice.check_alive().await;
+        alice.enter(character).await;
+        alice.check_playing(1).await;
+    }
+}
