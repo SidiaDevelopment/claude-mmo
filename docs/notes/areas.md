@@ -73,5 +73,5 @@ one is counted.
 While `areas-test.ps1 up` runs: `mmo-client --script client/scripts/areas.mmo
 --login-url https://localhost:22443 --ca <main checkout>/certs/ca.pem`. It
 walks from the town gate over z = 1024 with F6 on and takes three pictures.
-The first start of a client in a new worktree takes some minutes before its
-script begins, since it imports all pictures; after that the walk takes 83 s.
+The first start in a new worktree took almost three minutes before the script
+began (probably the import of all pictures); the walk itself took 83 s.
