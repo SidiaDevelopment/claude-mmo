@@ -10,8 +10,9 @@ use protocol::Vec3;
 use crate::{distance_squared, CollisionWorld, GROUND_Y};
 
 const CELL: f32 = 1.0;
-/// Bound on cells per axis; huge maps get larger cells.
-const MAX_CELLS_PER_AXIS: f32 = 1024.0;
+/// Bound on cells per axis, so that a mistake in a map file cannot take all memory. Beyond it
+/// cells get larger, and narrow gaps are lost: large maps are better cut into windows.
+const MAX_CELLS_PER_AXIS: f32 = 8192.0;
 /// Bound on the work of one search, unless another is asked for.
 const MAX_VISITED: usize = 8192;
 
@@ -29,7 +30,7 @@ const NEIGHBOURS: [(i32, i32); 8] = [
 const STRAIGHT: u32 = 10;
 const DIAGONAL: u32 = 14;
 
-/// Where a circle of one radius can walk on one map. Computed once.
+/// Where a circle of one radius can walk on one map, or on a part of it. Computed once.
 pub struct NavGrid {
     min: [f32; 2],
     cell: f32,
@@ -41,40 +42,78 @@ pub struct NavGrid {
 }
 
 impl NavGrid {
+    /// Of the whole map.
     pub fn new(map: &MapDef, collision: &CollisionWorld, radius: f32) -> Self {
-        Self::with_cell(map, collision, radius, CELL)
+        Self::within(map, collision, radius, map.min, map.max)
     }
 
-    fn with_cell(map: &MapDef, collision: &CollisionWorld, radius: f32, cell: f32) -> Self {
-        let size = [map.max[0] - map.min[0], map.max[1] - map.min[1]];
+    /// Of the rectangle between two corners [x, z], as far as it is on the map. Nothing leads
+    /// out of it.
+    pub fn within(
+        map: &MapDef,
+        collision: &CollisionWorld,
+        radius: f32,
+        min: [f32; 2],
+        max: [f32; 2],
+    ) -> Self {
+        Self::with_cell(map, collision, radius, CELL, [min, max])
+    }
+
+    fn with_cell(
+        map: &MapDef,
+        collision: &CollisionWorld,
+        radius: f32,
+        cell: f32,
+        [low, high]: [[f32; 2]; 2],
+    ) -> Self {
+        let min = [0, 1].map(|i| low[i].max(map.min[i]));
+        let size = [0, 1].map(|i| high[i].min(map.max[i]) - min[i]);
         let cell = cell.max(size[0].max(size[1]) / MAX_CELLS_PER_AXIS);
         let count = |s: f32| (s / cell).ceil().max(1.0) as i32;
         let (columns, rows) = (count(size[0]), count(size[1]));
         let mut grid = Self {
-            min: map.min,
+            min,
             cell,
             columns,
             rows,
             radius,
             links: Vec::new(),
         };
-        let links = |index: i32| {
-            let (x, z) = (index % columns, index / columns);
-            let from = grid.center(x, z);
-            if !collision.is_free(from, radius) {
-                return 0;
+        let mut links = vec![0; (columns * rows) as usize];
+        // Millions of cells on a large map: all processors take part.
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let share = (rows as usize).div_ceil(workers).max(1);
+        std::thread::scope(|scope| {
+            for (part, links) in links.chunks_mut(share * columns as usize).enumerate() {
+                let grid = &grid;
+                scope.spawn(move || {
+                    for (i, links) in links.iter_mut().enumerate() {
+                        let x = (i % columns as usize) as i32;
+                        let z = (part * share + i / columns as usize) as i32;
+                        *links = grid.links_of(collision, x, z);
+                    }
+                });
             }
-            let reachable = |(dx, dz): (i32, i32)| {
-                grid.index(x + dx, z + dz).is_some()
-                    && collision.is_path_free(from, grid.center(x + dx, z + dz), radius)
-            };
-            NEIGHBOURS
-                .iter()
-                .enumerate()
-                .fold(0, |bits, (n, d)| bits | u8::from(reachable(*d)) << n)
-        };
-        grid.links = (0..columns * rows).map(links).collect();
+        });
+        grid.links = links;
         grid
+    }
+
+    fn links_of(&self, collision: &CollisionWorld, x: i32, z: i32) -> u8 {
+        let from = self.center(x, z);
+        // In the open, which is nearly everywhere, one look is enough.
+        let open = collision.is_open_around(from, self.radius + self.cell);
+        if !open && !collision.is_free(from, self.radius) {
+            return 0;
+        }
+        let reachable = |(dx, dz): (i32, i32)| {
+            self.index(x + dx, z + dz).is_some()
+                && (open || collision.is_path_free(from, self.center(x + dx, z + dz), self.radius))
+        };
+        NEIGHBOURS
+            .iter()
+            .enumerate()
+            .fold(0, |bits, (n, d)| bits | u8::from(reachable(*d)) << n)
     }
 
     fn center(&self, x: i32, z: i32) -> Vec3 {
@@ -92,6 +131,19 @@ impl NavGrid {
 
     fn coords(&self, index: usize) -> (i32, i32) {
         (index as i32 % self.columns, index as i32 / self.columns)
+    }
+
+    /// Goes from cell to linked cell. `enter`: whether to go on from there.
+    fn flood(&self, mut next: Vec<usize>, mut enter: impl FnMut(usize) -> bool) {
+        while let Some(cell) = next.pop() {
+            if !enter(cell) {
+                continue;
+            }
+            let (x, z) = self.coords(cell);
+            let beside = NEIGHBOURS.iter().enumerate();
+            let linked = beside.filter(|(n, _)| self.links[cell] & (1 << n) != 0);
+            next.extend(linked.filter_map(|(_, (dx, dz))| self.index(x + dx, z + dz)));
+        }
     }
 
     /// The walkable cell closest to `p` whose centre a circle of `radius` can
@@ -128,21 +180,49 @@ impl Region {
     /// What a circle of `radius` can reach from `start`. Nothing, if it cannot
     /// move from there.
     pub fn around(map: &MapDef, collision: &CollisionWorld, radius: f32, start: Vec3) -> Self {
-        let grid = NavGrid::with_cell(map, collision, radius, Self::CELL);
+        let whole = [map.min, map.max];
+        let grid = NavGrid::with_cell(map, collision, radius, Self::CELL, whole);
         let mut reached = vec![false; grid.links.len()];
-        let mut next: Vec<usize> = grid
-            .cell_near(start, collision, radius)
-            .into_iter()
-            .collect();
-        while let Some(cell) = next.pop() {
-            if std::mem::replace(&mut reached[cell], true) {
+        let start = grid.cell_near(start, collision, radius);
+        grid.flood(start.into_iter().collect(), |cell| {
+            !std::mem::replace(&mut reached[cell], true)
+        });
+        Self { grid, reached }
+    }
+
+    /// The largest connected part of a rectangle of a map: the open country, not the inside of
+    /// a closed yard. For a part of a map in which the spawn need not be.
+    pub fn largest(
+        map: &MapDef,
+        collision: &CollisionWorld,
+        radius: f32,
+        min: [f32; 2],
+        max: [f32; 2],
+    ) -> Self {
+        let grid = NavGrid::with_cell(map, collision, radius, Self::CELL, [min, max]);
+        // The number of the part that each cell belongs to; 0: none yet.
+        let mut parts = vec![0u32; grid.links.len()];
+        let (mut last, mut best) = (0, (0, 0));
+        for cell in 0..parts.len() {
+            if parts[cell] != 0 || grid.links[cell] == 0 {
                 continue;
             }
-            let (x, z) = grid.coords(cell);
-            let beside = NEIGHBOURS.iter().enumerate();
-            let linked = beside.filter(|(n, _)| grid.links[cell] & (1 << n) != 0);
-            next.extend(linked.filter_map(|(_, (dx, dz))| grid.index(x + dx, z + dz)));
+            last += 1;
+            let mut size = 0usize;
+            grid.flood(vec![cell], |cell| {
+                let new = parts[cell] == 0;
+                if new {
+                    parts[cell] = last;
+                    size += 1;
+                }
+                new
+            });
+            if size > best.0 {
+                best = (size, last);
+            }
         }
+        let reached = parts.iter().map(|part| *part == best.1 && *part != 0);
+        let reached = reached.collect();
         Self { grid, reached }
     }
 
