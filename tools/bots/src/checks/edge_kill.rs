@@ -8,13 +8,14 @@ use anyhow::{bail, ensure, Context, Result};
 use protocol::{ChatChannel, ChatError, SocialError, SocialRequest};
 use tokio::time::Instant;
 
-use super::social::{hunt, introduce, join_party, shares, NEAR_THE_WOLVES};
+use super::social::{hunt, introduce, join_party, shares};
 use crate::audit;
 use crate::backend::Backend;
 use crate::bot::{random_name, Bot};
-use crate::crew::{Crew, HUNTING_MAP};
+use crate::crew::Crew;
 use crate::docker::{all_but, CHAT, SOCIAL};
 use crate::fighter::Style;
+use crate::places::{NEAR_THE_WOLVES, WORLD};
 use crate::seed::{newcomer_with, Seed};
 
 const PLAYERS: usize = 8;
@@ -40,7 +41,7 @@ pub async fn run(backend: &'static Backend) -> Result<String> {
 }
 
 async fn scenario(backend: &'static Backend, crew: &mut Crew) -> Result<String> {
-    let place = Some((HUNTING_MAP, NEAR_THE_WOLVES));
+    let place = Some((WORLD, NEAR_THE_WOLVES));
     let armed = Seed {
         items: &[("bandit_saber", 1)],
         place,

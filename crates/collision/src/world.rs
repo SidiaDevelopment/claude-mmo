@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use gamedata::map::inland::Inland;
 use gamedata::{sin_cos_degrees, MapDef, Obstacle, Terrain};
 use parry2d::bounding_volume::Aabb;
 use parry2d::math::Vector;
@@ -191,6 +192,7 @@ pub struct CollisionWorld {
     skin: f32,
     /// None: flat.
     terrain: Option<Arc<Terrain>>,
+    inland: Arc<Inland>,
 }
 
 impl CollisionWorld {
@@ -199,7 +201,7 @@ impl CollisionWorld {
     pub fn new(map: &MapDef) -> Self {
         let mut solids: Vec<Solid> = map.obstacle.iter().map(Solid::new).collect();
         if let Some(terrain) = &map.terrain {
-            solids.extend(blocked_cells(terrain, map.min, map.max));
+            solids.extend(blocked_cells(map, terrain));
         }
         let boxes: Vec<Aabb> = solids
             .iter()
@@ -217,6 +219,7 @@ impl CollisionWorld {
             obstacles: map.obstacle.len(),
             skin: (largest * 2e-6).max(1e-3),
             terrain: map.terrain.clone(),
+            inland: map.scene.inland.clone(),
         }
     }
 
@@ -380,8 +383,14 @@ impl CollisionWorld {
         let behind = [0.1, 0.5, 1.0].map(|part| surface - normal * (cell.length() * part));
         let deep = behind
             .iter()
-            .find(|at| !terrain.is_walkable(at.x, at.y))
-            .is_some_and(|at| terrain.is_too_deep(at.x, at.y));
+            .map(|at| (at, heights.cell_at(at.to_array())))
+            .map(|(at, [i, j])| {
+                let deep = self.inland.is_cell_too_deep(terrain, i, j);
+                let deep = deep || terrain.is_too_deep(at.x, at.y);
+                (deep, deep || !terrain.is_cell_walkable(i, j))
+            })
+            .find(|(_, is_blocked)| *is_blocked)
+            .is_some_and(|(is_deep, _)| is_deep);
         if deep {
             Touch::Water
         } else {

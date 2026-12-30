@@ -6,10 +6,10 @@ login ${user} ${user}-password
 character ${user}
 enter
 help close
-# New characters start in town; the monsters are on the meadow.
-repeat_until map meadow
-  enter_portal
-end
+# New characters start in town; the monsters are before the gate.
+timeout 120
+walk_to 146 1322
+walk_to 190 1300
 timeout 120
 # Others may kill the monster that is hurting us: find the next one.
 repeat_until hp_below 60
@@ -28,7 +28,7 @@ expect not dead
 expect hp_above 50
 wait 1
 screenshot ${out}/die-3-respawned.png
-walk_to 0 0
+walk_to 142 1448
 # Nobody can leave during combat.
 wait 5
 leave

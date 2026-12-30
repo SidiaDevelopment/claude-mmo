@@ -322,6 +322,14 @@ The ambient light of a new place takes some 10 ms of the graphics card if it is 
 frame. If there is one already, the engine now works the new one out beside it over some 20
 frames and then swaps them; behind a loading screen (`prepare_unseen`) it is still done at once.
 
+The swap itself could be seen: the light around the camera stays the same, but 70 to 110 m
+away, where only one of the two places knows the light, woods got darker by up to 37 of 255 in
+one frame. That part now goes before the swap and comes after it, 0.8 s each (`Fade`).
+
+**To see such a change without the camera moving:** the window of the light moves when the
+camera is 28 m off its middle, so a camera 20 m from two middles keeps the one it came from.
+Go there once from each side with `eye`, take a picture each time, and compare the two.
+
 ## A thread that asks "is it there yet" about something else than what is drawn
 
 Pieces are built around the camera, and the camera stands some 10 m beside the character. The

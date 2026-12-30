@@ -399,14 +399,14 @@ impl ShoreScene {
     }
 }
 
-/// The part of the coast that somebody on the map can be near to. On both sides
-/// the height map goes on as it ends.
+/// The part of the coast that somebody on the map can be near to: all of it, and a little
+/// more. On both sides the height map goes on as it ends.
 fn within_reach(coast: &Coast) -> (Vec2, Vec2) {
-    const SIDE: f32 = 100.0;
     const OUT: f32 = 60.0;
+    let side = coast.sides + OUT;
     (
-        Vec2::new(coast.middle - SIDE, coast.edge),
-        Vec2::new(coast.middle + SIDE, coast.edge + OUT),
+        Vec2::new(coast.middle - side, coast.edge),
+        Vec2::new(coast.middle + side, coast.edge + OUT),
     )
 }
 

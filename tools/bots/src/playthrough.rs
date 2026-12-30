@@ -17,13 +17,12 @@ use tokio::time::Instant;
 use crate::audit;
 use crate::backend::Backend;
 use crate::bot::{ground, Bot, Interruption};
-use crate::crew::HUNTING_MAP;
-use crate::docker::{CHAT, CORE_MEADOW, CORE_TOWN, GATEWAY, LOGIN, POSTGRES, SOCIAL, WORLD};
+use crate::docker::{CHAT, CORES, CORE_TOWN, GATEWAY, LOGIN, POSTGRES, SOCIAL, WORLD};
 use crate::fighter::{is_ware, play_frame, Fighter, Style};
+use crate::places::{HUNTING_MAP, TOWN};
 use crate::seed::{newcomer_with, Seed};
 use crate::view::{Counters, Me};
 
-const TOWN: &str = "town";
 /// Loot is random, so gathering can take a while.
 const GATHERING: Duration = Duration::from_secs(300);
 /// `play2` usually needs less than two minutes.
@@ -36,7 +35,6 @@ const PURSE: i64 = 500;
 const SMALL_PURSE: i64 = 300;
 /// What `play2` can only finish by going back to town.
 const SELLING: &str = "selling";
-const PORTALS: &str = "taking the portal both ways";
 /// One thing for each equipment slot, and more potions than one stack holds.
 const SHOPPING: [(&str, u16); 6] = [
     ("rusty_sword", 1),
@@ -159,8 +157,7 @@ pub async fn run(backend: &'static Backend) -> Result<String> {
     backend.docker.ensure_ready_to_break().await?;
     let (mut bot, story) = play(backend).await?;
     if !backend.movement_only {
-        // It has logged in again in town; the restart finds it on the other
-        // map, hosted by the other core.
+        // It has logged in again in town; the restart finds it outside.
         bot.travel(HUNTING_MAP).await?;
         rest(&mut bot).await?;
     }
@@ -222,14 +219,13 @@ pub async fn play(backend: &'static Backend) -> Result<(Bot, String)> {
         bot.travel(TOWN).await?;
         let c = &bot.view.counters;
         story = format!(
-            "{} kills, level {}, {} deaths, {} units and {} gold looted, {} purchases, {} portals in {} s",
+            "{} kills, level {}, {} deaths, {} units and {} gold looted, {} purchases in {} s",
             c.kills,
             bot.me()?.stats.level,
             c.deaths,
             c.items_looted,
             c.gold_looted,
             c.shop_deals,
-            c.map_changes,
             start.elapsed().as_secs()
         );
         bot
@@ -644,12 +640,8 @@ async fn stop_everything(backend: &'static Backend, bot: &mut Bot) -> Result<Sta
     // The bot's core first: it saves the character when it stops, and until
     // then the bot hears about every change.
     let mut last = State::of(bot)?;
-    let (first, second) = if last.map == backend.map_id(HUNTING_MAP)? {
-        (CORE_MEADOW, CORE_TOWN)
-    } else {
-        (CORE_TOWN, CORE_MEADOW)
-    };
-    let stopping = docker.stop(first);
+    // Both the town and what lies before the gate belong to it.
+    let stopping = docker.stop(CORE_TOWN);
     tokio::pin!(stopping);
     let mut stopped = false;
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -673,7 +665,10 @@ async fn stop_everything(backend: &'static Backend, bot: &mut Bot) -> Result<Sta
     if !stopped {
         stopping.await?;
     }
-    for service in [second, WORLD, SOCIAL, CHAT, GATEWAY, LOGIN, POSTGRES] {
+    for core in CORES.into_iter().filter(|core| *core != CORE_TOWN) {
+        docker.stop(core).await?;
+    }
+    for service in [WORLD, SOCIAL, CHAT, GATEWAY, LOGIN, POSTGRES] {
         docker.stop(service).await?;
     }
     ensure!(
@@ -702,9 +697,6 @@ fn not_yet(bot: &Bot) -> Result<Vec<String>> {
         if bot.belongings.worn(slot).is_none() {
             missing.push(format!("something to wear in slot {slot}"));
         }
-    }
-    if c.map_changes < 2 {
-        missing.push(PORTALS.into());
     }
     Ok(missing)
 }
@@ -738,7 +730,7 @@ pub async fn play2(backend: &'static Backend) -> Result<String> {
             .belongings
             .bag()
             .any(|i| is_ware(i, &bot.belongings, &backend.data));
-        if has_ware && missing.iter().all(|m| m == SELLING || m == PORTALS) {
+        if has_ware && missing.iter().all(|m| m == SELLING) {
             fighter.go_to_town();
         }
         let missing = missing.join(", ");
@@ -802,13 +794,13 @@ pub async fn play2(backend: &'static Backend) -> Result<String> {
     );
     audit::check(&pool, &backend.data).await?;
     println!(
-        "started with {SMALL_PURSE} gold; {} kills, {} deaths, level {}; skills {:?}; {books:?}; {} portals taken; \
+        "started with {SMALL_PURSE} gold; {} kills, {} deaths, level {}; skills {:?}; {books:?}; \
          experience and gold add up to the last point",
-        c.kills, c.deaths, stats.level, c.skills_used, c.map_changes
+        c.kills, c.deaths, stats.level, c.skills_used
     );
     Ok(format!(
         "from {SMALL_PURSE} gold and nothing else to level {} in {} s: {} kills, all 4 skills, {} + {} potions drunk, {} gold looted, \
-         {} earned and {} spent at the merchant, 4 slots equipped, {} portals",
+         {} earned and {} spent at the merchant, 4 slots equipped",
         stats.level,
         start.elapsed().as_secs(),
         c.kills,
@@ -817,7 +809,6 @@ pub async fn play2(backend: &'static Backend) -> Result<String> {
         c.gold_looted,
         books.sales,
         books.purchases,
-        c.map_changes
     ))
 }
 

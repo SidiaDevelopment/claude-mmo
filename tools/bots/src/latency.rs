@@ -22,7 +22,6 @@ const GROUP: usize = 5;
 /// In each direction.
 const LOST_WANTED: u64 = 200;
 /// Portals the group has to take, besides those of the loop.
-const PORTALS_WANTED: u32 = 12;
 const AT_LEAST: Duration = Duration::from_secs(60);
 const AT_MOST: Duration = Duration::from_secs(400);
 /// One step of walking, which the server skips if its input came too late.
@@ -91,17 +90,12 @@ pub async fn run(direct: &'static Backend) -> Result<String> {
         }
         crew.ensure_alive().await?;
         let (up, down) = relay.counters().lost();
-        let portals = crew.total(|l| l.counters.map_changes);
-        if played.is_some()
-            && start.elapsed() >= AT_LEAST
-            && up.min(down) >= LOST_WANTED
-            && portals >= PORTALS_WANTED
-        {
+        if played.is_some() && start.elapsed() >= AT_LEAST && up.min(down) >= LOST_WANTED {
             break;
         }
         ensure!(
             start.elapsed() < AT_MOST,
-            "inconclusive: only {up} and {down} packets lost and {portals} portals taken in {} s",
+            "inconclusive: only {up} and {down} packets lost in {} s",
             start.elapsed().as_secs()
         );
     }
@@ -132,7 +126,6 @@ pub async fn run(direct: &'static Backend) -> Result<String> {
         rtt.as_millis()
     );
 
-    let portals = crew.total(|l| l.counters.map_changes) + bot.view.counters.map_changes;
     let stale = crew.total(|l| l.counters.stale_updates) + bot.view.counters.stale_updates;
     let mut errors = bot.prediction_errors();
     settled = settled.max(settled_error(&mut bot).await?);
@@ -151,7 +144,7 @@ pub async fn run(direct: &'static Backend) -> Result<String> {
         longest.as_millis()
     );
     println!(
-        "the group: {kills} kills, {looted} units looted, nobody disconnected or stuck; {portals} portals taken, \
+        "the group: {kills} kills, {looted} units looted, nobody disconnected or stuck; \
          {stale} late movement updates of the map before recognised"
     );
     let errors = Errors::of(errors);
@@ -181,7 +174,7 @@ pub async fn run(direct: &'static Backend) -> Result<String> {
     );
     audit::check(&backend.database()?, &backend.data).await?;
     Ok(format!(
-        "loop ({story}) and {GROUP} bots with {up} + {down} packets lost and {portals} portals taken; prediction p99 {:.3} m, worst {:.2} m",
+        "loop ({story}) and {GROUP} bots with {up} + {down} packets lost; prediction p99 {:.3} m, worst {:.2} m",
         errors.p99, errors.worst
     ))
 }

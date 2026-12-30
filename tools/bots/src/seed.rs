@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use crate::backend::Backend;
 use crate::bot::Bot;
+use crate::places;
 
 /// Recorded as the core that made the entries.
 const AUTHOR: &str = "bots-seed";
@@ -88,6 +89,15 @@ async fn give(backend: &'static Backend, character: Uuid, seed: &Seed<'_>) -> Re
         .await?;
     }
     if let Some((map, at)) = seed.place {
+        // Places in the town are counted from its middle.
+        let (map, at) = match map {
+            places::TOWN => {
+                let [x, z] = places::in_town([at.x, at.z]);
+                (places::WORLD, Vec3 { x, z, ..at })
+            }
+            places::HUNTING_MAP => (places::WORLD, at),
+            map => (map, at),
+        };
         sqlx::query("UPDATE characters SET map_id = $2, pos_x = $3, pos_z = $4 WHERE id = $1")
             .bind(character)
             .bind(i32::from(backend.map_id(map)?))

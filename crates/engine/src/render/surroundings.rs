@@ -10,16 +10,18 @@
 //!    frame.
 //!
 //! If there is light of another part of the same world already, the new one is worked out
-//! beside it over some frames ([`Coming`]), and takes its place when it is finished.
+//! beside it over some frames ([`Coming`]), and takes its place when it is finished. Where
+//! only one of the two knows the light, that comes and goes slowly ([`Fade`]).
 //!
 //! The scene reads one picture with all results; `ambient_at` in `sky.wgsl` knows
 //! what is where in it. They are parts of light, not light: how bright sun and
 //! sky are is multiplied when a pixel is drawn.
 
 use std::ops::Range;
+use std::time::Instant;
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, UVec3, Vec3, Vec3Swizzles};
+use glam::{Mat4, UVec3, Vec2, Vec3, Vec3Swizzles};
 use wgpu::util::DeviceExt;
 
 use super::batch::Instance;
@@ -54,7 +56,7 @@ struct PlaceSettings {
 }
 
 /// For the scene's shaders; see `Globals::surroundings` there.
-pub(super) type Settings = [[f32; 4]; 3];
+pub(super) type Settings = [[f32; 4]; 4];
 
 /// How a place is divided.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,6 +86,12 @@ impl Cells {
             }
             side *= 1.1;
         }
+    }
+
+    /// Its corners along x and z, in metres.
+    fn area(&self) -> (Vec2, Vec2) {
+        let low = self.low.xz();
+        (low, low + self.count.xy().as_vec2() * self.side)
     }
 
     fn settings(&self, last: u32, to_sun: Vec3, rays: [u32; 3]) -> PlaceSettings {
@@ -137,6 +145,43 @@ struct Coming {
     frame: u32,
 }
 
+/// Seconds in which the light of a part of a place comes or goes.
+const FADES: f32 = 0.8;
+/// No frame counts as longer than this, or a slow one would be a jump.
+const LONGEST: f32 = 0.05;
+
+/// Between two places that lie partly over each other: first what the next one does not
+/// have goes, then the next one is shown, and what the last one did not have comes.
+struct Fade {
+    /// What both have, in metres along x and z.
+    both: (Vec2, Vec2),
+    /// How much there is of the rest, from 0 to 1.
+    rest: f32,
+    /// It goes, because another place is ready; otherwise it comes.
+    goes: bool,
+}
+
+impl Fade {
+    fn between(a: &Cells, b: &Cells, goes: bool) -> Self {
+        let ((a_low, a_high), (b_low, b_high)) = (a.area(), b.area());
+        Self {
+            both: (a_low.max(b_low), a_high.min(b_high)),
+            rest: f32::from(u8::from(goes)),
+            goes,
+        }
+    }
+
+    /// Nothing is left when all is there.
+    fn come(self, step: f32) -> Option<Self> {
+        let rest = self.rest + step;
+        (rest < 1.0).then_some(Self {
+            rest,
+            goes: false,
+            ..self
+        })
+    }
+}
+
 pub(super) struct SurroundingsPass {
     /// Made when they are first needed.
     pipelines: Option<Box<Steps>>,
@@ -146,6 +191,9 @@ pub(super) struct SurroundingsPass {
     volume: Option<Volume>,
     /// Takes its place.
     coming: Option<Box<Coming>>,
+    fade: Option<Fade>,
+    /// When the last frame was.
+    last: Instant,
     pub sampler: wgpu::Sampler,
 }
 
@@ -172,6 +220,8 @@ impl SurroundingsPass {
             result: None,
             volume: None,
             coming: None,
+            fade: None,
+            last: Instant::now(),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("surroundings"),
                 mag_filter: wgpu::FilterMode::Linear,
@@ -216,6 +266,10 @@ impl SurroundingsPass {
         } else {
             0
         };
+        let (rest, part) = self.fade.as_ref().map_or((1.0, [0.0; 4]), |fade| {
+            let [from, to] = [fade.both.0, fade.both.1].map(|at| (at - low.xz()) / size.xz());
+            (fade.rest, [from.x, from.y, to.x, to.y])
+        });
         [
             low.extend(1.0).to_array(),
             [1.0 / size.x, 1.0 / size.y, 1.0 / size.z, side],
@@ -223,8 +277,9 @@ impl SurroundingsPass {
                 count.z as f32,
                 behind as f32,
                 f32::from(u8::from(has_sun)),
-                0.0,
+                rest,
             ],
+            part,
         ]
     }
 
@@ -242,13 +297,25 @@ impl SurroundingsPass {
         at_once: bool,
         timer: &GpuTimer,
     ) -> bool {
+        let now = Instant::now();
+        let step = (now - self.last).as_secs_f32().min(LONGEST) / FADES;
+        self.last = now;
         let Some(place) = place else {
-            (self.volume, self.coming) = (None, None);
+            (self.volume, self.coming, self.fade) = (None, None, None);
             return self.result.take().is_some();
         };
         let wanted = (place.id(), lighting);
         let is = |volume: &Volume| (volume.place, volume.lighting) == wanted;
         self.coming = self.coming.take().filter(|coming| is(&coming.volume));
+        // It comes back if the place that it went for is not wanted any more.
+        self.fade = self.fade.take().and_then(|fade| {
+            let goes = fade.goes && self.coming.is_some();
+            if goes {
+                Some(fade)
+            } else {
+                fade.come(step)
+            }
+        });
         let beside = |v: &Volume| !is(v) && v.lighting == lighting && !at_once;
         if let (Some(old), Some(steps)) =
             (self.volume.as_mut().filter(|v| beside(v)), &self.pipelines)
@@ -270,9 +337,24 @@ impl SurroundingsPass {
                 steps.follow_sun(queue, encoder, old, to_light, false, timer);
                 return false;
             }
-            steps.follow_sun(queue, encoder, &mut coming.volume, to_light, false, timer);
             if coming.volume.step < coming.volume.steps() {
+                steps.follow_sun(queue, encoder, &mut coming.volume, to_light, false, timer);
                 return false;
+            }
+            steps.follow_sun(queue, encoder, old, to_light, false, timer);
+            let (from, to) = (old.cells, coming.volume.cells);
+            if from.area() != to.area() {
+                let fade = self
+                    .fade
+                    .get_or_insert_with(|| Fade::between(&from, &to, true));
+                // What the last place did not have is still coming.
+                if fade.goes {
+                    fade.rest -= step;
+                }
+                if !fade.goes || fade.rest > 0.0 {
+                    return false;
+                }
+                self.fade = Some(Fade::between(&from, &to, false));
             }
             if let Some(coming) = self.coming.take() {
                 self.volume = Some(coming.volume);
@@ -285,7 +367,7 @@ impl SurroundingsPass {
         let new = known.is_none_or(|v| (v.place, v.lighting) != (place.id(), lighting));
         if new {
             // Both at once would be a lot of memory.
-            self.volume = None;
+            (self.volume, self.fade) = (None, None);
             let steps = self
                 .pipelines
                 .get_or_insert_with(|| Box::new(Steps::new(device, textures)));
@@ -908,6 +990,30 @@ mod tests {
         for n in large.count.to_array() {
             assert_eq!(n % 4, 0);
         }
+    }
+
+    #[test]
+    fn light_that_only_one_place_has_comes_and_goes() {
+        let at = |x: f32| {
+            Cells::new(
+                Vec3::X * x,
+                Vec3::new(x + 200.0, 40.0, 200.0),
+                2.0,
+                2048,
+                128 << 20,
+            )
+        };
+        let fade = Fade::between(&at(0.0), &at(40.0), true);
+        assert_eq!(fade.both, (Vec2::new(40.0, 0.0), Vec2::new(200.0, 200.0)));
+        assert_eq!(fade.rest, 1.0);
+        let mut fade = Some(Fade::between(&at(0.0), &at(40.0), false));
+        let mut frames = 0;
+        while let Some(now) = fade {
+            assert!((0.0..1.0).contains(&now.rest));
+            fade = now.come(LONGEST / FADES);
+            frames += 1;
+        }
+        assert!(frames >= 15, "{frames}");
     }
 
     #[test]

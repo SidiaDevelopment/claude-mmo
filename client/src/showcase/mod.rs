@@ -312,11 +312,15 @@ impl FakeServer {
         }
         self.awake = vec![None; self.map.spawner.len()];
         self.wake_near();
-        if self.map.safe {
-            let partner = self.spawn_player(PARTNER, 5, "iron_sword", [2.2, 3.4], 3.6);
+        if self.map.safe || self.map.id == self.data.game.world.start_map {
+            // The town of the large map has been moved there, with the place to begin.
+            let first = self.data.maps.by_key("town").unwrap_or(&self.map).spawn;
+            let moved = [self.map.spawn[0] - first[0], self.map.spawn[1] - first[1]];
+            let at = |x: f32, z: f32| [x + moved[0], z + moved[1]];
+            let partner = self.spawn_player(PARTNER, 5, "iron_sword", at(2.2, 3.4), 3.6);
             self.partner = Some(partner);
-            self.spawn_player("Tobias", 2, "rusty_sword", [-5.5, 6.0], 0.8);
-            self.spawn_player("Old Henrik", 8, "wolf_fang_blade", [10.0, -3.0], -1.2);
+            self.spawn_player("Tobias", 2, "rusty_sword", at(-5.5, 6.0), 0.8);
+            self.spawn_player("Old Henrik", 8, "wolf_fang_blade", at(10.0, -3.0), -1.2);
         }
     }
 

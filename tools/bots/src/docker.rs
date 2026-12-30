@@ -11,24 +11,22 @@ use tokio::time::Instant;
 pub const LOGIN: &str = "login";
 pub const GATEWAY: &str = "gateway";
 pub const WORLD: &str = "world";
-/// Hosts the town.
-pub const CORE_TOWN: &str = "core-1";
-/// Hosts the meadow, where all the fighting is.
-pub const CORE_MEADOW: &str = "core-2";
-pub const CORES: [&str; 2] = [CORE_TOWN, CORE_MEADOW];
+/// One for each area of the large map, in the order of the areas.
+pub const CORES: [&str; 9] = [
+    "core-a0", "core-a1", "core-a2", "core-a3", "core-a4", "core-a5", "core-a6", "core-a7",
+    "core-a8",
+];
+/// Hosts the area with the town.
+pub const CORE_TOWN: &str = "core-a6";
+/// Hosts the first wolves before the gate, where all the fighting is: the same.
+pub const CORE_MEADOW: &str = CORE_TOWN;
 pub const SOCIAL: &str = "social";
 pub const CHAT: &str = "chat";
 pub const POSTGRES: &str = "postgres";
 /// In the order in which they are started.
-pub const SERVICES: [&str; 8] = [
-    POSTGRES,
-    LOGIN,
-    WORLD,
-    CORE_TOWN,
-    CORE_MEADOW,
-    SOCIAL,
-    CHAT,
-    GATEWAY,
+pub const SERVICES: [&str; 15] = [
+    POSTGRES, LOGIN, WORLD, "core-a0", "core-a1", "core-a2", "core-a3", "core-a4", "core-a5",
+    "core-a6", "core-a7", "core-a8", SOCIAL, CHAT, GATEWAY,
 ];
 
 /// All services except these.

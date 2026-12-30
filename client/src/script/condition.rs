@@ -151,6 +151,18 @@ pub enum Place<'a> {
 }
 
 impl Condition {
+    /// Its place on the map, which the script counts from its `origin`.
+    pub fn move_by(&mut self, origin: [f32; 2]) {
+        match self {
+            Self::Not(other) => other.move_by(origin),
+            Self::Near { x, z, .. } => {
+                *x += origin[0];
+                *z += origin[1];
+            }
+            _ => {}
+        }
+    }
+
     /// It says something about the game, so it means nothing (and can never
     /// come true) outside the world. That goes for its opposite too.
     pub fn needs_world(&self) -> bool {

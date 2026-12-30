@@ -8,7 +8,9 @@ login showcase showcase1
 screenshot ${out}/01-characters.png
 character Mira
 enter
-expect map town
+expect map world
+# The places below are those of the town, which stands here on the large map.
+origin 140 1464
 wait 0.8
 screenshot ${out}/02-town-arrival.png
 
@@ -77,7 +79,7 @@ expect guild Silver Foxes
 cue group_talk
 wait_until chat mana potions
 say global Hello from Stonebridge!
-say map Anyone up for the meadow?
+say map Anyone up for a hunt?
 say party I am coming with you.
 say guild Glad to be here.
 whisper Brenna will do
@@ -157,7 +159,7 @@ press esc
 wait 0.1
 menu continue
 
-# --- Through the portal
+# --- The gate, and out into the world
 walk_to 0 -26
 target clear
 camera 180 75 20
@@ -173,18 +175,18 @@ menu continue
 camera_options 1.5 60
 camera 180 14 9
 wait 0.6
-screenshot ${out}/23-portal.png
-enter_portal
-expect map meadow
-wait 0.6
-screenshot ${out}/24-meadow-arrival.png
+screenshot ${out}/23-high-street.png
+origin 0 0
+cue story_go world 252 1216
+wait 3
+screenshot ${out}/24-outside.png
 
 # --- The monsters
-# Not to the north: there is the portal back.
-walk_to 14 8
+walk_to 250 1218
 camera 0 16 8
 hold w 0.3
 wait 0.5
+cue calm
 cue line_up
 wait 1
 screenshot ${out}/25-monsters.png
@@ -196,7 +198,6 @@ wait 0.45
 screenshot ${out}/26-attack-1.png
 wait 0.15
 screenshot ${out}/27-attack-2.png
-# The portal has blocked them all.
 wait_until skill_ready 2
 skill 3
 skill 2

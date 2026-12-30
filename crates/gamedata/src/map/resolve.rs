@@ -9,6 +9,7 @@ use ids::{ActivityId, AreaId, Id, MapId, MonsterId, NpcId, ObjectId, PersonId, S
 
 use super::component::Components;
 use super::file::{self, MapFile};
+use super::inland::Inland;
 use super::place::{blockers, place, Placed, Spot};
 use super::problem::{At, Problem, Report};
 use super::{is_key, Draft, Scene, FARTHEST};
@@ -212,6 +213,7 @@ impl Builder<'_> {
             hard_of: hard.iter().map(|b| b.thing).collect(),
             soft: soft.into_iter().map(|b| b.obstacle).collect(),
             waters: file.waters.clone(),
+            inland: Arc::new(Inland::of(&file.waters)),
             bridges: file.bridges.clone(),
             painted: self.draft.painted.clone(),
         };

@@ -1,0 +1,88 @@
+# The large map, offline: town, gate, farm, a bridge and a ford, a village, the places
+# where four areas meet, and the night.
+#   mmo-client --showcase --size 2560x1440 --script client/scripts/world.mmo
+#   --var out=FOLDER  where the screenshots go
+set out client/screenshots/world
+overall_timeout 900
+timeout 120
+login showcase showcase1
+character Mira
+enter
+expect map world
+panel none
+interface off
+weather fair
+cue players_gone
+
+# --- town
+time hour 10
+eye 180 26.0 1530 140 9.4 1469 58
+wait 3
+screenshot ${out}/01-town.png
+
+# --- gate
+time hour 10.5
+eye 150 20.3 1326 146 13.6 1362 58
+wait 3
+screenshot ${out}/02-gate.png
+
+# --- before-the-gate
+time hour 11
+eye 150 26.9 1332 170 17.1 1240 58
+wait 3
+screenshot ${out}/03-before-the-gate.png
+
+# --- farm
+time hour 11.5
+eye 300 23.5 1290 265 13.2 1255 58
+wait 3
+screenshot ${out}/04-farm.png
+
+# --- river-bridge
+time hour 12
+eye 896 19.8 890 920 8.8 860 58
+wait 3
+screenshot ${out}/05-river-bridge.png
+
+# --- ford
+time hour 12.5
+eye 878 19.3 592 899 8.6 574 58
+wait 3
+screenshot ${out}/06-ford.png
+
+# --- village
+time hour 15
+eye 720 28.1 760 675 10.6 795 58
+wait 3
+screenshot ${out}/07-village.png
+
+# --- four-corners
+time hour 16
+eye 560 28.7 560 512 12.1 512 58
+wait 3
+screenshot ${out}/08-four-corners.png
+
+# --- fort
+time hour 17
+eye 1064 28.2 1066 1024 15.0 1024 58
+wait 3
+screenshot ${out}/09-fort.png
+
+# --- fishers
+time hour 18
+eye 1290 22.4 1360 1330 7.2 1400 58
+wait 3
+screenshot ${out}/10-fishers.png
+
+# --- night-town
+time hour 22
+eye 180 26.0 1530 140 9.4 1469 58
+wait 3
+screenshot ${out}/11-night-town.png
+
+# --- night-road
+eye 150 20.3 1326 146 13.6 1362 58
+wait 3
+screenshot ${out}/12-night-road.png
+eye off
+exit

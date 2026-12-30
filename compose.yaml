@@ -13,6 +13,26 @@ x-env: &env
   DATABASE_URL: postgres://mmo:${POSTGRES_PASSWORD:?run scripts/mmo.ps1 up to create .env}@postgres:5432/mmo
   LOG_LEVEL: ${LOG_LEVEL:-info}
 
+# What all cores have in common.
+x-core-env: &core-env
+  <<: *env
+  CORE_MAPS: world
+  LOGOUT_SECONDS: ${LOGOUT_SECONDS:-}
+  STORY_RELOAD: ${STORY_RELOAD:-}
+  WORLD_GRPC_URL: http://world:50052
+  SOCIAL_GRPC_URL: http://social:50055
+
+x-core: &core
+  <<: *service
+  build: { context: "${BUILD_CONTEXT:-.}", dockerfile: docker/Dockerfile, target: core }
+  image: mmo/core:${IMAGE_TAG:-dev}
+  volumes:
+    - ${DATA_DIR:-./data}:/app/data:ro
+  # Time for the core to save every character when asked to stop.
+  stop_grace_period: 60s
+  depends_on:
+    migrate: { condition: service_completed_successfully }
+
 services:
   postgres:
     image: postgres:17.12@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
@@ -74,45 +94,46 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
 
-  # Each core is its own container; CORE_MAPS decides which maps it hosts.
-  core-1:
-    <<: *service
-    build: { context: "${BUILD_CONTEXT:-.}", dockerfile: docker/Dockerfile, target: core }
-    image: mmo/core:${IMAGE_TAG:-dev}
-    environment:
-      <<: *env
-      CORE_ID: core-1
-      CORE_MAPS: town
-      LOGOUT_SECONDS: ${LOGOUT_SECONDS:-}
-      STORY_RELOAD: ${STORY_RELOAD:-}
-      CORE_ADVERTISE_URL: http://core-1:50053
-      WORLD_GRPC_URL: http://world:50052
-      SOCIAL_GRPC_URL: http://social:50055
-    volumes:
-      - ${DATA_DIR:-./data}:/app/data:ro
-    # Time for the core to save every character when asked to stop.
-    stop_grace_period: 60s
-    depends_on:
-      migrate: { condition: service_completed_successfully }
+  # keeper: the service that has and writes what characters own goes here, before the cores,
+  # with its address in `x-core-env`.
 
-  core-2:
-    <<: *service
-    build: { context: "${BUILD_CONTEXT:-.}", dockerfile: docker/Dockerfile, target: core }
-    image: mmo/core:${IMAGE_TAG:-dev}
-    environment:
-      <<: *env
-      CORE_ID: core-2
-      CORE_MAPS: meadow
-      LOGOUT_SECONDS: ${LOGOUT_SECONDS:-}
-      STORY_RELOAD: ${STORY_RELOAD:-}
-      CORE_ADVERTISE_URL: http://core-2:50053
-      WORLD_GRPC_URL: http://world:50052
-      SOCIAL_GRPC_URL: http://social:50055
-    volumes:
-      - ${DATA_DIR:-./data}:/app/data:ro
-    stop_grace_period: 60s
-    depends_on:
-      migrate: { condition: service_completed_successfully }
+  # The large map on nine cores, one container for each of its areas, by rows from the north
+  # west: core-a6 has the town. CORE_MAPS says which maps a core hosts, CORE_AREA which part.
+  core-a0:
+    <<: *core
+    environment: { <<: *core-env, CORE_ID: core-a0, CORE_AREA: "0", CORE_ADVERTISE_URL: "http://core-a0:50053" }
+
+  core-a1:
+    <<: *core
+    environment: { <<: *core-env, CORE_ID: core-a1, CORE_AREA: "1", CORE_ADVERTISE_URL: "http://core-a1:50053" }
+
+  core-a2:
+    <<: *core
+    environment: { <<: *core-env, CORE_ID: core-a2, CORE_AREA: "2", CORE_ADVERTISE_URL: "http://core-a2:50053" }
+
+  core-a3:
+    <<: *core
+    environment: { <<: *core-env, CORE_ID: core-a3, CORE_AREA: "3", CORE_ADVERTISE_URL: "http://core-a3:50053" }
+
+  core-a4:
+    <<: *core
+    environment: { <<: *core-env, CORE_ID: core-a4, CORE_AREA: "4", CORE_ADVERTISE_URL: "http://core-a4:50053" }
+
+  core-a5:
+    <<: *core
+    environment: { <<: *core-env, CORE_ID: core-a5, CORE_AREA: "5", CORE_ADVERTISE_URL: "http://core-a5:50053" }
+
+  core-a6:
+    <<: *core
+    environment: { <<: *core-env, CORE_ID: core-a6, CORE_AREA: "6", CORE_ADVERTISE_URL: "http://core-a6:50053" }
+
+  core-a7:
+    <<: *core
+    environment: { <<: *core-env, CORE_ID: core-a7, CORE_AREA: "7", CORE_ADVERTISE_URL: "http://core-a7:50053" }
+
+  core-a8:
+    <<: *core
+    environment: { <<: *core-env, CORE_ID: core-a8, CORE_AREA: "8", CORE_ADVERTISE_URL: "http://core-a8:50053" }
 
   # Friends, parties, guilds, presence. The game keeps running without it.
   social:

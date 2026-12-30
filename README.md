@@ -129,7 +129,7 @@ More: [editor/README.md](editor/README.md).
    │
    └──── QUIC ─────▶ gateway ──▶ world   (characters, which core owns which map)
                         │
-                        ├──────▶ core-1, core-2   (the simulation, 20 times a second)
+                        ├──────▶ core-a0 ... core-a8   (the simulation, 20 times a second)
                         └──────▶ social, chat
                                                    PostgreSQL behind all of them
 ```
@@ -171,9 +171,9 @@ folder. `mmo.cmd` runs the same script and takes the same commands.
 
 The first run creates `.env` with random secrets, creates the development
 certificate in `certs\`, builds the images (several minutes), applies the
-database schema and starts everything: PostgreSQL, login, world, two map
-servers ("cores": `core-1` hosts the town, `core-2` the meadow), social, chat
-and the gateway. Only the login service (TCP 8443) and
+database schema and starts everything: PostgreSQL, login, world, nine map
+servers ("cores", `core-a0` to `core-a8`: each runs one square of 512 m of the
+map, `core-a6` the one with the town), social, chat and the gateway. Only the login service (TCP 8443) and
 the gateway (UDP 4433) are reachable from outside Docker; PostgreSQL is
 reachable from this computer only.
 
@@ -226,8 +226,8 @@ password (at least 8 characters) and press Register, then create a character.
 You start in the town. It is safe: nothing can be attacked there. Marla, the
 merchant on the market square, sells potions and basic equipment. A golden "!"
 above somebody's head means that they have a quest for you; Osric the baker is
-a good start. Walk into the portal outside the town gate to reach the meadow,
-where the monsters are.
+a good start. Walk out of the town gate to where the monsters are: the farther
+from the gate, the worse they are.
 
 | Key | Action |
 |---|---|
@@ -294,7 +294,7 @@ The client can also play by itself from a script and save screenshots; see
 All content is data: under `data\`, and models, sounds and effects under
 `assets\`. After a change restart the backend
 (`scripts\mmo.ps1 up`) and the clients; a mistake in a file is reported in
-the core's log (`scripts\mmo.ps1 logs core-1`) with the file and the reason.
+the core's log (`scripts\mmo.ps1 logs core-a6`) with the file and the reason.
 
 Every thing has an `id`, the number by which the database and the network know
 it, and a `key`, the name by which the data files refer to each other. For a new
@@ -316,9 +316,9 @@ numbers of what it makes by itself.
 - **Map:** "New map…" in the editor (the "+" of the Project panel) makes one to
   build on; add a portal to it and one leading to it from an existing map
   ([docs/maps.md](docs/maps.md)). `scripts\mmo.ps1 maps` checks the result.
-  Then tell a core to host it: add the key to `CORE_MAPS` of `core-1` or
-  `core-2` in `compose.yaml` (comma separated), or copy the `core-2` block as
-  `core-3`. Every map must be hosted by exactly one core. A safe map forbids
+  Then tell a core to host it: add another core with the key in `CORE_MAPS` to
+  `compose.yaml` (comma separated for several). Every map, or every area of a
+  map that is divided, must be hosted by exactly one core. A safe map forbids
   combat.
 - **Conversation or quest:** a story in the editor, saved in `data\stories`
   ([docs/story-graphs.md](docs/story-graphs.md)). `scripts\mmo.ps1 stories`

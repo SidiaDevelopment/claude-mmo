@@ -12,6 +12,7 @@ pub mod days;
 pub mod edit;
 pub mod file;
 pub mod groups;
+pub mod inland;
 pub mod look;
 pub mod painted;
 pub mod pictures;
@@ -28,6 +29,7 @@ use std::sync::Arc;
 use crate::{Heightfield, Obstacle, Terrain, TerrainConfig};
 use component::Components;
 use file::MapFile;
+use inland::Inland;
 use look::Look;
 use painted::{Painted, Surface};
 use place::Placed;
@@ -47,6 +49,8 @@ pub struct Scene {
     /// What only the people of the map go around.
     pub soft: Vec<Obstacle>,
     pub waters: Vec<file::Water>,
+    /// The same, to ask how deep it is somewhere.
+    pub inland: Arc<Inland>,
     pub bridges: Vec<file::Bridge>,
     pub painted: Option<Arc<Painted>>,
 }

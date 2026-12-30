@@ -136,7 +136,6 @@ struct Totals {
     operations: u32,
     shop_deals: u32,
     trades: u32,
-    portals: u32,
     chats: u32,
     walked: f32,
 }
@@ -152,7 +151,6 @@ impl Totals {
             operations: sum(|l| l.counters.operations_done),
             shop_deals: sum(|l| l.counters.shop_deals),
             trades: sum(|l| l.counters.trades_completed),
-            portals: sum(|l| l.counters.map_changes),
             chats: sum(|l| l.counters.chats_heard),
             walked: logs.iter().map(|l| l.walked).sum(),
         }
@@ -272,10 +270,10 @@ fn report(
     let done = |of: fn(&Totals) -> u32| of(after) - of(before);
     let (kills, looted) = (done(|t| t.kills), done(|t| t.looted));
     let (deals, trades) = (done(|t| t.shop_deals), done(|t| t.trades));
-    let (portals, chats) = (done(|t| t.portals), done(|t| t.chats));
+    let chats = done(|t| t.chats);
     println!(
         "in {minutes:.1} min: {kills} kills, {looted} units looted, {} hits, {} deaths, {} item operations, \
-         {deals} shop deals, {} trades, {portals} portals taken, {chats} chat messages received, {:.0} m walked",
+         {deals} shop deals, {} trades, {chats} chat messages received, {:.0} m walked",
         done(|t| t.hits),
         done(|t| t.deaths),
         done(|t| t.operations),
@@ -319,13 +317,13 @@ fn report(
     );
     if length >= LONG_ENOUGH_FOR_EVERYTHING {
         ensure!(
-            deals > 0 && trades > 0 && portals > 0,
-            "inconclusive: {deals} shop deals, {trades} trades and {portals} portals are not everything"
+            deals > 0 && trades > 0,
+            "inconclusive: {deals} shop deals and {trades} trades are not everything"
         );
     }
     Ok(format!(
         "{bots} bots, {minutes:.1} min: {}; {kills} kills, {looted} units looted, {deals} shop deals, {} trades, \
-         {portals} portals, {chats} chats",
+         {chats} chats",
         cores.join("; "),
         trades / 2
     ))

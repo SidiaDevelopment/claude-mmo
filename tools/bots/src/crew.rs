@@ -16,13 +16,12 @@ use crate::belongings::Belongings;
 use crate::bot::{is_closed, is_temporary, Bot, Interruption};
 use crate::chatter::Chatter;
 use crate::fighter::{play_frame, Fighter, Style};
+pub use crate::places::HUNTING_MAP;
 use crate::view::Counters;
 
 /// How many accounts log in at the same time: hashing passwords is meant to
 /// be slow, and the login service refuses work beyond its capacity.
 const LOGINS_AT_ONCE: usize = 4;
-/// Where the monsters are.
-pub const HUNTING_MAP: &str = "meadow";
 
 /// The instructions for a crew. Members look at them every frame.
 #[derive(Debug, Clone, Copy)]
@@ -65,6 +64,8 @@ pub struct Log {
     pub errands_done: u32,
     /// `None` before it has entered the world.
     pub map: Option<MapId>,
+    /// It is out of the town.
+    pub is_outside: bool,
     pub rtt: Duration,
     pub connection: String,
     /// Longest time between two frames of the bot itself. If this is as long
@@ -157,11 +158,10 @@ impl Crew {
             crew.add(joined.context("a bot crashed")??)?;
         }
         // They walk there by themselves.
-        let hunting_map = backend.map_id(HUNTING_MAP)?;
-        let there = |l: &Log| l.walked > 0.0 && l.map == Some(hunting_map);
+        let there = |l: &Log| l.walked > 0.0 && l.is_outside;
         crew.wait_all(
             "reaching the hunting grounds",
-            Duration::from_secs(90),
+            Duration::from_secs(180),
             there,
         )
         .await?;
@@ -173,7 +173,7 @@ impl Crew {
         let style = self.orders.borrow().style;
         let mut number = self.members.len();
         if self.spare_first {
-            // There are four with wolves (data/maps/meadow.map).
+            // The nearest others.
             number = 1 + number % 3;
         }
         let fighter = Fighter::at_spawner(&bot.backend().data, number, style);
@@ -407,6 +407,7 @@ async fn live(
             continue;
         }
 
+        let is_outside = bot.is_in(HUNTING_MAP)?;
         let mut log = log();
         if log.counters.longest_silence == Duration::MAX {
             bot.view.counters.longest_silence = Duration::ZERO;
@@ -440,6 +441,7 @@ async fn live(
         log.times_stuck = fighter.times_stuck;
         log.errands_done = fighter.errands_done;
         log.map = Some(me.map);
+        log.is_outside = is_outside;
         log.rtt = bot.rtt();
         log.connection = bot.connection_state();
         log.longest_frame = log.longest_frame.max(frame);

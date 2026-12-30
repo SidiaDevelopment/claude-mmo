@@ -9,6 +9,8 @@ login ${me} ${me}-password
 character ${me}
 enter
 panel none
+# The places are those of the town, which stands here on the large map.
+origin 140 1464
 walk_to 1.5 2
 wait_until player ${other} 6
 camera 180 25 9
@@ -24,12 +26,13 @@ screenshot ${out}/b-03-invited.png
 party accept
 wait_until party ${other}
 
-# --- To the meadow
-enter_portal
-expect map meadow
+# --- Out of the gate, to where the first wolves are.
+origin 0 0
+walk_to 146 1322
+walk_to 190 1300
 wait_until chat I am through
 wait 1
-screenshot ${out}/b-04-meadow.png
+screenshot ${out}/b-04-outside.png
 timeout 420
 repeat_until gold_above 13
   kill wolf
@@ -40,8 +43,10 @@ camera_behind
 screenshot ${out}/b-05-hunted.png
 
 # --- Back in town
-enter_portal
-expect map town
+walk_to 146 1362
+# The places are those of the town, which stands here on the large map.
+origin 140 1464
+walk_to 0 -8
 walk_to_npc merchant 2.8
 shop open
 buy health_potion
