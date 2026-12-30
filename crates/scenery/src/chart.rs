@@ -25,6 +25,14 @@ const ROOFED: f32 = 3.4;
 /// Walls that are as good as buildings are higher than this.
 const HIGH_WALL: f32 = 3.0;
 const OUTLINE: f32 = 0.4;
+/// With so many metres to a pixel single trees are only dots, and woods are coloured as a
+/// whole.
+const COARSE: f32 = 0.4;
+/// The squares in which trees are counted for that, in metres.
+const COPSE: f32 = 12.0;
+/// Square metres to a tree: where the wood begins, and where it is thick.
+const THIN: f32 = 230.0;
+const THICK: f32 = 95.0;
 
 pub(crate) type Rgb = [f32; 3];
 
@@ -68,6 +76,7 @@ impl Chart {
         let pixels = [size.x, size.y].map(|side| ((side * scale) as usize).max(1));
         let step = size / Vec2::new(pixels[0] as f32, pixels[1] as f32);
         let layout = Layout::of(map);
+        let woods = (step.x > COARSE).then(|| Woods::of(map));
         let mut marks = marks(map, |_| true);
         marks.retain(|mark| {
             let reach = mark.reach + step.max_element();
@@ -78,7 +87,11 @@ impl Chart {
             let z = min.y + (row as f32 + 0.5) * step.y;
             let near = |mark: &&Mark| (mark.center.y - z).abs() <= mark.reach + step.y;
             let place = |column: usize| Vec2::new(min.x + (column as f32 + 0.5) * step.x, z);
-            let colors = (0..pixels[0]).map(|column| ground_color(map, &layout, place(column)));
+            let colors = (0..pixels[0]).map(|column| {
+                let at = place(column);
+                let wood = woods.as_ref().map_or(0.0, |woods| woods.at(at));
+                ground_color(map, &layout, at, wood)
+            });
             let mut colors: Vec<Rgb> = colors.collect();
             for mark in marks.iter().filter(near) {
                 let column = |x: f32| ((x - min.x) / step.x).clamp(0.0, pixels[0] as f32) as usize;
@@ -112,6 +125,7 @@ pub(crate) struct Drawing<'a> {
     map: &'a MapDef,
     layout: &'a Layout,
     marks: Vec<Mark>,
+    woods: Woods,
 }
 
 impl<'a> Drawing<'a> {
@@ -121,6 +135,7 @@ impl<'a> Drawing<'a> {
             map,
             layout,
             marks: marks(map, is_wanted),
+            woods: Woods::of(map),
         }
     }
 
@@ -133,7 +148,7 @@ impl<'a> Drawing<'a> {
     /// At a place, 0 to 255. `on`: the numbers of what may lie there, from low to high.
     /// `step`: metres to the next place.
     pub fn color(&self, at: Vec2, step: f32, on: &[usize]) -> Rgb {
-        let ground = ground_color(self.map, self.layout, at);
+        let ground = ground_color(self.map, self.layout, at, self.woods.at(at));
         on.iter().fold(ground, |color, i| {
             let mark = &self.marks[*i];
             let inside = (0.5 - mark.distance(at) / step).clamp(0.0, 1.0);
@@ -146,7 +161,8 @@ fn mix(from: Rgb, to: Rgb, part: f32) -> Rgb {
     [0, 1, 2].map(|i| from[i] + (to[i] - from[i]) * part)
 }
 
-fn ground_color(map: &MapDef, layout: &Layout, at: Vec2) -> Rgb {
+/// `wood`: from 0 to 1, how much of a wood is there.
+fn ground_color(map: &MapDef, layout: &Layout, at: Vec2, wood: f32) -> Rgb {
     let height = layout.land.height(at);
     if let Some(terrain) = &map.terrain {
         let (min, max) = terrain.heights().bounds();
@@ -163,7 +179,8 @@ fn ground_color(map: &MapDef, layout: &Layout, at: Vec2) -> Rgb {
     let outside = (Vec2::from(map.min) - at).max(at - Vec2::from(map.max));
     let outside = (outside.max_element() / 3.0).clamp(0.0, 1.0);
     let spots = layout.noise(at, 9.0, 51) - 0.5;
-    let grass = mix(GRASS, FOREST, outside * 0.85).map(|c| c * (1.0 + 0.14 * spots));
+    let grass =
+        mix(GRASS, FOREST, (outside * 0.85).max(wood * 0.9)).map(|c| c * (1.0 + 0.14 * spots));
     // They go beyond 0 and 1, for the shader that finds the edge between them.
     let [earth, stones] = ground::covers(layout, at).map(|cover| cover.clamp(0.0, 1.0));
     let mut color = mix(mix(grass, EARTH, earth), COBBLES, stones);
@@ -178,6 +195,68 @@ fn ground_color(map: &MapDef, layout: &Layout, at: Vec2) -> Rgb {
     let slope = layout.land.gradient_over(at, 1.0);
     let light = (1.0 + 0.4 * (slope.x + slope.y)).clamp(0.72, 1.25);
     color.map(|c| c * light)
+}
+
+/// Where trees stand close together.
+struct Woods {
+    min: Vec2,
+    columns: usize,
+    /// Trees in each square, those around it counted a little.
+    counts: Vec<f32>,
+}
+
+impl Woods {
+    fn of(map: &MapDef) -> Self {
+        let min = Vec2::from(map.min) - MARGIN;
+        let size = (Vec2::from(map.max) + MARGIN - min) / COPSE;
+        let [columns, rows] = [size.x, size.y].map(|v| v.ceil().max(1.0) as usize);
+        let mut counts = vec![0.0; columns * rows];
+        for thing in &map.scene.things {
+            let is_tree = thing.component.category == "plants"
+                && thing.obstacles().any(|b| height(&b.obstacle) > 2.0);
+            let at = (Vec2::new(thing.at[0], thing.at[2]) - min) / COPSE;
+            let (i, j) = (at.x as usize, at.y as usize);
+            if is_tree && at.min_element() >= 0.0 && i < columns && j < rows {
+                counts[j * columns + i] += 1.0;
+            }
+        }
+        // A quarter from each side, along x and then along z.
+        for (step, count, lines) in [(1, columns, rows), (columns, rows, columns)] {
+            let before = counts.clone();
+            for line in 0..lines {
+                let first = line * if step == 1 { columns } else { 1 };
+                let of = |i: usize| before[first + i.min(count - 1) * step];
+                for i in 0..count {
+                    counts[first + i * step] =
+                        of(i) * 0.5 + (of(i.saturating_sub(1)) + of(i + 1)) * 0.25;
+                }
+            }
+        }
+        Self {
+            min,
+            columns,
+            counts,
+        }
+    }
+
+    /// From 0, a meadow, to 1.
+    fn at(&self, at: Vec2) -> f32 {
+        let place = ((at - self.min) / COPSE - 0.5).max(Vec2::ZERO);
+        let (i, j) = (place.x as usize, place.y as usize);
+        let (i, j) = (
+            i.min(self.columns - 1),
+            j.min(self.counts.len() / self.columns - 1),
+        );
+        let part = (place - Vec2::new(i as f32, j as f32)).clamp(Vec2::ZERO, Vec2::ONE);
+        let count = |di: usize, dj: usize| {
+            let j = (j + dj).min(self.counts.len() / self.columns - 1);
+            self.counts[j * self.columns + (i + di).min(self.columns - 1)]
+        };
+        let near = count(0, 0) * (1.0 - part.x) + count(1, 0) * part.x;
+        let next = count(0, 1) * (1.0 - part.x) + count(1, 1) * part.x;
+        let trees = (near * (1.0 - part.y) + next * part.y) / (COPSE * COPSE);
+        ((trees - 1.0 / THIN) / (1.0 / THICK - 1.0 / THIN)).clamp(0.0, 1.0)
+    }
 }
 
 /// Something on the ground.

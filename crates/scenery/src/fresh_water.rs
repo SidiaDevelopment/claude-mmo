@@ -145,6 +145,7 @@ fn middle(stream: &Stream) -> Vec<Row> {
 
 fn ribbon(stream: &Stream, vertices: &mut Vec<InlandVertex>, indices: &mut Vec<u32>) {
     let rows = middle(stream);
+    let first = vertices.len() as u32;
     let half = stream.width / 2.0 + INTO_BANK;
     for (i, (at, along)) in rows.iter().enumerate() {
         let before = rows[i.saturating_sub(1)].0;
@@ -174,7 +175,7 @@ fn ribbon(stream: &Stream, vertices: &mut Vec<InlandVertex>, indices: &mut Vec<u
     let row = ACROSS as u32;
     for j in 0..(rows.len() as u32).saturating_sub(1) {
         for k in 0..row - 1 {
-            let a = j * row + k;
+            let a = first + j * row + k;
             // Its left is towards -x when it flows towards +z.
             indices.extend([a, a + 1, a + row, a + row, a + 1, a + row + 1]);
         }
@@ -235,6 +236,11 @@ mod tests {
                 assert!(ground > v.position.y - 0.1, "open at {}", v.position);
             }
         }
+        // A second one is drawn from its own points, not from those of the first.
+        let two = [waters.clone(), waters.clone()].concat();
+        let (two, _) = fresh_water(&two).unwrap().unwrap();
+        let used: std::collections::HashSet<_> = two.indices().iter().collect();
+        assert_eq!(used.len(), two.vertices().len());
         // It never flows upwards.
         let rows = courses(waters);
         assert!(rows.windows(2).all(|r| r[1].y <= r[0].y + 1e-4));
