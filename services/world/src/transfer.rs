@@ -20,9 +20,10 @@ use crate::{db, Shared};
 /// Whoever holds the lock may be waiting for the source core to evict this
 /// very character, and that core may be waiting for our answer, so this must
 /// be much shorter than the limit for calls to cores.
-const LOCK_PATIENCE: Duration = Duration::from_millis(500);
+pub const LOCK_PATIENCE: Duration = Duration::from_millis(500);
 
 /// A place on a map.
+#[derive(Debug, Clone, Copy)]
 pub struct Spot {
     pub map: MapId,
     pub x: f32,
@@ -100,7 +101,7 @@ impl Shared {
         else {
             return refuse("the account is busy");
         };
-        let Some(core) = self.registry.host_of(t.to.map) else {
+        let Some(core) = self.host_at(&t.to) else {
             return refuse("no live core hosts the map");
         };
 

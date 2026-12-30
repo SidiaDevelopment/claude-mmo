@@ -339,6 +339,7 @@ async fn destination_restarts_during_the_admit(pool: PgPool) {
         boot_id: Uuid::new_v4().to_string(),
         grpc_addr: format!("http://{}", s.meadow.addr),
         map_ids: vec![map_id("meadow")],
+        area: None,
     };
     s.env.registry().register_core(restarted).await.unwrap();
     let row = s.row().await;
@@ -371,6 +372,7 @@ async fn world_dies_before_the_transaction(pool: PgPool) {
             boot_id: s.meadow.boot_id.to_string(),
             grpc_addr: format!("http://{}", s.meadow.addr),
             map_ids: vec![map_id("meadow")],
+            area: None,
         })
         .await
         .unwrap();

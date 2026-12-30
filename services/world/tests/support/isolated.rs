@@ -113,10 +113,17 @@ pub struct WorldProcess {
 }
 
 impl WorldProcess {
+    #[allow(dead_code)] // Only the gateway's tests use it.
     pub async fn start(database: &PgConnectOptions) -> Self {
+        let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data");
+        Self::start_with(database, data.into()).await
+    }
+
+    /// With other game data.
+    pub async fn start_with(database: &PgConnectOptions, data_dir: std::path::PathBuf) -> Self {
         let config = world_service::Config {
             grpc_addr: SocketAddr::from(([127, 0, 0, 1], 0)),
-            data_dir: concat!(env!("CARGO_MANIFEST_DIR"), "/../../data").into(),
+            data_dir,
             internal_secret: SECRET.into(),
             heartbeat_timeout: HEARTBEAT_TIMEOUT,
             core_call_timeout: Duration::from_secs(5),

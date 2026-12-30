@@ -9,6 +9,7 @@
 mod account_locks;
 mod config;
 mod db;
+mod hand_over;
 mod ownership;
 mod registry;
 mod registry_api;
@@ -40,6 +41,8 @@ struct Shared {
     sessions: sessions::Sessions,
     locks: account_locks::AccountLocks,
     new_character: db::NewCharacter,
+    /// The time of tick 0, once it has been read.
+    tick_zero: tokio::sync::OnceCell<u64>,
     /// All maps in the game data.
     maps: Registry<MapDef>,
     core_call_timeout: Duration,
@@ -79,6 +82,7 @@ impl World {
             sessions: sessions::Sessions::default(),
             locks: account_locks::AccountLocks::default(),
             new_character,
+            tick_zero: tokio::sync::OnceCell::new(),
             maps: data.maps,
             core_call_timeout: config.core_call_timeout,
             evict_timeout: config.evict_timeout,

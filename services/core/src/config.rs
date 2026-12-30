@@ -6,12 +6,15 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Context;
+use gamedata::areas::AreaGrid;
 use gamedata::GameData;
 
 pub struct Config {
     pub core_id: String,
     /// Keys of the maps this core hosts; see [`Config::map_ids`].
     pub maps: Vec<String>,
+    /// Runs only this area of its one map; see [`AreaGrid`].
+    pub area: Option<u8>,
     /// How world and the gateways reach this core.
     pub advertise_url: String,
     pub world_url: String,
@@ -31,6 +34,7 @@ impl Config {
         Ok(Self {
             core_id: svc_common::env_or("CORE_ID", "core-1"),
             maps: parse_maps(&svc_common::env_or("CORE_MAPS", "meadow")),
+            area: parse_area(&svc_common::env_or("CORE_AREA", ""))?,
             advertise_url: svc_common::env_or("CORE_ADVERTISE_URL", "http://127.0.0.1:50053"),
             world_url: svc_common::env_or("WORLD_GRPC_URL", "http://127.0.0.1:50052"),
             social_url: svc_common::env_or("SOCIAL_GRPC_URL", "http://127.0.0.1:50055"),
@@ -57,8 +61,34 @@ impl Config {
             let map = data.maps.id_of(key);
             map.with_context(|| format!("CORE_MAPS: map {key:?} does not exist"))
         });
-        maps.collect()
+        let maps: Vec<MapId> = maps.collect::<anyhow::Result<_>>()?;
+        if let Some(area) = self.area {
+            let [map] = maps[..] else {
+                anyhow::bail!("CORE_AREA needs exactly one map in CORE_MAPS");
+            };
+            let areas = areas_of(data, map);
+            anyhow::ensure!(
+                area < areas,
+                "CORE_AREA={area}: this map has {areas} areas (0: it is not cut)"
+            );
+        }
+        Ok(maps)
     }
+}
+
+/// Into how many areas a map is cut; 0 if it is one piece.
+pub fn areas_of(data: &GameData, map: MapId) -> u8 {
+    let grid = data.maps.get(map).and_then(AreaGrid::of);
+    grid.map_or(0, |grid| grid.count())
+}
+
+fn parse_area(text: &str) -> anyhow::Result<Option<u8>> {
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    let area = text.trim().parse();
+    area.map(Some)
+        .with_context(|| format!("CORE_AREA={text:?} is not the number of an area"))
 }
 
 fn parse_logout_seconds(text: &str) -> anyhow::Result<Option<u8>> {
@@ -105,6 +135,9 @@ pub struct Timings {
     /// A transfer is given up if the character's pending operations are not
     /// written after this time.
     pub transfer_patience: Duration,
+    /// Longest wait for world to move the ownership of a character to the core
+    /// of another area. The character goes on playing meanwhile.
+    pub hand_over_timeout: Duration,
 }
 
 impl Default for Timings {
@@ -118,6 +151,7 @@ impl Default for Timings {
             heartbeat_interval: Duration::from_secs(2),
             transfer_timeout: Duration::from_secs(12),
             transfer_patience: Duration::from_secs(10),
+            hand_over_timeout: Duration::from_secs(3),
         }
     }
 }
@@ -130,6 +164,13 @@ mod tests {
     fn map_list_is_trimmed_and_deduplicated() {
         assert_eq!(parse_maps(" meadow, forest ,,meadow"), ["meadow", "forest"]);
         assert!(parse_maps(" , ").is_empty());
+    }
+
+    #[test]
+    fn an_area_is_a_number_or_nothing() {
+        assert_eq!(parse_area(" ").unwrap(), None);
+        assert_eq!(parse_area("8").unwrap(), Some(8));
+        assert!(parse_area("a1").is_err() && parse_area("-1").is_err());
     }
 
     #[test]

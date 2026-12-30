@@ -232,7 +232,7 @@ impl WorldRegistry for FakeWorld {
         r: Request<RegisterCoreRequest>,
     ) -> Result<Response<RegisterCoreReply>, Status> {
         self.0.registrations.lock().unwrap().push(r.into_inner());
-        Ok(Response::new(RegisterCoreReply {}))
+        Ok(Response::new(RegisterCoreReply::default()))
     }
     async fn heartbeat(
         &self,
@@ -241,7 +241,22 @@ impl WorldRegistry for FakeWorld {
         self.0.heartbeats.fetch_add(1, Ordering::SeqCst);
         Ok(Response::new(HeartbeatReply {
             known: !self.0.forget.swap(false, Ordering::SeqCst),
+            peers: Vec::new(),
         }))
+    }
+    async fn get_clock(
+        &self,
+        _: Request<GetClockRequest>,
+    ) -> Result<Response<GetClockReply>, Status> {
+        Ok(Response::new(GetClockReply {
+            tick_zero_unix_ms: 1_700_000_000_000,
+        }))
+    }
+    async fn hand_over_character(
+        &self,
+        _: Request<HandOverCharacterRequest>,
+    ) -> Result<Response<HandOverCharacterReply>, Status> {
+        Err(Status::unimplemented("this world knows no areas"))
     }
     async fn release_character(
         &self,
@@ -478,6 +493,7 @@ impl TestCore {
         let config = Config {
             core_id: core_id.into(),
             maps: maps.iter().map(|m| m.to_string()).collect(),
+            area: None,
             advertise_url: format!("http://{address}"),
             world_url,
             social_url: social_url.into(),
@@ -616,6 +632,7 @@ impl Gateway {
             character_id: character.to_string(),
             owner_epoch: epoch,
             session_id: session.into(),
+            handed_over: false,
         };
         self.send(Msg::Attach(attach)).await;
     }
@@ -691,6 +708,7 @@ impl Gateway {
                 Event::Dropped(d.session_id, d.character_id.parse().unwrap(), reason)
             }
             core_to_gateway::Msg::Transferred(t) => Event::Transferred(t),
+            core_to_gateway::Msg::HandedOver(h) => panic!("nobody asked for {h:?}"),
         })
     }
 
