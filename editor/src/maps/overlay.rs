@@ -183,6 +183,8 @@ pub struct Icon {
 pub const ICON: f32 = 11.0;
 /// Outlines are this high above the ground, so that grass does not hide where they are.
 const ABOVE: f32 = 0.06;
+/// Below this many points a metre monsters are only dots.
+const CROWDED: f32 = 1.6;
 /// Beyond this many points a metre names are shown.
 const NAMED: f32 = 7.0;
 
@@ -273,7 +275,7 @@ impl View<'_> {
         }
         let mut icons = Vec::new();
         let lens = lines.lens();
-        let mut icon = |item: Item, at: Vec3| {
+        let icon = |icons: &mut Vec<Icon>, item: Item, at: Vec3| {
             if let Some(mut at) = lens.on_window(at) {
                 // Two at the same place stand over each other.
                 let covers = |icons: &[Icon], at: Vec2| {
@@ -282,7 +284,7 @@ impl View<'_> {
                         .any(|one: &Icon| one.at.distance(at) < ICON * 1.6)
                 };
                 for _ in 0..4 {
-                    if covers(&icons, at) {
+                    if covers(icons, at) {
                         at.y -= ICON * 2.2;
                     }
                 }
@@ -299,9 +301,25 @@ impl View<'_> {
                 let Some(entry) = self.map.entry(at) else {
                     continue;
                 };
+                // A large map has hundreds of them.
+                if let (Entry::Spawner(spawner), false) = (&entry, chosen) {
+                    let place = self.on(spawner.at, 0.5);
+                    let extent = spawner.radius * lens.scale_at(place);
+                    let Some(at) = lens.on_window(place) else {
+                        continue;
+                    };
+                    let room = Vec2::splat(extent + 60.0);
+                    if at.cmplt(-room).any() || at.cmpgt(lens.window + room).any() {
+                        continue;
+                    }
+                    if lens.scale_at(place) < CROWDED {
+                        icons.push(Icon { item, at });
+                        continue;
+                    }
+                }
                 self.entry(lines, sort, &entry, chosen);
                 if let Some(place) = place_of(self.stage, &entry) {
-                    icon(item, self.on(place, 0.5));
+                    icon(&mut icons, item, self.on(place, 0.5));
                 }
             }
         }
@@ -310,7 +328,7 @@ impl View<'_> {
             let (at, radius) = (self.map.spawn.at, self.map.spawn.radius);
             let color = if spawn { CHOSEN } else { Color32::WHITE };
             lines.path(&self.along(&shapes::circle(at, radius)), 2.0, color);
-            icon(Item::Spawn, self.on(at, 0.5));
+            icon(&mut icons, Item::Spawn, self.on(at, 0.5));
         }
         for item in self.chosen {
             if let Item::Of(At::Thing(n)) = item {
@@ -645,6 +663,9 @@ impl View<'_> {
 
     /// The box around a chosen instance: only its corners, so that it stays visible itself.
     fn thing(&self, lines: &mut Lines, n: u32) {
+        if self.stage.placed(n).is_empty() {
+            return;
+        }
         let mut edges = |place: engine::Mat4, low: Vec3, high: Vec3| {
             let at: Vec<Vec3> = corners(low, high)
                 .map(|at| place.transform_point3(at))
@@ -659,17 +680,15 @@ impl View<'_> {
                 lines.line(to, to.lerp(from, 0.24), 2.2, CHOSEN);
             }
         };
-        match self.stage.scenery() {
-            Some(scenery) => {
-                for (place, low, high) in scenery.things().boxes(n) {
-                    edges(place, low, high);
-                }
+        let boxes = self.stage.scenery().map(|scenery| scenery.boxes(n));
+        let boxes = boxes.unwrap_or_default();
+        if boxes.is_empty() {
+            if let Some((low, high)) = self.stage.bounds(n) {
+                edges(engine::Mat4::IDENTITY, low, high);
             }
-            None => {
-                if let Some((low, high)) = self.stage.bounds(n) {
-                    edges(engine::Mat4::IDENTITY, low, high);
-                }
-            }
+        }
+        for (place, low, high) in boxes {
+            edges(place, low, high);
         }
     }
 
@@ -700,9 +719,15 @@ impl View<'_> {
                     entry.and_then(|entry| place_of(self.stage, &entry))
                 }
             };
-            let near = place.is_some_and(|at| lines.lens().scale_at(self.on(at, 0.0)) > NAMED);
-            // From far away the many spots would cover the map.
-            if near || chosen || over || sort != Some(Sort::Spot) {
+            let scale = place.map_or(0.0, |at| lines.lens().scale_at(self.on(at, 0.0)));
+            let near = scale > NAMED;
+            // From far away the many spots and monsters would cover the map.
+            let is_dot = match sort {
+                Some(Sort::Spot) => !near,
+                Some(Sort::Spawner) => scale < CROWDED,
+                _ => false,
+            };
+            if chosen || over || !is_dot {
                 sign(painter, icon.at, sort, color, over);
             } else {
                 let line = Stroke::new(1.0, Color32::from_black_alpha(160));

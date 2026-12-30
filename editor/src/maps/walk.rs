@@ -5,6 +5,7 @@
 //! The view for editing, what is chosen and the tools are left alone meanwhile, so that
 //! all is as before when it ends.
 
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -78,7 +79,16 @@ struct Ground {
     owners: Vec<Owner>,
 }
 
-impl Ground {
+/// What [`Ground`] is worked out from, which takes a moment.
+struct Plan {
+    middle: Option<Place>,
+    map: Arc<MapFile>,
+    pictures: Pictures,
+    def: MapDef,
+    owners: Vec<Owner>,
+}
+
+impl Plan {
     /// `at`: where the character is.
     fn of(doc: &Doc, stage: &Stage, at: Place) -> Self {
         let whole = &stage.def;
@@ -103,18 +113,29 @@ impl Ground {
             obstacle: hard.iter().map(|b| b.obstacle.clone()).collect(),
             ..whole.clone()
         });
-        let def = part.as_ref().unwrap_or(whole);
-        let collision = CollisionWorld::new(def);
         Self {
             middle,
             map: doc.map.clone(),
             pictures: doc.ground.clone(),
-            raised: raised(&def.obstacle, &collision),
-            collision,
+            def: part.unwrap_or_else(|| whole.clone()),
             owners: hard.iter().map(|b| owner(&doc.map, b)).collect(),
         }
     }
 
+    fn ground(self) -> Ground {
+        let collision = CollisionWorld::new(&self.def);
+        Ground {
+            middle: self.middle,
+            map: self.map,
+            pictures: self.pictures,
+            raised: raised(&self.def.obstacle, &collision),
+            collision,
+            owners: self.owners,
+        }
+    }
+}
+
+impl Ground {
     fn is_around(&self, at: Vec3) -> bool {
         self.middle
             .is_none_or(|middle| (at.x - middle[0]).hypot(at.z - middle[1]) < ONWARDS)
@@ -137,6 +158,8 @@ fn owner(map: &MapFile, blocker: &Blocker) -> Owner {
 
 pub(super) struct Walk {
     ground: Ground,
+    /// A thread works out the next one.
+    next: Option<Receiver<Ground>>,
     /// Components were changed outside of the editor: the ground may be another one.
     pub stale: bool,
     steps: Steps,
@@ -287,7 +310,7 @@ impl Maps {
         let Some((doc, stage)) = self.doc().zip(self.stage()) else {
             return;
         };
-        let ground = Ground::of(doc, stage, at);
+        let ground = Plan::of(doc, stage, at).ground();
         let there = ground.collision.ground_at(at);
         let Some(place) = ground.collision.nearest_free(there, radius) else {
             self.note = "There is no room to stand on this map.".to_owned();
@@ -303,6 +326,7 @@ impl Maps {
         self.pointer = None;
         self.walk = Some(Box::new(Walk {
             ground,
+            next: None,
             stale: false,
             steps: Steps::new(place, yaw, speed, radius),
             clock: FixedTimestep::new(f64::from(TICK_HZ), MOST_STEPS),
@@ -333,6 +357,17 @@ impl Maps {
     /// What the character stands on is that of the map now, also after its file was read
     /// again.
     fn follow_ground(&mut self) {
+        if let Some(walk) = &mut self.walk {
+            match walk.next.as_ref().map(Receiver::try_recv) {
+                Some(Ok(ground)) => {
+                    walk.ground = ground;
+                    walk.next = None;
+                }
+                Some(Err(TryRecvError::Empty)) => return,
+                Some(Err(TryRecvError::Disconnected)) => walk.next = None,
+                None => {}
+            }
+        }
         let Some((doc, stage)) = self.doc().zip(self.stage()) else {
             return;
         };
@@ -347,10 +382,17 @@ impl Maps {
             return;
         }
         let at = walk.position();
-        let ground = Ground::of(doc, stage, [at.x, at.z]);
+        let plan = Plan::of(doc, stage, [at.x, at.z]);
         if let Some(walk) = &mut self.walk {
-            walk.ground = ground;
             walk.stale = false;
+            if plan.middle.is_none() {
+                walk.ground = plan.ground();
+                return;
+            }
+            let (give, take) = channel();
+            // Nobody waits for it any more if the walk is over.
+            std::thread::spawn(move || drop(give.send(plan.ground())));
+            walk.next = Some(take);
         }
     }
 

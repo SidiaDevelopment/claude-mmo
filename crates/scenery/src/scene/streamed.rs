@@ -105,7 +105,7 @@ const HEMS: [f32; 3] = [0.2, 0.4, 1.5];
 const KEPT: f32 = 24.0;
 const KEPT_FINE: f32 = 12.0;
 /// The ground goes on so far beyond the border of the map: farther than one sees.
-const BEYOND: f32 = 480.0;
+pub(crate) const BEYOND: f32 = 480.0;
 /// However far the eye of an editor sees, no piece is farther away.
 const FARTHEST: f32 = 440.0;
 /// Things up to this far around are drawn whether the camera sees them or not: they throw
@@ -126,11 +126,11 @@ const LET_GO: usize = 6;
 /// Which piece: how many come before it along x and z.
 pub type At = (i32, i32);
 
-fn corner_of((x, z): At) -> Vec2 {
+pub(crate) fn corner_of((x, z): At) -> Vec2 {
     Vec2::new(x as f32, z as f32) * SIDE
 }
 
-fn piece_at(at: Vec2) -> At {
+pub(crate) fn piece_at(at: Vec2) -> At {
     let at = (at / SIDE).floor();
     (at.x as i32, at.y as i32)
 }
@@ -142,7 +142,7 @@ fn distance(at: At, from: Vec2) -> f32 {
 }
 
 /// The pieces that touch a rectangle.
-fn between(low: Vec2, high: Vec2) -> impl Iterator<Item = At> {
+pub(crate) fn between(low: Vec2, high: Vec2) -> impl Iterator<Item = At> {
     let (first, last) = (piece_at(low), piece_at(high));
     (first.0..=last.0).flat_map(move |x| (first.1..=last.1).map(move |z| (x, z)))
 }
@@ -253,6 +253,29 @@ impl Source {
         }
     }
 
+    /// The same for another state of the map. Also returns where other things stand.
+    fn followed_by(&self, change: &Change) -> (Self, Vec<At>) {
+        // What the shore drew before it goes on drawing.
+        let drawn: HashSet<u32> = self
+            .things
+            .values()
+            .flatten()
+            .filter_map(|i| Some(self.whole.things.get(*i as usize)?.n))
+            .collect();
+        let known: HashSet<u32> = self.whole.things.iter().map(|thing| thing.n).collect();
+        let at_shore = |thing: &Placed| known.contains(&thing.n) && !drawn.contains(&thing.n);
+        let new = Self::new(&change.map, change.layout.clone(), &at_shore, Some(self));
+        let all: HashSet<At> = self
+            .digests
+            .keys()
+            .chain(new.digests.keys())
+            .copied()
+            .collect();
+        let differs = |at: &At| self.digests.get(at) != new.digests.get(at);
+        let differ = all.into_iter().filter(differs).collect();
+        (new, differ)
+    }
+
     /// The map as if there were nothing in the way anywhere else than here.
     fn here(&self, at: At) -> MapDef {
         let mut map = self.bare.clone();
@@ -346,8 +369,12 @@ enum Order {
         lanterns: Vec<Lantern>,
         at_sea: Option<Arc<AtSea>>,
     },
+    /// The map is another one now: sort it.
+    Sort(Box<Change>),
     /// Nobody needs it any more.
     Bin(#[expect(dead_code)] Vec<Piece>),
+    /// Neither this state of the map.
+    Old(#[expect(dead_code)] Arc<Source>),
 }
 
 enum Done {
@@ -355,6 +382,15 @@ enum Done {
     Things(At, Box<Standing>),
     Green(At, Green),
     Light(Box<Lit>),
+    Sorted(Box<Change>, Arc<Source>, Vec<At>),
+}
+
+/// Another state of the map, and what is known of where it differs.
+struct Change {
+    map: MapDef,
+    layout: Arc<Layout>,
+    ground: Vec<(Vec2, Vec2)>,
+    grass: Vec<(Vec2, Vec2)>,
 }
 
 /// The threads that build.
@@ -492,7 +528,11 @@ fn carry_out(
             };
             ("light", Done::Light(Box::new(lit)))
         }
-        Order::Bin(_) => return None,
+        Order::Sort(change) => {
+            let (sorted, differ) = source.followed_by(&change);
+            ("order", Done::Sorted(change, Arc::new(sorted), differ))
+        }
+        Order::Bin(_) | Order::Old(_) => return None,
     })
 }
 
@@ -693,6 +733,16 @@ pub(super) struct Now {
     stands_new: bool,
     /// The light or what rises is another one than in the picture before.
     changed: bool,
+    /// The map was changed, and nobody was asked for the pieces since.
+    unasked: bool,
+    /// The last state of the map, as long as nobody sorts it.
+    change: Option<Box<Change>>,
+    /// Somebody sorts the one before.
+    sorting: bool,
+    /// What was changed since the last [`Scenery::settled`].
+    touched: Vec<(Vec2, Vec2)>,
+    /// Nothing is changed any more for now, but that has not been acted on.
+    settles: bool,
     /// Where the eye was, and which way it goes: metres in a second.
     eye: Option<Vec2>,
     heading: Vec2,
@@ -708,8 +758,6 @@ pub(super) struct Streamed {
     models: AllModels,
     /// Of the sails.
     angle: Cell<f32>,
-    /// What was changed since the last [`Scenery::settled`].
-    touched: Vec<(Vec2, Vec2)>,
 }
 
 /// How a picture is to be drawn.
@@ -718,6 +766,8 @@ pub(super) struct View<'a> {
     /// Metres.
     pub horizon: f32,
     pub options: &'a GrassOptions,
+    /// Nothing of the pieces is drawn, so none are asked for.
+    pub afar: bool,
     /// Everything has to be there, however long that takes.
     pub patient: bool,
 }
@@ -766,6 +816,11 @@ impl Streamed {
                 rising: Vec::new(),
                 stands_new: false,
                 changed: false,
+                unasked: false,
+                change: None,
+                sorting: false,
+                touched: Vec::new(),
+                settles: false,
                 eye: None,
                 heading: Vec2::ZERO,
                 crew,
@@ -775,7 +830,6 @@ impl Streamed {
             at_sea: at_sea.map(Arc::new),
             models,
             angle: Cell::new(0.35),
-            touched: Vec::new(),
         })
     }
 
@@ -807,9 +861,31 @@ impl Streamed {
         self.now.borrow().is_there(at)
     }
 
+    /// Whether pieces of ground or things are being built because the map was changed.
+    pub fn is_catching_up(&self) -> bool {
+        let now = self.now.borrow();
+        let is_changed = |(at, layer): &(At, Layer)| {
+            let piece = now.pieces.get(at);
+            *layer != Layer::Green && piece.is_some_and(|piece| piece.stale.contains(layer))
+        };
+        now.unasked || now.is_changing() || now.waiting.keys().any(is_changed)
+    }
+
+    pub fn is_laid(&self, at: Vec2) -> bool {
+        let now = self.now.borrow();
+        let piece = now.pieces.get(&piece_at(at));
+        piece.is_some_and(|piece| piece.ground.is_some())
+    }
+
+    pub fn is_built(&self, at: Vec2) -> bool {
+        let now = self.now.borrow();
+        let piece = now.pieces.get(&piece_at(at));
+        piece.is_some_and(|piece| piece.things.is_some())
+    }
+
     pub fn missing(&self) -> usize {
         let now = self.now.borrow();
-        now.waiting.len() + usize::from(now.lighting.is_some())
+        now.waiting.len() + usize::from(now.lighting.is_some()) + usize::from(now.is_changing())
     }
 
     /// What there is now: the light, and what rises from the pieces.
@@ -847,15 +923,22 @@ impl Streamed {
             };
             now.take(done);
         }
+        now.go_on();
+        if view.afar {
+            return std::mem::take(&mut now.changed);
+        }
         now.let_go(at, reach);
         now.order(eye, reach);
         now.light(eye, self.at_sea.as_ref());
-        while view.patient && !(now.waiting.is_empty() && now.lighting.is_none()) {
+        while view.patient
+            && !(now.waiting.is_empty() && now.lighting.is_none() && !now.is_changing())
+        {
             let Ok(done) = now.crew.done.recv_timeout(Duration::from_secs(20)) else {
                 tracing::error!("nobody builds the world");
                 break;
             };
             now.take(done);
+            now.go_on();
             now.order(eye, reach);
             now.light(eye, self.at_sea.as_ref());
         }
@@ -968,40 +1051,18 @@ impl Streamed {
     pub fn set_ground(&mut self, map: &MapDef, layout: &Arc<Layout>, touched: &Touched) {
         let areas: Vec<_> = touched.heights.into_iter().chain(touched.cover).collect();
         self.cobbles.relaid(layout.clone(), &areas);
-        let now = self.now.get_mut();
-        now.change(map, layout.clone());
-        for (low, high) in &areas {
-            // Edges wander, light falls over a slope, and a block goes by those beside it.
-            const MORE: f32 = BLOCK + 1.5;
-            let grounds = between(*low - MORE, *high + MORE);
-            grounds.for_each(|at| now.stale(at, Layer::Ground));
-        }
-        for (low, high) in &touched.grass {
-            between(*low, *high).for_each(|at| now.stale(at, Layer::Green));
-        }
-        self.touched.extend(areas);
+        self.now
+            .get_mut()
+            .change(map, layout, &areas, &touched.grass);
     }
 
     pub fn set_things(&mut self, map: &MapDef, layout: &Arc<Layout>) {
-        let now = self.now.get_mut();
-        for at in now.change(map, layout.clone()) {
-            now.stale(at, Layer::Things);
-            self.touched
-                .push((corner_of(at) + 1.0, corner_of(at) + SIDE - 1.0));
-        }
+        self.now.get_mut().change(map, layout, &[], &[]);
     }
 
     /// Nothing is changed any more for now: what follows from the changes may be made.
     pub fn settle(&mut self) {
-        let now = self.now.get_mut();
-        for (low, high) in std::mem::take(&mut self.touched) {
-            for at in between(low, high) {
-                now.stale(at, Layer::Green);
-                // Things stand on the ground, and trees beyond the border do as well.
-                now.stale(at, Layer::Things);
-            }
-        }
-        now.relight = true;
+        self.now.get_mut().settles = true;
     }
 }
 
@@ -1070,6 +1131,7 @@ impl Now {
     fn order(&mut self, eye: Vec3, reach: Reach) {
         // Some more than there are threads, so that none waits for the next frame.
         let most = self.crew.threads.len() + 4;
+        self.unasked &= self.waiting.len() >= most;
         if self.waiting.len() >= most {
             return;
         }
@@ -1161,6 +1223,14 @@ impl Now {
                 self.lighting = None;
                 self.changed = true;
                 tracing::debug!("new light");
+                return;
+            }
+            Done::Sorted(change, source, differ) => {
+                self.sorting = false;
+                self.unasked = true;
+                let old = std::mem::replace(&mut self.source, source);
+                self.crew.ask(&self.source, Order::Old(old));
+                self.is_other(&change, differ);
                 return;
             }
         };
@@ -1287,29 +1357,68 @@ impl Now {
         self.crew.ask(&self.source, order);
     }
 
-    /// Another map takes the place of the one before. Returns where other things stand.
-    fn change(&mut self, map: &MapDef, layout: Arc<Layout>) -> Vec<At> {
-        let before = self.source.clone();
-        // What the shore drew before it goes on drawing.
-        let drawn: HashSet<u32> = before
-            .things
-            .values()
-            .flatten()
-            .filter_map(|i| Some(before.whole.things.get(*i as usize)?.n))
-            .collect();
-        let known: HashSet<u32> = before.whole.things.iter().map(|thing| thing.n).collect();
-        let at_shore = |thing: &Placed| known.contains(&thing.n) && !drawn.contains(&thing.n);
-        let source = Source::new(map, layout, &at_shore, Some(&before));
-        let all: HashSet<At> = before
-            .digests
-            .keys()
-            .chain(source.digests.keys())
-            .copied()
-            .collect();
-        let differs = |at: &At| before.digests.get(at) != source.digests.get(at);
-        let differ = all.into_iter().filter(differs).collect();
-        self.source = Arc::new(source);
-        differ
+    /// Another state of the map takes the place of the one before, as soon as it is sorted.
+    fn change(
+        &mut self,
+        map: &MapDef,
+        layout: &Arc<Layout>,
+        ground: &[(Vec2, Vec2)],
+        grass: &[(Vec2, Vec2)],
+    ) {
+        // What was not begun yet is not worth beginning.
+        let before = self.change.take();
+        let (mut all, mut grown) = before.map_or_else(Default::default, |c| (c.ground, c.grass));
+        all.extend(ground);
+        grown.extend(grass);
+        self.change = Some(Box::new(Change {
+            map: map.clone(),
+            layout: layout.clone(),
+            ground: all,
+            grass: grown,
+        }));
+    }
+
+    fn is_changing(&self) -> bool {
+        self.sorting || self.change.is_some() || self.settles
+    }
+
+    /// With changes of the map, one after the other.
+    fn go_on(&mut self) {
+        if self.sorting {
+            return;
+        }
+        if let Some(change) = self.change.take() {
+            self.sorting = true;
+            self.crew.ask(&self.source, Order::Sort(change));
+        } else if std::mem::take(&mut self.settles) {
+            for (low, high) in std::mem::take(&mut self.touched) {
+                for at in between(low, high) {
+                    self.stale(at, Layer::Green);
+                    // Things stand on the ground, and trees beyond the border do as well.
+                    self.stale(at, Layer::Things);
+                }
+            }
+            self.relight = true;
+        }
+    }
+
+    /// `differ`: where other things stand.
+    fn is_other(&mut self, change: &Change, differ: Vec<At>) {
+        for (low, high) in &change.ground {
+            // Edges wander, light falls over a slope, and a block goes by those beside it.
+            const MORE: f32 = BLOCK + 1.5;
+            let grounds = between(*low - MORE, *high + MORE);
+            grounds.for_each(|at| self.stale(at, Layer::Ground));
+        }
+        for (low, high) in &change.grass {
+            between(*low, *high).for_each(|at| self.stale(at, Layer::Green));
+        }
+        self.touched.extend(&change.ground);
+        for at in differ {
+            self.stale(at, Layer::Things);
+            let corner = corner_of(at);
+            self.touched.push((corner + 1.0, corner + SIDE - 1.0));
+        }
     }
 
     fn stale(&mut self, at: At, layer: Layer) {

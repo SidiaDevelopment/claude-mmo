@@ -1161,6 +1161,8 @@ impl Maps {
             Some(stage) => {
                 if let Some(mode) = self.brushes.mode {
                     stage.expect_brush(mode == Mode::Shape);
+                } else if resting {
+                    stage.expect_no_brush();
                 }
                 stage.follow(&self.store, doc, self.ghost.as_ref(), resting);
             }
@@ -1839,7 +1841,9 @@ impl Maps {
             .get_or_insert_with(|| Workshop::new(Files::new(assets)));
         if let Some(stage) = self.stages.get_mut(&self.open) {
             stage.pass(self.script.is_none().then(|| ctx.frame_dt()));
-            stage.show(ctx, workshop, resting);
+            let eye = self.lens.camera.position;
+            let afar = View::is_afar(eye.y - stage.height(eye.x, eye.z));
+            stage.show(ctx, workshop, resting, afar);
             if stage.is_building() {
                 return;
             }
@@ -1895,10 +1899,12 @@ impl Maps {
             Some(walk) => Eyes {
                 subject: Some(walk.drawn()),
                 reach: 1.0,
+                afar: false,
             },
             None => Eyes {
                 subject: None,
                 reach: View::reach(above),
+                afar: stage.afar().is_some() && View::is_afar(above),
             },
         };
         // Pictures of scripts are the same each time.
@@ -1922,6 +1928,9 @@ impl Maps {
         };
         let time = stage.sea();
         timed("scene", || scenery.draw_for(ctx, eyes, grass, time));
+        if let Some(afar) = stage.afar() {
+            afar.draw(ctx, (!eyes.afar).then_some(scenery));
+        }
         if let (Some(walk), Some(player)) = (&mut self.walk, &self.player) {
             walk.draw(ctx, scenery.land(), player);
         }

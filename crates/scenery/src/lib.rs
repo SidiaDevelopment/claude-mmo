@@ -6,6 +6,7 @@
 //! [`MapDef`](gamedata::MapDef) and drawn with [`grass::GrassOptions`].
 
 mod adrift;
+pub mod afar;
 pub mod atmosphere;
 mod beyond;
 pub mod chart;

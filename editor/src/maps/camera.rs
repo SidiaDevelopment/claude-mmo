@@ -149,6 +149,12 @@ impl View {
         (height / 16.0).clamp(1.0, 24.0)
     }
 
+    /// Whether the eye is so high that of a large map nothing is built any more: what is
+    /// built reaches 440 m.
+    pub fn is_afar(height: f32) -> bool {
+        height > 450.0
+    }
+
     /// What is looked at is in the middle of the free part of the window.
     pub fn camera(&self, room: &Room) -> Camera {
         let usual = Camera::default();

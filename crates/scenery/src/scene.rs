@@ -155,6 +155,9 @@ pub struct Eyes {
     /// 1: one sees as far as on foot. For an eye that is far away, small things and the end
     /// of the fog are so many times farther out.
     pub reach: f32,
+    /// So high above a map that is built in pieces that nothing of them is to be seen:
+    /// [`Afar`](crate::afar::Afar) is drawn instead.
+    pub afar: bool,
 }
 
 /// Where the ground of a map was changed: the corners of areas on it.
@@ -663,6 +666,22 @@ impl Scenery {
         self.streamed.as_ref().map_or(0, Streamed::missing)
     }
 
+    /// Whether pieces are still being built because the map was changed. Whoever changes it
+    /// again and again waits for that: the map before is held until then.
+    pub fn is_catching_up(&self) -> bool {
+        self.streamed.as_ref().is_some_and(Streamed::is_catching_up)
+    }
+
+    /// Whether there is ground at a place, however coarse.
+    pub fn is_laid(&self, at: Vec2) -> bool {
+        self.streamed.as_ref().is_none_or(|s| s.is_laid(at))
+    }
+
+    /// Whether what stands at a place is built.
+    pub fn is_built(&self, at: Vec2) -> bool {
+        self.streamed.as_ref().is_none_or(|s| s.is_built(at))
+    }
+
     /// Calls `ask` with the things of the whole map, or of every piece that there is.
     fn each_things(&self, mut ask: impl FnMut(&ThingScene)) {
         ask(&self.things);
@@ -768,6 +787,7 @@ impl Scenery {
         let eyes = Eyes {
             subject: Some(subject),
             reach: 1.0,
+            afar: false,
         };
         self.draw_for(ctx, eyes, grass, time);
     }
@@ -794,6 +814,7 @@ impl Scenery {
                 eye: ctx.camera().position,
                 horizon,
                 options: &grass,
+                afar: eyes.afar,
                 patient: shared.patient.load(Ordering::Relaxed),
             };
             if timed("pieces", || streamed.follow(ctx, &view)) {
@@ -892,7 +913,9 @@ impl Scenery {
             },
         };
         if let Some(streamed) = &self.streamed {
-            streamed.draw(ctx, &now, &grass);
+            if !eyes.afar {
+                streamed.draw(ctx, &now, &grass);
+            }
             return;
         }
         self.things.draw(ctx, &now);

@@ -885,6 +885,7 @@ changes something. `@FILE` instead of the steps reads them from a file.
 | `hour 18.5` | the hour of the day |
 | `choose KIND NUMBER`, `choose spawn`, `also KIND NUMBER`, `group NUMBER` | kinds: `instance`, `area`, `object`, `spot`, `person`, `wall`, `monsters`, `portal`, `npc`, `water`, `bridge` |
 | `tool move`, `turn` or `size` | the handles |
+| `fly X,Z FRAMES` | moves the view by so many metres, and says how long the pictures took |
 | `show NAME`, `hide NAME` | an overlay, or `everything` |
 | `ghost COMPONENT X,Z`, `place COMPONENT X,Z` | holds one there; puts it there |
 | `move X,Z`, `delete`, `save` | what is chosen; the map |

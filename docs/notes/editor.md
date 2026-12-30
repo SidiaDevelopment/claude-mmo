@@ -91,7 +91,34 @@ painting took 130 ms and one of shaping 270 ms, without the scene.
 copied when they are written to, so a snapshot costs nothing and a change is found by
 pointers. Undo keeps only the things that differ. `Stage` still needs the ground as whole
 pictures for the scenery: `Sheets` makes the copies on a thread when a brush is taken in
-hand and then only writes the touched rectangle. That costs about 300 MB.
+hand and then only writes the touched rectangle. A copy is about 100 MB: up to seven with a
+brush in hand, one spare otherwise (grass gives way to a thing that is placed, so that
+writes into the ground as well).
+
+### The scenery of a large map in the editor
+
+* `Scenery::set_ground` and `set_things` only note the new state of the map. A thread of the
+  crew sorts it (about 10 ms for 1536 m) and says which pieces differ; only the newest state
+  counts. So nothing is visible at once, and `is_catching_up` says whether that goes on:
+  `Stage::show` gives no further state meanwhile, or a brush would never see its result.
+* Orders on their way hold the map. A flat copy of the ground that somebody holds cannot be
+  written into, which shows as `sheets 35` in the slow frames: then `Sheets` had no spare one.
+* Freeing an old state of the map takes milliseconds: give it to a thread.
+* Pieces are built up to 440 m from the camera. What asks the scenery for things (`first_on`,
+  `boxes`, `balls`) gets nothing beyond that; `Stage` then goes by the boxes of components.
+* Higher than 450 m (`View::is_afar`) `scenery::afar` is drawn instead: the ground every
+  2.5 m with colours as on the minimap. It has no textures on purpose, for each texture made
+  in memory is written to the import cache.
+* The hierarchy has 21 000 rows: words (names, numbers as text) only for rows that are open or
+  searched. Making them all took 55 ms after each change.
+
+### "never checked", or saving a map takes long
+
+**Cause:** finding the ways of people asks millions of places whether they are in water, and
+the rivers of `world` have hundreds of legs: 12 s, of which 0.6 s were for the ways.
+**Fix:** `People::is_in_water` first looks at the box around a leg: 2.5 s, and the town 0.8
+instead of 1.25 s. All maps with an instance of a changed component are searched, so another
+large map with the town makes that longer again.
 
 ### A measurement of the editor contradicts the last one
 
@@ -176,7 +203,8 @@ stops. With it:
 * `--map KEY --map-script "STEP; STEP"` — a map; the steps are in the README.
   `measure 200` and `drag 200` print how long frames take. Add `--data FOLDER`
   with a copy of `data` if a step changes something. `walk 2,-7.5 0 22 7; hold w;
-  wait 45` is a picture from the ground, always the same one
+  wait 45` is a picture from the ground, always the same one. `fly 900,-900 600` flies over
+  a large map and says how long the pictures took
 * `--stage question|new-panel|shortcuts|add-behaviour|search=TEXT` — a
   dialog, a menu or a search that is open
 
