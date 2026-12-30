@@ -181,6 +181,8 @@ impl FakeServer {
                 self.reply(ServerMsg::WorldRequestFailed { error });
             }
             ClientMsg::Game(request) if self.in_world => self.request(request),
+            // There are no cores here.
+            ClientMsg::DebugCores(_) => {}
             ClientMsg::Hello { .. } | ClientMsg::Ping { .. } | ClientMsg::Game(_) => {}
         }
     }

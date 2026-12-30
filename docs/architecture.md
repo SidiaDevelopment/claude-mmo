@@ -882,3 +882,21 @@ activities. The types are in `crates/ids` (`ItemId`, `MonsterId`, `NpcId`,
   its own copy of the stories.
 * The editor's workspace "Stories" draws, checks and plays them
   (`editor/src/stories`).
+
+# Area cores (a test)
+
+One map, `world`, is cut into 3 x 3 areas (`gamedata::areas::AreaGrid`), and
+nine core processes run one area each (`CORE_AREA`). Without `CORE_AREA` a core
+runs whole maps as described above.
+
+* **Who gets a character:** world looks at the saved position. A character on a
+  map that no core runs enters `world` at its spawn.
+* **Borders:** every core opens a line to every other one (`BorderLink` in
+  `proto/core.proto`); world tells them the addresses. The simulation never
+  waits for a line.
+* **Crossing:** the old core asks world to move the ownership
+  (`HandOverCharacter`, fenced by the epoch like every write), sends the state
+  over the border and tells the gateway (`HandedOver`), which attaches the
+  session to the new core. The client gets no `EnteredWorld`.
+* **Clock:** all cores count ticks from one moment, kept in `world_clock`.
+* **F6** in the client shows the borders and which core owns whom.

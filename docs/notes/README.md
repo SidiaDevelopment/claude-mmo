@@ -26,6 +26,7 @@ If an entry turns out to be wrong or out of date, correct or delete it.
 | [testing.md](testing.md) | which checks to run, and failures that are not yours |
 | [git-and-worktrees.md](git-and-worktrees.md) | branches, worktrees, merging, several agents at once |
 | [windows-shell.md](windows-shell.md) | Git Bash, PowerShell and Python on this machine |
+| [servers.md](servers.md) | the services: cores, ownership, borders between areas, gateway |
 | [engine.md](engine.md) | the engine and egui |
 | [editor.md](editor.md) | the editor: looking at it without a window, its tests |
 | [maps.md](maps.md) | map files, the generated large map, its tests |

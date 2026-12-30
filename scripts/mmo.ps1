@@ -3,10 +3,12 @@ Backend control. Run from anywhere:  scripts\mmo.ps1 <command>
 
   up              Build and start the whole backend in Docker.
   down            Stop the backend. Data is kept.
-  status          Show the state of every container.
+  status          Show the state of every container, and which area cores of dev-run are up.
   logs [service]  Follow the logs (all services, or one: login, gateway, world, core-1, core-2, social, chat, postgres).
   dev             Development mode: only PostgreSQL in Docker; prints how to run services natively.
-  dev-run         Development mode: start PostgreSQL, apply the schema, run all services natively.
+  dev-run         Development mode: start PostgreSQL, apply the schema, run all services natively:
+                  the map "world" on nine cores, core-a0 to core-a8, one for each area
+                  (ports 50061 to 50069, logs\core-a0.log to logs\core-a8.log).
   backup          Save the database to backups\mmo-<time>.dump.
   restore <file>  Replace the database contents with a backup (asks first).
   reset-db        Delete ALL accounts, characters and items (asks first).
@@ -103,6 +105,34 @@ function Invoke-Client([string]$What, [string]$Program, [string]$Folder, [string
     if ($p.ExitCode -ne 0) { throw "$What failed (exit code $($p.ExitCode))" }
 }
 
+# The cores of dev-run: one for each area of the map "world".
+$AreaCores = 0..8 | ForEach-Object { [pscustomobject]@{ Area = $_; Name = "core-a$_"; Address = "127.0.0.1:$(50061 + $_)" } }
+
+# Asks every area core whether it is healthy. One line, in the order of the areas.
+function Get-AreaCoreStatus {
+    $program = Join-Path $Root "target\release\core.exe"
+    if (-not (Test-Path $program)) { return "Cores: not built yet" }
+    $before = $env:CORE_GRPC_ADDR
+    $up = @(); $down = @()
+    try {
+        foreach ($core in $AreaCores) {
+            # A port that nobody listens on is found out at once, the health check takes seconds.
+            $listening = Get-NetTCPConnection -State Listen -LocalPort ([int]$core.Address.Split(":")[1]) -ErrorAction SilentlyContinue
+            $healthy = $false
+            if ($listening) {
+                $env:CORE_GRPC_ADDR = $core.Address
+                & $program healthcheck
+                $healthy = $LASTEXITCODE -eq 0
+            }
+            if ($healthy) { $up += $core.Name } else { $down += $core.Name }
+        }
+    }
+    finally { $env:CORE_GRPC_ADDR = $before }
+    $line = "Cores: $($up.Count) of $($AreaCores.Count) up"
+    if ($down) { $line += "   DOWN: $($down -join ', ')" }
+    return $line
+}
+
 # What releases are signed and packed with. Outside the repository on purpose.
 $ReleaseKeys = if ($env:MMO_RELEASE_KEYS) { $env:MMO_RELEASE_KEYS } else { Join-Path $HOME ".mmo-release" }
 $ReleaseTarget = Join-Path $Root "target-release"
@@ -138,7 +168,10 @@ switch ($Command) {
         Invoke-Compose ".env" @("down")
         Write-Host "Stopped. All data is kept."
     }
-    "status" { Invoke-Compose ".env" @("ps", "-a") }
+    "status" {
+        Invoke-Compose ".env" @("ps", "-a")
+        Write-Host (Get-AreaCoreStatus)
+    }
     "logs" {
         $logArgs = @("logs", "-f", "--tail", "200")
         if ($Rest) { $logArgs += $Rest }
@@ -169,16 +202,21 @@ switch ($Command) {
         if ($LASTEXITCODE -ne 0) { throw "migration failed" }
         New-Item -ItemType Directory -Force "logs" | Out-Null
         $procs = @()
-        # name, program, extra settings. Two cores host one map each, like in Docker.
+        # name, program, extra settings.
         $plan = @(
             @("login", "login", @{}),
             @("world", "world", @{}),
             @("social", "social", @{}),
-            @("chat", "chat", @{}),
-            @("core-1", "core", @{ CORE_ID = "core-1"; CORE_MAPS = "town"; CORE_GRPC_ADDR = "127.0.0.1:50053"; CORE_ADVERTISE_URL = "http://127.0.0.1:50053" }),
-            @("core-2", "core", @{ CORE_ID = "core-2"; CORE_MAPS = "meadow"; CORE_GRPC_ADDR = "127.0.0.1:50063"; CORE_ADVERTISE_URL = "http://127.0.0.1:50063" }),
-            @("gateway", "gateway", @{})
+            @("chat", "chat", @{})
         )
+        # One map, and a core for each of its areas.
+        foreach ($core in $AreaCores) {
+            $plan += , @($core.Name, "core", @{
+                    CORE_ID = $core.Name; CORE_MAPS = "world"; CORE_AREA = "$($core.Area)"
+                    CORE_GRPC_ADDR = $core.Address; CORE_ADVERTISE_URL = "http://$($core.Address)"
+                })
+        }
+        $plan += , @("gateway", "gateway", @{})
         foreach ($entry in $plan) {
             $name, $exe, $extra = $entry
             # A started process inherits the settings of this shell at that moment.
@@ -186,10 +224,19 @@ switch ($Command) {
             $procs += Start-Process -FilePath "target\release\$exe.exe" -NoNewWindow -PassThru `
                 -RedirectStandardOutput "logs\$name.log" -RedirectStandardError "logs\$name.err.log"
             foreach ($k in $extra.Keys) { Remove-Item "env:$k" }
-            Start-Sleep -Milliseconds 500
+            # The cores do not need each other to start.
+            if ($exe -ne "core") { Start-Sleep -Milliseconds 500 }
         }
         Write-Host "Services are running natively (logs in logs\). Press Ctrl+C to stop them."
-        try { Wait-Process -Id ($procs | ForEach-Object { $_.Id }) }
+        try {
+            # Says which cores are up whenever that changes.
+            $shown = ""
+            while ($procs | Where-Object { -not $_.HasExited }) {
+                $line = Get-AreaCoreStatus
+                if ($line -ne $shown) { Write-Host "$(Get-Date -Format HH:mm:ss)  $line"; $shown = $line }
+                Start-Sleep -Seconds 3
+            }
+        }
         finally { $procs | Where-Object { -not $_.HasExited } | ForEach-Object { Stop-Process -Id $_.Id } }
     }
     "backup" {

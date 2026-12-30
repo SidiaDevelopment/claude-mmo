@@ -237,7 +237,7 @@ impl<'a> Builder<'a> {
                     "fence_rail",
                     "rock_tall",
                     "bench_log",
-                    "wheel_broken",
+                    "wheels_stacked",
                     "lamp_low",
                     "hay_wagon_empty",
                     "sledge_logs",
@@ -574,7 +574,7 @@ impl<'a> Builder<'a> {
         }
         self.try_put("sacks_stack", f, [5.5, 2.0], 0.0, 1.0);
         self.try_put("hand_cart_sacks", f, [6.0, 6.0], 40.0, 1.0);
-        self.try_put("wheel_broken", f, [-6.0, 1.0], 80.0, 1.0);
+        self.try_put("wheelbarrow", f, [-6.0, 1.0], 80.0, 1.0);
     }
 
     /// Forests, clearings, meadows and rocks.

@@ -78,7 +78,18 @@ message GatewayToCore {
     Detach detach = 3;
     ClientGame game = 4;
     ClientMove move = 5;
+    DebugCores debug_cores = 6;
   }
+}
+
+// The client turned the debug view of the cores on or off. The core's link
+// service answers `on` with ServerMsg::CoreInfo by itself; the simulation sends
+// ServerMsg::Owners while it is on. The gateway remembers the wish and repeats
+// it to every core that takes the session over.
+message DebugCores {
+  string character_id = 1;
+  string session_id = 2;
+  bool on = 3;
 }
 
 message LinkHello {
@@ -89,10 +100,23 @@ message LinkHello {
 // The core answers with ToClient(ServerMsg::EnteredWorld) followed by the
 // spawns around the player, or with Dropped if it does not hold the
 // character at that epoch.
+//
+// With handed_over = true the character has come over the border line from the
+// core of another area (see HandedOver) and the client must not notice:
+//  - The core answers with NO EnteredWorld. It goes on with movement updates
+//    and events as if the session had always been here. Input numbers go on.
+//  - The Attach may overtake the character on the border line. A core that does
+//    not have it yet keeps the Attach for up to 2 seconds before it refuses with
+//    Dropped NOT_OWNER.
+//  - If the core has handed the character on in the meantime, it answers with
+//    another HandedOver.
+//  - The gateway takes the first message or movement update for the session as
+//    the sign that the attach worked.
 message Attach {
   string character_id = 1;
   int64 owner_epoch = 2;
   string session_id = 3;
+  bool handed_over = 4;
 }
 
 // The client's connection is gone. The character stays in the world for the
@@ -126,7 +150,27 @@ message CoreToGateway {
     MoveToClient move = 2;
     Dropped dropped = 3;
     Transferred transferred = 4;
+    HandedOver handed_over = 5;
   }
+}
+
+// The character walked over a border inside its map and the core of another
+// area owns it now. Sent by the source once WorldRegistry.HandOverCharacter has
+// answered `moved` and the character is on the border line. The gateway sends
+// Attach { handed_over = true } to core_grpc_addr and all further input there.
+//
+// For half a second the gateway still delivers what this core sends for
+// the session, so movement does not stop until the new core speaks. After
+// HandedOver the old core sends only movement updates (while it still sees the
+// character's surroundings) and no reliable message that the new core will
+// send as well. Input, Game and Detach that still arrive here belong to the new
+// core: the simulation forwards them over the border line.
+message HandedOver {
+  string session_id = 1;
+  string character_id = 2;
+  string core_grpc_addr = 3;
+  int64 owner_epoch = 4;
+  uint32 area = 5;
 }
 
 // The character went through a portal and now lives on another core. The
@@ -174,3 +218,29 @@ enum DropReason {
   // client gets LeftWorld { Requested }.
   DROP_REASON_LOGGED_OUT = 5;
 }
+
+// ---------------------------------------------------------------------------
+// Called by the cores of the other areas of the same map. Every core opens one
+// line to every other core and sends its own frames on it, so a pair of cores
+// has two lines, one for each direction.
+//
+// The answer comes once the hello has been accepted; its stream carries nothing
+// and ends when the line does. A newer line of the same area replaces the older.
+// ---------------------------------------------------------------------------
+service BorderLink {
+  rpc Line(stream BorderFrame) returns (stream BorderEnd);
+}
+
+message BorderFrame {
+  oneof msg {
+    BorderHello hello = 1; // first message on the stream
+    bytes payload = 2;     // packed and unpacked by the simulation
+  }
+}
+message BorderHello {
+  string core_id = 1;
+  string boot_id = 2;
+  uint32 map_id = 3;
+  uint32 from_area = 4;
+}
+message BorderEnd {}

@@ -4,6 +4,7 @@
 
 pub mod actors;
 pub mod backdrop;
+pub mod cores;
 pub mod intro;
 pub mod nameplates;
 pub mod picking;

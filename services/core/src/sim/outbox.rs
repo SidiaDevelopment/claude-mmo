@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use protocol::{GameEvent, MapId, MoveUpdate, ServerMsg};
 use rpc::core::{
-    core_to_gateway::Msg, CoreToGateway, DropReason, Dropped, MoveToClient, ToClient, Transferred,
+    core_to_gateway::Msg, CoreToGateway, DropReason, Dropped, HandedOver, MoveToClient, ToClient,
+    Transferred,
 };
 use tokio::sync::{mpsc, oneshot};
 use tonic::Status;
@@ -108,6 +109,24 @@ impl Session {
 
     pub fn send_dropped(&self, character: Uuid, reason: DropReason) {
         self.link.send_dropped(&self.id, character, reason);
+    }
+
+    /// The core of another area owns the character now; the gateway goes there and the
+    /// client does not notice. After this only movement may still be sent here.
+    pub fn send_handed_over(
+        &self,
+        character: Uuid,
+        core_grpc_addr: String,
+        owner_epoch: i64,
+        area: u8,
+    ) {
+        self.link.send(Msg::HandedOver(HandedOver {
+            session_id: self.id.to_string(),
+            character_id: character.to_string(),
+            core_grpc_addr,
+            owner_epoch,
+            area: area.into(),
+        }));
     }
 
     /// The character is on another core now; the gateway goes there.

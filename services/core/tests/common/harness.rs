@@ -379,6 +379,7 @@ impl Harness {
                     Event::Dropped(d.session_id, d.character_id.parse().unwrap(), reason)
                 }
                 core_to_gateway::Msg::Transferred(t) => Event::Transferred(t),
+                core_to_gateway::Msg::HandedOver(h) => panic!("nobody asked for {h:?}"),
             })
             .collect()
     }

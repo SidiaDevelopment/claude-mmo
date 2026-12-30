@@ -23,9 +23,10 @@ impl Vec3 {
     }
 }
 
-/// Identifies an entity (player, monster or loot drop) inside one map on one
-/// core. Not stable across map changes or core restarts: after `EnteredWorld`
-/// the client forgets all previous entity ids.
+/// Identifies an entity (player, monster or loot drop) inside one map, across
+/// all cores that run areas of it: those use all 32 bits. Not stable across map
+/// changes or core restarts: after `EnteredWorld` the client forgets all
+/// previous entity ids.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct EntityId(pub u32);
 
@@ -56,6 +57,10 @@ pub enum ClientMsg {
     Game(GameRequest),
     /// Answered with `Pong` carrying the same nonce.
     Ping { nonce: u32 },
+    /// Turns the debug view of the cores on or off, for as long as the
+    /// character stays in the world. Answered with `CoreInfo` and `Owners`.
+    /// Only valid while in the world; silently ignored otherwise.
+    DebugCores(bool),
 }
 
 /// Intentions of a player who is in the world. Never results.
@@ -226,6 +231,20 @@ pub enum ServerMsg {
     Pong {
         nonce: u32,
     },
+    /// Only while `ClientMsg::DebugCores` is on: which core runs the player's
+    /// character. Sent when the view is turned on and whenever it changes.
+    CoreInfo {
+        /// The area of the map this core runs; see `gamedata::areas::AreaGrid`. 0 for
+        /// a core that runs whole maps.
+        area: u8,
+        /// Name of the core, for people.
+        core: String,
+    },
+    /// Only while `ClientMsg::DebugCores` is on: the area whose core owns these
+    /// entities. Only what is new or has changed since the last one; the first
+    /// after a `CoreInfo` names everything in view. An entity whose area
+    /// is not that of `CoreInfo` is a copy that came over the border.
+    Owners(Vec<(EntityId, u8)>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

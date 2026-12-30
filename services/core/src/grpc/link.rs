@@ -5,10 +5,12 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use protocol::{GameRequest, MoveInputs, MAX_CLIENT_FRAME, MAX_INPUTS_PER_DATAGRAM};
+use protocol::{GameRequest, MoveInputs, ServerMsg, MAX_CLIENT_FRAME, MAX_INPUTS_PER_DATAGRAM};
 use rpc::core::core_link_server::CoreLink;
 use rpc::core::gateway_to_core::Msg;
-use rpc::core::{core_to_gateway, Attach, CoreToGateway, DropReason, Dropped, GatewayToCore};
+use rpc::core::{
+    core_to_gateway, Attach, CoreToGateway, DropReason, Dropped, GatewayToCore, ToClient,
+};
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status, Streaming};
@@ -19,13 +21,19 @@ use crate::sim::FromLink;
 
 pub struct LinkService {
     sim: mpsc::Sender<FromLink>,
+    info: ServerMsg,
     last_link: AtomicU64,
 }
 
 impl LinkService {
-    pub fn new(sim: mpsc::Sender<FromLink>) -> Self {
+    /// `area` and `core` are what a client with the debug view is told.
+    pub fn new(sim: mpsc::Sender<FromLink>, area: Option<u8>, core: &str) -> Self {
         Self {
             sim,
+            info: ServerMsg::CoreInfo {
+                area: area.unwrap_or(0),
+                core: core.to_owned(),
+            },
             last_link: AtomicU64::new(0),
         }
     }
@@ -41,10 +49,10 @@ impl CoreLink for LinkService {
     ) -> Result<Response<Self::LinkStream>, Status> {
         let link = self.last_link.fetch_add(1, Ordering::Relaxed) + 1;
         let (sender, receiver) = mpsc::channel(LINK_QUEUE);
-        let sim = self.sim.clone();
+        let (sim, info) = (self.sim.clone(), self.info.clone());
         // Answer at once: a gateway may wait for the response before it
         // sends its first message.
-        tokio::spawn(async move { serve(link, request.into_inner(), sender, sim).await });
+        tokio::spawn(async move { serve(link, request.into_inner(), sender, sim, info).await });
         Ok(Response::new(ReceiverStream::new(receiver)))
     }
 }
@@ -54,6 +62,7 @@ async fn serve(
     mut stream: Streaming<GatewayToCore>,
     sender: LinkSender,
     sim: mpsc::Sender<FromLink>,
+    info: ServerMsg,
 ) {
     match stream.message().await {
         Ok(Some(GatewayToCore {
@@ -96,6 +105,12 @@ async fn serve(
                 break;
             }
         };
+        if let Some(Msg::DebugCores(debug)) = &message.msg {
+            // Before the simulation can send the owners.
+            if debug.on {
+                tell(&sender, &debug.session_id, &info);
+            }
+        }
         let Some(command) = message.msg.and_then(|m| translate(link, m, &sender)) else {
             continue;
         };
@@ -112,17 +127,34 @@ fn translate(link: LinkId, message: Msg, sender: &LinkSender) -> Option<FromLink
     match message {
         Msg::Hello(_) => None,
         Msg::Attach(attach) => match Uuid::parse_str(&attach.character_id) {
-            Ok(character) => Some(FromLink::Attach {
-                link,
-                character,
-                epoch: attach.owner_epoch,
-                session: attach.session_id.into(),
-            }),
+            Ok(character) => {
+                let (epoch, session) = (attach.owner_epoch, attach.session_id.into());
+                Some(if attach.handed_over {
+                    FromLink::AttachHandedOver {
+                        link,
+                        character,
+                        epoch,
+                        session,
+                    }
+                } else {
+                    FromLink::Attach {
+                        link,
+                        character,
+                        epoch,
+                        session,
+                    }
+                })
+            }
             Err(_) => {
                 refuse(attach, sender);
                 None
             }
         },
+        Msg::DebugCores(debug) => Some(FromLink::DebugCores {
+            character: Uuid::parse_str(&debug.character_id).ok()?,
+            session: debug.session_id.into(),
+            on: debug.on,
+        }),
         Msg::Detach(detach) => Some(FromLink::Detach {
             character: Uuid::parse_str(&detach.character_id).ok()?,
             session: detach.session_id.into(),
@@ -152,6 +184,17 @@ fn decode<T: serde::de::DeserializeOwned>(payload: &[u8]) -> Option<T> {
         return None;
     }
     protocol::decode(payload).ok()
+}
+
+fn tell(sender: &LinkSender, session: &str, message: &ServerMsg) {
+    if let Ok(payload) = protocol::encode(message) {
+        let _ = sender.try_send(Ok(CoreToGateway {
+            msg: Some(core_to_gateway::Msg::ToClient(ToClient {
+                session_id: session.to_owned(),
+                payload,
+            })),
+        }));
+    }
 }
 
 fn refuse(attach: Attach, sender: &LinkSender) {

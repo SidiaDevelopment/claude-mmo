@@ -491,6 +491,7 @@ fn look_fields(ui: &mut Ui, look: &mut Look) {
         let mut sea = look.coast.is_some();
         if ui.checkbox(&mut sea, "The sea lies in the south").changed() {
             look.coast = sea.then_some(Coast {
+                middle: 0.0,
                 edge: 30.0,
                 way: Way {
                     x: 0.0,
