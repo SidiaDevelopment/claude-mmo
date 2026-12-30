@@ -8,6 +8,7 @@ members = [
     "crates/gamedata",
     "crates/svc-common",
     "crates/rules",
+    "crates/keeping",
     "crates/story",
     "crates/collision",
     "crates/worldclock",
@@ -17,6 +18,7 @@ members = [
     "services/gateway",
     "services/world",
     "services/core",
+    "services/keeper",
     "services/chat",
     "services/social",
     "crates/interface",
@@ -56,6 +58,7 @@ rpc = { path = "crates/rpc" }
 gamedata = { path = "crates/gamedata" }
 svc-common = { path = "crates/svc-common" }
 rules = { path = "crates/rules" }
+keeping = { path = "crates/keeping" }
 story = { path = "crates/story" }
 collision = { path = "crates/collision" }
 worldclock = { path = "crates/worldclock" }

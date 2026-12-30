@@ -1,0 +1,43 @@
+syntax = "proto3";
+package mmo.keeper.v1;
+
+// The keeper of items and gold (docs/architecture.md, section 5). Called by the
+// cores only. Internal, like everything that wants the shared secret.
+service Keeper {
+  // The line of one core. What goes over it in both directions are packed
+  // lists of messages: `ToKeeper` one way and `FromKeeper` the other, both
+  // defined and explained in crates/keeping. They are packed with postcard, like
+  // everything that is made of game types.
+  //
+  // A newer line of the same core replaces the older one.
+  rpc Line(stream CoreFrame) returns (stream KeeperFrame);
+
+  rpc GetStats(GetStatsRequest) returns (KeeperStats);
+}
+
+message CoreFrame {
+  oneof msg {
+    Hello hello = 1; // first message on the stream
+    bytes payload = 2;
+  }
+}
+message Hello {
+  string core_id = 1;
+}
+message KeeperFrame {
+  bytes payload = 1;
+}
+
+message GetStatsRequest {}
+// Counted since the start.
+message KeeperStats {
+  uint64 requests = 1;      // answered for the first time
+  uint64 repeated = 2;      // answered again
+  uint64 refused = 3;
+  uint64 transactions = 4;  // committed, of items and gold
+  uint64 written = 5;       // requests in them
+  uint64 fallbacks = 6;     // transactions that were split up because one failed
+  uint32 characters = 7;    // in memory
+  uint32 trades = 8;
+  uint64 write_micros = 9;  // time spent writing
+}

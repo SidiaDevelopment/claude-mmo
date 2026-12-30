@@ -6,6 +6,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "../../proto/edge.proto",
         "../../proto/chat.proto",
         "../../proto/social.proto",
+        "../../proto/keeper.proto",
     ];
     for p in protos {
         println!("cargo:rerun-if-changed={p}");

@@ -1,0 +1,17 @@
+[package]
+name = "keeping"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gamedata.workspace = true
+protocol.workspace = true
+rules.workspace = true
+story.workspace = true
+serde.workspace = true
+sqlx.workspace = true
+uuid.workspace = true

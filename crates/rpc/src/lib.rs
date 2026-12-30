@@ -35,11 +35,17 @@ mod mmo {
             tonic::include_proto!("mmo.social.v1");
         }
     }
+    pub mod keeper {
+        pub mod v1 {
+            tonic::include_proto!("mmo.keeper.v1");
+        }
+    }
 }
 
 pub use mmo::chat::v1 as chat;
 pub use mmo::core::v1 as core;
 pub use mmo::edge::v1 as edge;
+pub use mmo::keeper::v1 as keeper;
 pub use mmo::login::v1 as login;
 pub use mmo::social::v1 as social;
 pub use mmo::world::v1 as world;

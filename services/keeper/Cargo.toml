@@ -1,0 +1,28 @@
+[package]
+name = "keeper-service"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "keeper"
+path = "src/main.rs"
+
+[dependencies]
+svc-common.workspace = true
+rpc.workspace = true
+protocol.workspace = true
+gamedata.workspace = true
+rules.workspace = true
+keeping.workspace = true
+tokio.workspace = true
+tokio-stream = { version = "0.1", features = ["net"] }
+tonic.workspace = true
+sqlx.workspace = true
+uuid.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+anyhow.workspace = true

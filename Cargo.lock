@@ -2761,6 +2761,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "keeper-service"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gamedata",
+ "keeping",
+ "protocol",
+ "rpc",
+ "rules",
+ "sqlx",
+ "svc-common",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "keeping"
+version = "0.1.0"
+dependencies = [
+ "gamedata",
+ "protocol",
+ "rules",
+ "serde",
+ "sqlx",
+ "story",
+ "uuid",
+]
+
+[[package]]
 name = "khronos-egl"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
