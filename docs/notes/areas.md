@@ -50,3 +50,15 @@ decide whether it travels or ends, and do not just give it a default.
 
 Use `AreaGrid::index_at(spawn)`. Whoever dies respawns at the spawn of the
 map and is handed over if that is elsewhere, however far.
+
+### Real cores instead of the ones in a test
+
+`bots check borders` logs bots in through a real gateway, walks one over a
+border under the eyes of another and lets six fight at camps that lie on both
+sides of one. It needs all services with nine cores (`CORE_AREA` 0 to 8) and a
+map `world`. It gives its bots things, so it refuses the development backend:
+start the services on ports and with a database of your own and say so with
+`--project <name>-test --login-url .. --database-url .. --ca .. --data ..`.
+The bots only notice a pause while somebody reads their messages: `idle` a bot
+before its `longest_silence` is reset, or the time you were busy with another
+one is counted.
