@@ -1,5 +1,7 @@
 //! Interest management: what each client is told about its surroundings.
 
+use serde::{Deserialize, Serialize};
+
 use protocol::{EntityId, EntityKind, EntityMove, EntitySpawn, GameEvent, MoveAck, MoveUpdate};
 
 use super::attributes::{self_stats, Attributes};
@@ -18,7 +20,7 @@ pub const SETTLE_TICKS: u32 = 5;
 const LOSE_SIGHT: f32 = 1.05;
 
 /// Who is told about an event.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub(super) enum Audience {
     /// Everyone who sees one of the two entities, or is one of them.
     Near([EntityId; 2]),
@@ -41,15 +43,23 @@ impl Audience {
     }
 }
 
+#[derive(Debug, Clone)]
 pub(super) struct Broadcast {
-    audience: Audience,
-    event: GameEvent,
+    pub audience: Audience,
+    pub event: GameEvent,
+    /// The area that it happened in, and in which tick. None until others have been told, and
+    /// for what concers only one player.
+    pub origin: Option<(u8, u32)>,
 }
 
 impl MapState {
     /// Sends an event with the next update, after those told before it.
     pub(super) fn tell(&mut self, audience: Audience, event: GameEvent) {
-        self.broadcasts.push(Broadcast { audience, event });
+        self.broadcasts.push(Broadcast {
+            audience,
+            event,
+            origin: None,
+        });
     }
 
     /// Sends every attached player what changed around it, in this order:
@@ -111,7 +121,14 @@ impl MapState {
             }
             gone.extend(known);
 
-            for broadcast in &self.broadcasts {
+            let heard = viewer.heard.as_ref();
+            let missed = self.missed_by(viewer);
+            for broadcast in missed.into_iter().flatten().chain(&self.broadcasts) {
+                // By the core that it came from.
+                let origin = broadcast.origin;
+                if heard.is_some_and(|h| origin.is_some_and(|at| h.knows(at))) {
+                    continue;
+                }
                 let sees = |id: EntityId| {
                     viewer.sees(id) || near.binary_search_by_key(&id, |e| e.id).is_ok()
                 };
@@ -138,6 +155,11 @@ impl MapState {
 
             if let Some(viewer) = self.players.get_mut(viewer_id) {
                 viewer.stats_changed = false;
+                let tick = self.tick;
+                viewer.heard = viewer.heard.take().filter(|heard| !heard.is_over(tick));
+                if let Some(heard) = &mut viewer.heard {
+                    heard.is_new = false;
+                }
                 if appeared || !gone.is_empty() {
                     viewer.hints.view_changed(&gone);
                     viewer.view.clear();
@@ -171,6 +193,8 @@ impl MapState {
             fixture.kind.clone()
         } else if let Some(person) = self.townsfolk.person(entry.id) {
             person.describe()
+        } else if let Some(ghost) = self.ghosts.get(&entry.id) {
+            self.ghost_kind(ghost, viewer)?
         } else {
             let drop = self.drops.get(&entry.id)?;
             EntityKind::Loot {

@@ -1,5 +1,6 @@
 //! Sending to gateways without ever waiting.
 
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -73,16 +74,61 @@ impl Link {
 }
 
 /// A client session attached through a link.
-#[derive(Clone)]
 pub struct Session {
-    pub link: Arc<Link>,
     pub id: Arc<str>,
+    route: Route,
+}
+
+enum Route {
+    Link(Arc<Link>),
+    /// Its gateway is about to come here from another core. What has to reach the client waits.
+    Expected(RefCell<Vec<Msg>>),
 }
 
 impl Session {
+    pub fn new(link: Arc<Link>, id: Arc<str>) -> Self {
+        let route = Route::Link(link);
+        Self { id, route }
+    }
+
+    /// Its character is here before it.
+    pub fn expected(id: &str) -> Self {
+        let route = Route::Expected(RefCell::default());
+        Self {
+            id: id.into(),
+            route,
+        }
+    }
+
+    /// The gateway is here now.
+    pub fn connect(&mut self, link: Arc<Link>) {
+        if let Route::Expected(waiting) = &self.route {
+            for msg in waiting.take() {
+                link.send(msg);
+            }
+        }
+        self.route = Route::Link(link);
+    }
+
+    pub fn is_linked(&self) -> bool {
+        matches!(self.route, Route::Link(_))
+    }
+
+    /// Whether it goes through this link.
+    pub fn is_on(&self, id: LinkId) -> bool {
+        matches!(&self.route, Route::Link(link) if link.id == id)
+    }
+
+    fn pass(&self, msg: Msg) {
+        match &self.route {
+            Route::Link(link) => link.send(msg),
+            Route::Expected(waiting) => waiting.borrow_mut().push(msg),
+        }
+    }
+
     pub fn send(&self, msg: &ServerMsg) {
         match protocol::encode(msg) {
-            Ok(payload) => self.link.send(Msg::ToClient(ToClient {
+            Ok(payload) => self.pass(Msg::ToClient(ToClient {
                 session_id: self.id.to_string(),
                 payload,
             })),
@@ -95,11 +141,13 @@ impl Session {
     }
 
     pub fn send_moves(&self, update: &MoveUpdate) {
-        if self.link.congested() {
+        // Outdated once a gateway that is still on its way were here.
+        let ready = matches!(&self.route, Route::Link(link) if !link.congested());
+        if !ready {
             return;
         }
         match protocol::encode(update) {
-            Ok(payload) => self.link.send(Msg::Move(MoveToClient {
+            Ok(payload) => self.pass(Msg::Move(MoveToClient {
                 session_id: self.id.to_string(),
                 payload,
             })),
@@ -108,7 +156,11 @@ impl Session {
     }
 
     pub fn send_dropped(&self, character: Uuid, reason: DropReason) {
-        self.link.send_dropped(&self.id, character, reason);
+        self.pass(Msg::Dropped(Dropped {
+            session_id: self.id.to_string(),
+            character_id: character.to_string(),
+            reason: reason as i32,
+        }));
     }
 
     /// The core of another area owns the character now; the gateway goes there and the
@@ -120,7 +172,7 @@ impl Session {
         owner_epoch: i64,
         area: u8,
     ) {
-        self.link.send(Msg::HandedOver(HandedOver {
+        self.pass(Msg::HandedOver(HandedOver {
             session_id: self.id.to_string(),
             character_id: character.to_string(),
             core_grpc_addr,
@@ -137,7 +189,7 @@ impl Session {
         owner_epoch: i64,
         map: MapId,
     ) {
-        self.link.send(Msg::Transferred(Transferred {
+        self.pass(Msg::Transferred(Transferred {
             session_id: self.id.to_string(),
             character_id: character.to_string(),
             core_grpc_addr,

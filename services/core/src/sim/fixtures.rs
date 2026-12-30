@@ -11,6 +11,7 @@ const PORTAL_RETRY_TICKS: u32 = 3 * TICK_HZ;
 
 pub(super) struct Fixture {
     pub position: Vec3,
+    pub yaw: f32,
     pub kind: EntityKind,
 }
 
@@ -39,17 +40,32 @@ impl MapState {
     }
 
     fn place_fixture(&mut self, position: Vec3, yaw: f32, kind: EntityKind) {
+        let area = self.area.as_ref();
+        if area.is_some_and(|area| !area.is_home([position.x, position.z])) {
+            return;
+        }
         let id = self.new_entity_id();
         self.show(id, position, yaw, false);
-        self.fixtures.insert(id, Fixture { position, kind });
+        self.fixtures.insert(
+            id,
+            Fixture {
+                position,
+                yaw,
+                kind,
+            },
+        );
     }
 
     pub(super) fn npc(&self, id: EntityId) -> Option<(&NpcDef, Vec3)> {
-        let fixture = self.fixtures.get(&id)?;
-        let EntityKind::Npc { npc } = &fixture.kind else {
+        let (kind, position) = match self.fixtures.get(&id) {
+            Some(fixture) => (&fixture.kind, fixture.position),
+            // They stand still, so a copy is as good.
+            None => self.ghosts.get(&id)?.fixture()?,
+        };
+        let EntityKind::Npc { npc } = kind else {
             return None;
         };
-        Some((self.data.npcs.get(*npc)?, fixture.position))
+        Some((self.data.npcs.get(*npc)?, position))
     }
 
     /// Finds the players who shall be taken to another map.
@@ -59,7 +75,8 @@ impl MapState {
         }
         for (id, player) in &self.players {
             // Without a client nobody walks, and nobody could be told.
-            if !player.is_active() || player.session.is_none() || self.tick < player.portal_ready {
+            let busy = player.session.is_none() || player.crossing;
+            if !player.is_active() || busy || self.tick < player.portal_ready {
                 continue;
             }
             let at = player.character.position;

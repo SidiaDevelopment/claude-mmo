@@ -6,6 +6,9 @@ use collision::distance;
 use gamedata::{GameData, SkillDef, SkillEffect};
 use protocol::{ActionError, EntityId, GameEvent, SkillId, TradeClosed, Vec3};
 
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
 use super::attributes::Attributes;
 use super::grid::GridEntry;
 use super::map::{ticks, MapState};
@@ -18,6 +21,7 @@ const REGENERATION_TICKS: u32 = 5 * protocol::TICK_HZ;
 
 /// The combat state of a player. Not saved to the database, but it outlives
 /// a short absence (see [`super::timers`]).
+#[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Fighter {
     pub target: Option<EntityId>,
     /// Survives stopping and changing targets, so neither speeds up attacks.
@@ -38,6 +42,14 @@ pub(super) struct Blast {
     due: u32,
     place: Vec3,
     caster: EntityId,
+    skill: SkillId,
+}
+
+/// The same, on its way to another core with its caster.
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct BlastState {
+    due: u32,
+    place: Vec3,
     skill: SkillId,
 }
 
@@ -123,15 +135,15 @@ impl MapState {
             .filter(|p| p.is_active())
             .ok_or(ActionError::WrongState)?;
         let skill = data.skills.get(skill).ok_or(ActionError::UnknownSkill)?;
-        if self.def.safe && skill.effect != SkillEffect::Heal {
+        let at = player.character.position;
+        if self.def.is_safe_at(at.x, at.z) && skill.effect != SkillEffect::Heal {
             return Err(ActionError::SafeZone);
         }
         let target = match skill.effect {
             SkillEffect::Damage | SkillEffect::Blast => {
                 let target = target.ok_or(ActionError::InvalidTarget)?;
                 self.check_target(player_id, target)?;
-                let monster = self.monsters.get(&target);
-                if monster.is_some_and(|m| m.is_returning()) {
+                if self.foe(target).is_some_and(|(_, returning)| returning) {
                     return Err(ActionError::InvalidTarget);
                 }
                 Some(target)
@@ -157,7 +169,7 @@ impl MapState {
         }
         let blast = skill.effect == SkillEffect::Blast;
         let aimed = target.filter(|_| blast);
-        let at = aimed.and_then(|target| Some(self.monsters.get(&target)?.position));
+        let at = aimed.and_then(|target| Some(self.foe(target)?.0));
         self.tell(
             Audience::near(player_id),
             GameEvent::SkillUsed {
@@ -205,13 +217,35 @@ impl MapState {
         }
     }
 
+    /// The blasts of a player who goes to another core.
+    pub(super) fn take_blasts(&mut self, caster: EntityId) -> Vec<BlastState> {
+        let blasts = self.blasts.extract_if(.., |blast| blast.caster == caster);
+        let blasts = blasts.map(
+            |Blast {
+                 due, place, skill, ..
+             }| BlastState { due, place, skill },
+        );
+        blasts.collect()
+    }
+
+    pub(super) fn add_blasts(&mut self, caster: EntityId, blasts: Vec<BlastState>) {
+        let blasts = blasts.into_iter();
+        self.blasts
+            .extend(blasts.map(|BlastState { due, place, skill }| Blast {
+                due,
+                place,
+                caster,
+                skill,
+            }));
+    }
+
     /// Hits every monster this close to a place, except those that cannot be
-    /// hurt because they are on their way home.
+    /// hurt because they are on their way home or in a safe place.
     fn hit_around(&mut self, player_id: EntityId, place: Vec3, radius: f32, skill: &SkillDef) {
         let mut targets = Vec::new();
         self.grid.for_each_within(place, radius, |e| {
-            let monster = self.monsters.get(&e.id);
-            if monster.is_some_and(|m| !m.is_returning()) {
+            let foe = self.foe(e.id).filter(|(_, returning)| !returning);
+            if foe.is_some_and(|(at, _)| !self.def.is_safe_at(at.x, at.z)) {
                 targets.push(e.id);
             }
         });
@@ -273,42 +307,47 @@ impl MapState {
             .get(&player)
             .filter(|p| p.is_active())
             .ok_or(ActionError::WrongState)?;
-        if self.def.safe {
+        let safe = |at: Vec3| self.def.is_safe_at(at.x, at.z);
+        if safe(player.character.position) {
             return Err(ActionError::SafeZone);
         }
-        if self.monsters.contains_key(&target) && player.sees(target) {
-            Ok(target)
-        } else {
-            Err(ActionError::InvalidTarget)
+        match self.foe(target).filter(|_| player.sees(target)) {
+            Some((at, _)) if safe(at) => Err(ActionError::SafeZone),
+            Some(_) => Ok(target),
+            None => Err(ActionError::InvalidTarget),
         }
     }
 
     fn in_range(&self, player: EntityId, monster: EntityId, range: f32) -> bool {
-        match (self.players.get(&player), self.monsters.get(&monster)) {
-            (Some(p), Some(m)) => distance(p.character.position, m.position) <= range,
+        match (self.players.get(&player), self.foe(monster)) {
+            (Some(p), Some((at, _))) => distance(p.character.position, at) <= range,
             _ => false,
         }
     }
 
     pub(super) fn auto_attack(&mut self) {
         let mut hits = Vec::new();
-        for (id, player) in &mut self.players {
-            let Some(target) = player.fighter.target else {
+        let targets = self.players.iter().filter_map(|(id, player)| {
+            let target = player.fighter.target?;
+            let foe = self.foe(target).filter(|_| player.sees(target));
+            Some((*id, target, foe))
+        });
+        let targets: Vec<_> = targets.collect();
+        let rules = &self.data.game.player;
+        for (id, target, foe) in targets {
+            let Some(player) = self.players.get_mut(&id) else {
                 continue;
             };
-            let monster = self
-                .monsters
-                .get(&target)
-                .filter(|_| player.view.binary_search(&target).is_ok());
-            let Some(monster) = monster else {
+            let Some((position, returning)) = foe else {
                 player.fighter.target = None;
                 continue;
             };
-            let rules = &self.data.game.player;
-            let near = distance(player.character.position, monster.position) <= rules.attack_range;
-            if near && !monster.is_returning() && self.tick >= player.fighter.next_attack {
+            let at = player.character.position;
+            let near = distance(at, position) <= rules.attack_range;
+            let safe = [at, position].iter().any(|p| self.def.is_safe_at(p.x, p.z));
+            if near && !safe && !returning && self.tick >= player.fighter.next_attack {
                 player.fighter.next_attack = self.tick + ticks(rules.attack_interval_ms);
-                hits.push((*id, target));
+                hits.push((id, target));
             }
         }
         for (player, target) in hits {
@@ -330,6 +369,39 @@ impl MapState {
         let attack = Attributes::of(&player.character, &self.data).attack;
         let damage = roll_damage(attack, multiplier);
         let character = player.character.id;
+        if self.monsters.contains_key(&monster_id) {
+            self.enter_combat(player_id);
+            self.damage_monster(player_id, character, monster_id, skill, damage);
+        } else if self.foe(monster_id).is_some() {
+            self.enter_combat(player_id);
+            self.strike_ghost(player_id, character, monster_id, skill, damage);
+        }
+    }
+
+    /// A player of another core has hit one of our monsters.
+    pub(super) fn take_strike(
+        &mut self,
+        player_id: EntityId,
+        character: Uuid,
+        monster_id: EntityId,
+        skill: Option<SkillId>,
+        damage: u32,
+    ) {
+        // Much can have happened since.
+        let monster = self.monsters.get(&monster_id);
+        if monster.is_some_and(|m| !m.is_returning()) {
+            self.damage_monster(player_id, character, monster_id, skill, damage);
+        }
+    }
+
+    fn damage_monster(
+        &mut self,
+        player_id: EntityId,
+        character: Uuid,
+        monster_id: EntityId,
+        skill: Option<SkillId>,
+        damage: u32,
+    ) {
         let Some(monster) = self.monsters.get_mut(&monster_id) else {
             return;
         };
@@ -340,7 +412,6 @@ impl MapState {
             monster.chase(player_id);
         }
         let target_hp = monster.hp;
-        self.enter_combat(player_id);
         self.tell(
             Audience::Near([player_id, monster_id]),
             GameEvent::Attack {

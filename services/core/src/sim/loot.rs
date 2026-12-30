@@ -19,10 +19,12 @@ pub(super) struct Drop {
     pub template: ItemId,
     /// The character that may pick it up.
     pub owner: Uuid,
-    position: Vec3,
-    expires: u32,
+    pub position: Vec3,
+    pub expires: u32,
     /// Someone is picking it up. It does not expire meanwhile.
-    reserved: bool,
+    pub reserved: bool,
+    /// How often it was given to another core.
+    pub hop: u32,
 }
 
 impl MapState {
@@ -46,6 +48,7 @@ impl MapState {
                 position,
                 expires: self.tick.saturating_add(lifetime),
                 reserved: false,
+                hop: 0,
             };
             self.drops.insert(id, drop);
         }

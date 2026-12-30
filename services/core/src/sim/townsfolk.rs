@@ -26,6 +26,7 @@ use gamedata::{GameData, MapDef, People, Person, Spot, Stay, TownsfolkConfig};
 use protocol::{ActivityId, EntityId, EntityKind, GameEvent, PersonId, Vec3, TICK_DT, TICK_HZ};
 use worldclock::weather::{Schedule, State as Sky};
 
+use super::border::Area;
 use super::grid::GridEntry;
 use super::map::MapState;
 use super::view::Audience;
@@ -77,6 +78,8 @@ enum State {
 pub(super) struct Townsperson {
     /// None while indoors.
     entity: Option<EntityId>,
+    /// The core of another area takes care of them.
+    elsewhere: bool,
     id: PersonId,
     position: [f32; 2],
     yaw: f32,
@@ -144,11 +147,23 @@ struct Ways<'a> {
 }
 
 impl Townsfolk {
-    pub fn of(map: &MapDef, data: &GameData, collision: &CollisionWorld) -> Self {
+    pub fn of(
+        map: &MapDef,
+        data: &GameData,
+        collision: &CollisionWorld,
+        area: Option<&Area>,
+    ) -> Self {
+        let people = data.people.get(map.id);
+        // An area without anybody needs no streets.
+        let people = people.filter(|people| {
+            let mut persons = people.persons.iter();
+            area.is_none_or(|area| persons.any(|p| area.is_home(residence(people, p))))
+        });
+        let window = area.map_or((map.min, map.max), Area::window);
         Self {
             persons: Vec::new(),
             weather: Schedule::of(&map.scene.look.weather),
-            streets: Streets::of(map, data.people.get(map.id), collision),
+            streets: Streets::of(map, people, collision, window),
         }
     }
 
@@ -159,6 +174,12 @@ impl Townsfolk {
     /// Who and where somebody in the world is.
     pub fn whereabouts(&self, id: EntityId) -> Option<(PersonId, [f32; 2])> {
         self.person(id).map(|p| (p.id, p.position))
+    }
+
+    /// Everybody in the world: who, where, which way and what they do.
+    pub fn shown(&self) -> impl Iterator<Item = (EntityId, [f32; 2], f32, ActivityId)> + '_ {
+        let persons = self.persons.iter();
+        persons.filter_map(|p| Some((p.entity?, p.position, p.yaw, p.doing)))
     }
 
     pub fn entity_of(&self, person: PersonId) -> Option<EntityId> {
@@ -307,7 +328,12 @@ impl MapState {
                 collision: &self.collision,
             };
             let taken = self.townsfolk.taken(index);
-            let settled = Townsperson::settled(&ways, &moment, &taken);
+            let mut settled = Townsperson::settled(&ways, &moment, &taken);
+            let area = self.area.as_ref();
+            if area.is_some_and(|area| !area.is_home(residence(people, person))) {
+                settled.elsewhere = true;
+                (settled.state, settled.place) = (State::Indoors, None);
+            }
             self.townsfolk.persons.push(settled);
             self.show_or_hide(index, [0.0; 2]);
         }
@@ -328,6 +354,14 @@ impl MapState {
         }
         let listeners = self.listeners();
         for (index, person) in people.persons.iter().enumerate() {
+            if self
+                .townsfolk
+                .persons
+                .get(index)
+                .is_none_or(|p| p.elsewhere)
+            {
+                continue;
+            }
             let ways = Ways {
                 people,
                 person,
@@ -411,6 +445,7 @@ impl Townsperson {
     fn settled(ways: &Ways, moment: &Moment, taken: &[[f32; 2]]) -> Self {
         let mut one = Self {
             entity: None,
+            elsewhere: false,
             id: ways.person.id,
             position: [0.0; 2],
             yaw: 0.0,
@@ -941,6 +976,14 @@ impl Ways<'_> {
     }
 }
 
+/// The place that decides which area somebody belongs to: their door, or where their day begins.
+fn residence(people: &People, person: &Person) -> [f32; 2] {
+    let spots = person.day.iter().map(|entry| entry.spot);
+    let mut steps = spots.filter_map(|spot| people.step(person, spot));
+    let home = person.home.or_else(|| steps.next());
+    home.unwrap_or_default()
+}
+
 /// Whether one can stand there, and with dry feet.
 fn is_dry_ground(people: &People, collision: &CollisionWorld, at: [f32; 2]) -> bool {
     let ground = collision.ground_at(at);
@@ -1289,7 +1332,7 @@ mod tests {
             }
             let collision = CollisionWorld::new(&map);
             let mut street = Self {
-                folk: Townsfolk::of(&map, &town.data, &collision),
+                folk: Townsfolk::of(&map, &town.data, &collision, None),
                 collision,
                 config: town.data.game.townsfolk.clone(),
                 people,
