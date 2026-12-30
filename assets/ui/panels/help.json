@@ -706,7 +706,7 @@
             40.0
           ],
           "type": "text",
-          "text": "Walk into a blue portal to reach the next place. Monsters live outside the town.",
+          "text": "Monsters live outside the town. The farther from the gate, the worse they are.",
           "text_size": 15.5,
           "color": "muted",
           "font": "body",

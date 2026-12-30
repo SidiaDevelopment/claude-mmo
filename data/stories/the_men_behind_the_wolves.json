@@ -237,7 +237,7 @@
         460
       ],
       "speaker": "",
-      "text": "They camp at two places in the Meadow, as far from the gate as they could get. And beware of the big grey one. They feed him.",
+      "text": "They camp to the right of the road that goes north, a little way behind the inn. And beware of the big grey one. He has his den farther east, and they feed him.",
       "next": null
     },
     {
@@ -777,7 +777,7 @@
         1880,
         0
       ],
-      "text": "Find the camp of the crew in the Meadow, as far from the gate as one can get.",
+      "text": "Find the camp of the crew. It lies to the right of the road that goes north, a little way behind the inn.",
       "objectives": [
         {
           "kind": "reach",

@@ -545,7 +545,8 @@ fn the_men_behind_the_wolves() {
         p.talk(person("captain")).on().on().choose(1);
         p.hears("Five of them fewer").on().choose(0);
         assert_eq!(p.quest(MEN), (Phase::Active, Some(59)));
-        p.talk(person("captain")).hears("They camp at two places");
+        p.talk(person("captain"))
+            .hears("They camp to the right of the road");
         p.enter("crew_camp").hears("runs to the signal fire");
         assert_eq!(p.quest(MEN), (Phase::Active, Some(61)));
         if greyfang {
@@ -557,7 +558,8 @@ fn the_men_behind_the_wolves() {
         }
         assert_eq!(p.regard("captain"), if greyfang { 10 } else { 0 });
         assert_eq!(p.quest(MEN), (Phase::Active, Some(8)));
-        p.talk(person("captain")).hears("They camp at two places");
+        p.talk(person("captain"))
+            .hears("They camp to the right of the road");
         p.enter("greyfangs_den").hears("a broken chain");
         assert!(p.pass(3).heard.is_empty());
         p.pass(1).hears("A howl");
