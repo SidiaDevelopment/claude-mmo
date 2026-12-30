@@ -2,6 +2,8 @@
 //! component says it covers. When things are moved, the painted ground follows: grass grows
 //! again where one was, and goes where one is. What a person has painted stays.
 
+use std::collections::{BTreeMap, HashMap};
+
 use super::file::Water;
 use super::painted::{of_free, Painted, REACH};
 use super::place::Placed;
@@ -132,25 +134,40 @@ fn to_water(water: &Water, at: [f32; 2]) -> f32 {
     }
 }
 
-/// The painted ground after things were changed. `old` and `new`: only those that are
-/// others now, as they were and as they are. `all`: every thing as it is now. None: nothing
-/// has to be painted.
-pub fn follow<'a>(
-    painted: &Painted,
+/// How far from where a component stands nothing grows because of it, for one of its usual
+/// size.
+pub fn reach(placed: &[Placed]) -> f32 {
+    let from = placed
+        .first()
+        .map_or([0.0; 2], |first| [first.at[0], first.at[2]]);
+    let shapes = placed.iter().flat_map(Placed::bare).map(|o| Shape::of(&o));
+    let far = shapes.map(|shape| {
+        let [x, z] = [0, 1].map(|i| shape.middle[i] - from[i]);
+        (x * x + z * z).sqrt() + shape.radius
+    });
+    far.fold(0.0, f32::max) + REACH
+}
+
+/// What the third colour of the surface becomes after things were changed, for each place of
+/// the grid that is another then. `free`: what it is now. `old` and `new`: only those that
+/// are others now, as they were and as they are. `all`: every thing as it is now, or at least
+/// all that reach to one of the old ones.
+pub fn changes<'a>(
+    grid: &Heightfield,
+    free: impl Fn(usize) -> u8,
     old: impl IntoIterator<Item = &'a Placed>,
     new: impl IntoIterator<Item = &'a Placed>,
     all: impl IntoIterator<Item = &'a Placed>,
     waters: &[Water],
-) -> Option<Painted> {
-    let grid = &painted.ground;
-    let mut pixels: Option<Vec<[u8; 3]>> = None;
+) -> HashMap<usize, u8> {
     let shapes = |placed: &Placed| placed.bare().map(|o| Shape::of(&o)).collect::<Vec<_>>();
+    let mut after = HashMap::new();
     // Where it was the nearest: that is worked out from all of them.
-    let mut again = std::collections::BTreeMap::new();
+    let mut again = BTreeMap::new();
     for shape in old.into_iter().flat_map(shapes) {
         for (index, at) in around(grid, &shape) {
             let away = shape.away(at);
-            if away < REACH && painted.surface.pixels[index][2].abs_diff(of_free(away)) <= CLOSE {
+            if away < REACH && free(index).abs_diff(of_free(away)) <= CLOSE {
                 again.insert(index, at);
             }
         }
@@ -162,7 +179,7 @@ pub fn follow<'a>(
             x = [x[0].min(at[0]), x[1].max(at[0])];
             z = [z[0].min(at[1]), z[1].max(at[1])];
         }
-        let mut free: std::collections::HashMap<usize, f32> = again
+        let mut grown: HashMap<usize, f32> = again
             .iter()
             .map(|(index, at)| {
                 let waters = waters.iter().map(|water| to_water(water, *at));
@@ -176,25 +193,45 @@ pub fn follow<'a>(
                 continue;
             }
             for (index, at) in around(grid, &shape) {
-                if let Some(free) = free.get_mut(&index) {
-                    *free = free.min(shape.away(at));
+                if let Some(grown) = grown.get_mut(&index) {
+                    *grown = grown.min(shape.away(at));
                 }
             }
         }
-        let pixels = pixels.get_or_insert_with(|| painted.surface.pixels.clone());
-        for (index, free) in free {
-            pixels[index][2] = of_free(free);
-        }
+        after.extend(
+            grown
+                .into_iter()
+                .map(|(index, away)| (index, of_free(away))),
+        );
     }
     for shape in new.into_iter().flat_map(shapes) {
-        let pixels = pixels.get_or_insert_with(|| painted.surface.pixels.clone());
         for (index, at) in around(grid, &shape) {
             let away = of_free(shape.away(at));
-            pixels[index][2] = pixels[index][2].min(away);
+            let now = after.entry(index).or_insert_with(|| free(index));
+            *now = away.min(*now);
         }
     }
-    let pixels = pixels.filter(|pixels| *pixels != painted.surface.pixels)?;
+    after.retain(|index, now| free(*index) != *now);
+    after
+}
+
+/// The painted ground after things were changed, see [`changes`]. None: nothing has to be
+/// painted.
+pub fn follow<'a>(
+    painted: &Painted,
+    old: impl IntoIterator<Item = &'a Placed>,
+    new: impl IntoIterator<Item = &'a Placed>,
+    all: impl IntoIterator<Item = &'a Placed>,
+    waters: &[Water],
+) -> Option<Painted> {
+    let free = |index: usize| painted.surface.pixels[index][2];
+    let changes = changes(&painted.ground, free, old, new, all, waters);
+    if changes.is_empty() {
+        return None;
+    }
     let mut after = painted.clone();
-    after.surface.pixels = pixels;
+    for (index, free) in changes {
+        after.surface.pixels[index][2] = free;
+    }
     Some(after)
 }

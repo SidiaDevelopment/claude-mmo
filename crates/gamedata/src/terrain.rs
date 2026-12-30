@@ -10,8 +10,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// Samples along each side of a height field, at most.
-const MAX_SAMPLES: usize = 4096;
+/// Samples along each side of a height field, at most: 2048 m with one each half metre.
+const MAX_SAMPLES: usize = 4097;
 
 /// The rules for all maps, `[terrain]` in game.toml.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -205,8 +205,15 @@ impl Heightfield {
 
     /// The height of the ground.
     pub fn height_at(&self, x: f32, z: f32) -> f32 {
+        self.height_by(x, z, |i, j| self.sample(i, j))
+    }
+
+    /// The same with the samples that somebody else has for this grid.
+    pub fn height_by(&self, x: f32, z: f32, sample: impl Fn(usize, usize) -> f32) -> f32 {
         let Spot { cell, part } = self.spot([x, z]);
-        let [a, b, c, d] = self.corners(cell);
+        let [i, j] = cell;
+        let [a, b, c, d] =
+            [[i, j], [i + 1, j], [i, j + 1], [i + 1, j + 1]].map(|[i, j]| sample(i, j));
         let (near, far) = (mix(a, b, part[0]), mix(c, d, part[0]));
         mix(near, far, part[1])
     }
@@ -295,7 +302,7 @@ fn step(height: f32, range: [f32; 2]) -> u16 {
 }
 
 /// The height that a picture with this range has for it.
-fn rounded(height: f32, range: [f32; 2]) -> f32 {
+pub(crate) fn rounded(height: f32, range: [f32; 2]) -> f32 {
     height_of(step(height, range), range)
 }
 

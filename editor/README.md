@@ -798,9 +798,9 @@ view, the tool and what is chosen are as before.
 
 Save checks **all** maps together, as portals lead from one to another. What
 the server would refuse is refused here too, with the reasons; warnings do not
-stop it. If the ways of the people no longer fit, they are found again first,
-which takes a few seconds and is shown in the line at the bottom. "Show, Ways
-of the people" draws them.
+stop it. If the ways of the people no longer fit, they are found again first.
+All of this is done beside the window, which stays usable; the line at the
+bottom shows what is going on. "Show, Ways of the people" draws them.
 
 Stories name areas, objects, spots and people by a word. As long as a story
 does, that word cannot be changed and the entry not deleted; the editor says
@@ -813,8 +813,12 @@ A map with mistakes in it opens all the same, so that they can be put right.
 Only a file that is no map at all does not.
 
 "New map…" (the "+" of the Project panel) makes a flat meadow with a wood
-around it, in which players can walk at once. To be reached, it needs a portal
-on another map.
+around it, in which players can walk at once. It is up to 2048 m wide, with a
+height of the ground every 0.25, 0.5, 1 or 2 m (at most 4097 along a side). To
+be reached, it needs a portal on another map.
+
+"Show, Server areas" draws the borders and the numbers of the areas into which
+a large map is cut for the server.
 
 ### The days of the people
 

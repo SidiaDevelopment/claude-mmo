@@ -1,7 +1,7 @@
 //! A map as it is shown: what the game would make of it, and its picture. It follows the
 //! changes, and does as little for each as it can.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
@@ -11,14 +11,17 @@ use assets::laps::timed;
 use assets::{Loading, Progress};
 use engine::{Context, Ray, Vec2, Vec3};
 use gamedata::map::file::{MapFile, Thing};
-use gamedata::map::pictures::{Cells, Pictures};
+use gamedata::map::pictures::{Cells, Flat, Pictures};
 use gamedata::map::place::{blockers, place, Blocker, Placed};
+use gamedata::map::Draft;
 use gamedata::{MapDef, Obstacle, People, Portal};
 use scenery::raycast;
 use scenery::scene::{Making, Scenery, SeaClock, Settled, Touched, Workshop};
 
+use super::acts::others;
+use super::camera::FAR;
 use super::doc::Doc;
-use super::store::Store;
+use super::store::{self, Store};
 
 /// How long the window works in one frame for a thread that makes a picture, and for one
 /// that works out what follows from a change.
@@ -28,9 +31,6 @@ const SETTLING: Duration = Duration::from_millis(1);
 /// The hour at sea in pictures of scripts, and how far it goes on in one frame at most.
 const STILL: f64 = 12.0;
 const LONGEST_FRAME: f64 = 0.1;
-
-/// How far a ray is followed over the ground.
-const FAR: f32 = 1500.0;
 
 /// What has to be done so that the picture shows another state of the map.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -45,6 +45,9 @@ pub struct Work {
 impl Work {
     /// `painted`: whether the ground is.
     pub fn between(old: &MapFile, new: &MapFile, painted: bool) -> Self {
+        if std::ptr::eq(old, new) {
+            return Self::default();
+        }
         let (a, b) = (&old.look, &new.look);
         let grown = a.seed != b.seed
             || a.border != b.border
@@ -70,6 +73,9 @@ impl Work {
         }
     }
 }
+
+/// More things than this are quicker placed together than one by one.
+const FEW: usize = 64;
 
 /// Corners of a part of the map.
 type Area = (Vec2, Vec2);
@@ -98,24 +104,20 @@ fn around(at: [f32; 2], radius: f32) -> Area {
 fn beside(store: &Store, old: &MapFile, new: &MapFile) -> Vec<Area> {
     let mut areas = Vec::new();
     let components = &store.base.components;
-    if old.things != new.things {
-        let mut add = |list: &[Thing], others: &[Thing]| {
-            let others: HashMap<u32, &Thing> = others.iter().map(|t| (t.n, t)).collect();
-            let same = |t: &Thing| others.get(&t.n).is_some_and(|other| other.stands_like(t));
-            let changed = list.iter().filter(|t| !same(t));
-            for placed in changed.flat_map(|thing| place(thing, components, None)) {
-                areas.extend(placed.bare().map(|obstacle| match obstacle {
-                    Obstacle::Box {
-                        center,
-                        half_extents: [x, z],
-                        ..
-                    } => around(center, x.hypot(z)),
-                    Obstacle::Cylinder { center, radius, .. } => around(center, radius),
-                }));
-            }
-        };
-        add(&old.things, &new.things);
-        add(&new.things, &old.things);
+    let (was, is) = others(old, new, Thing::stands_like);
+    for placed in was
+        .iter()
+        .chain(&is)
+        .flat_map(|t| place(t, components, None))
+    {
+        areas.extend(placed.bare().map(|obstacle| match obstacle {
+            Obstacle::Box {
+                center,
+                half_extents: [x, z],
+                ..
+            } => around(center, x.hypot(z)),
+            Obstacle::Cylinder { center, radius, .. } => around(center, radius),
+        }));
     }
     if old.walls != new.walls {
         let walls = old.walls.iter().chain(&new.walls);
@@ -140,6 +142,138 @@ fn beside(store: &Store, old: &MapFile, new: &MapFile) -> Vec<Area> {
         areas.extend(portals.map(|portal| around(portal.at, portal.radius)));
     }
     areas
+}
+
+/// Whether two states differ in nothing but their things and what is said about groups, and
+/// nobody and no object belongs to one of the things that are others. Then all else that the
+/// game makes of the map stays as it is.
+fn only_things(old: &MapFile, new: &MapFile) -> bool {
+    if std::ptr::eq(old, new) {
+        return true;
+    }
+    let same = old.id == new.id
+        && old.name == new.name
+        && old.safe == new.safe
+        && (old.min, old.max) == (new.min, new.max)
+        && old.spawn == new.spawn
+        && old.look == new.look
+        && old.terrain == new.terrain
+        && old.waters == new.waters
+        && old.bridges == new.bridges
+        && old.walls == new.walls
+        && old.spawners == new.spawners
+        && old.portals == new.portals
+        && old.npcs == new.npcs
+        && old.areas == new.areas
+        && old.objects == new.objects
+        && old.spots == new.spots
+        && old.people == new.people;
+    if !same {
+        return false;
+    }
+    let objects = new.objects.iter().filter_map(|object| object.of);
+    let spots = new.spots.iter().filter_map(|spot| spot.of);
+    let homes = new.people.iter().filter_map(|p| p.home.as_ref()?.of);
+    let used: HashSet<u32> = objects.chain(spots).chain(homes).collect();
+    let (was, is) = others(old, new, Thing::eq);
+    !was.iter().chain(&is).any(|thing| used.contains(&thing.n))
+}
+
+/// The pictures of the ground in one piece, for the picture of the map. What shows them keeps
+/// those of its last picture, so that there are several to write into by turns: only what
+/// was changed is written.
+struct Sheets {
+    of: Pictures,
+    front: Flat,
+    others: Vec<(Flat, Pictures)>,
+    /// More of them are being made, before a brush needs them.
+    copying: Option<Receiver<(Flat, Pictures)>>,
+}
+
+/// How many there are besides the front one.
+const SHEETS: usize = 2;
+
+impl Sheets {
+    fn new(of: Pictures, front: Flat) -> Self {
+        Self {
+            of,
+            front,
+            others: Vec::new(),
+            copying: None,
+        }
+    }
+
+    /// Nobody but this may have `front` any more, or it is copied. `heights`: whether where
+    /// one walks is another as well.
+    fn turn_to(&mut self, ground: &Pictures, heights: bool) {
+        self.take_copies();
+        let is_ready = |flat: &Flat, of: &Pictures| flat.is_free(of) && flat.is_own(of, heights);
+        if is_ready(&self.front, &self.of) {
+            ground.lay_into(&mut self.front, &self.of);
+            self.of = ground.clone();
+            return;
+        }
+        let ready = self.others.iter().position(|(flat, of)| is_ready(flat, of));
+        let (mut flat, of) = match ready {
+            Some(i) => self.others.swap_remove(i),
+            None => (self.front.clone(), self.of.clone()),
+        };
+        ground.lay_into(&mut flat, &of);
+        let front = std::mem::replace(&mut self.front, flat);
+        let of = std::mem::replace(&mut self.of, ground.clone());
+        // What was read is there anyway.
+        if front.is_own(&of, false) {
+            self.keep((front, of));
+        }
+    }
+
+    fn keep(&mut self, sheet: (Flat, Pictures)) {
+        if self.others.len() == SHEETS {
+            self.others.remove(0);
+        }
+        self.others.push(sheet);
+    }
+
+    fn take_copies(&mut self) {
+        let Some(copying) = &self.copying else {
+            return;
+        };
+        let mut copies = Vec::new();
+        loop {
+            match copying.try_recv() {
+                Ok(copy) => copies.push(copy),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.copying = None;
+                    break;
+                }
+            }
+        }
+        for copy in copies {
+            self.keep(copy);
+        }
+    }
+
+    /// A brush was taken: soon they are written into. `heights`: also those where one walks.
+    fn prepare(&mut self, heights: bool) {
+        self.take_copies();
+        let others = self.others.iter().map(|(flat, of)| (flat, of));
+        let all = others.chain([(&self.front, &self.of)]);
+        let own = all.filter(|(flat, of)| flat.is_own(of, heights)).count();
+        if self.copying.is_some() || own >= SHEETS {
+            return;
+        }
+        let (give, take) = channel();
+        let (flat, of) = (self.front.clone(), self.of.clone());
+        std::thread::spawn(move || {
+            for _ in 0..SHEETS {
+                if give.send((flat.copied(heights), of.clone())).is_err() {
+                    return;
+                }
+            }
+        });
+        self.copying = Some(take);
+    }
 }
 
 /// The picture of a map that a thread is making.
@@ -173,9 +307,15 @@ pub struct Stage {
     pub blockers: Vec<Blocker>,
     /// Where the parts of a thing are among all that is placed.
     parts: HashMap<u32, (usize, usize)>,
+    sheets: Sheets,
     /// Only the things, the ground and the look are those of now if not; the rest follows
     /// when it is worked out.
     exact: bool,
+    /// Only the lists of what blocks still have to be made for that: nothing else follows
+    /// from what was changed.
+    nearly: bool,
+    /// `def` is what the game makes of the map, or of an earlier state of it.
+    sound: bool,
     defining: Option<Defining>,
     scenery: Option<Scenery>,
     building: Option<Building>,
@@ -210,24 +350,19 @@ pub struct Hit {
     pub distance: f32,
 }
 
-type Made = (
-    MapDef,
-    Option<People>,
-    Vec<Blocker>,
-    HashMap<u32, (usize, usize)>,
-);
+struct Made {
+    def: MapDef,
+    people: Option<People>,
+    blockers: Vec<Blocker>,
+    parts: HashMap<u32, (usize, usize)>,
+    flat: Flat,
+}
 
 /// Works out on a thread what the game would make of a map. `ghost`: something that is only
-/// held over it.
-fn define(store: &Store, doc: &Doc, ghost: Option<&Thing>) -> Defining {
-    let mut map = (*doc.map).clone();
-    if let Some(ghost) = ghost {
-        let n = map.next;
-        map.next += 1;
-        map.things.push(Thing { n, ..ghost.clone() });
-    }
+/// held over it. `flat`: the ground of the map in one piece, if that is there.
+fn define(store: &Store, doc: &Doc, ghost: Option<&Thing>, flat: Option<Flat>) -> Defining {
     // Where the portals lead is known only with all maps.
-    let portals = map.portals.iter().filter_map(|portal| {
+    let portals = doc.map.portals.iter().filter_map(|portal| {
         let target = &store.docs[store.by_key(&portal.map)?].map;
         Some(Portal {
             name: portal.name.clone(),
@@ -238,15 +373,30 @@ fn define(store: &Store, doc: &Doc, ghost: Option<&Thing>) -> Defining {
         })
     });
     let portals: Vec<Portal> = portals.collect();
-    let alone = store.alone(doc, &map);
+    let (base, state, held) = (store.base.clone(), doc.state(), ghost.cloned());
     let (give, made) = channel();
     std::thread::spawn(move || {
-        let made = alone.define().map(|(mut def, people)| {
+        let mut map = (*state.map).clone();
+        if let Some(ghost) = held {
+            let n = map.next;
+            map.next += 1;
+            map.things.push(Thing { n, ..ghost });
+        }
+        let flat = flat.unwrap_or_else(|| state.ground.flat());
+        let mut draft = Draft::new(map);
+        draft.ways = state.ways.as_deref().cloned();
+        (draft.terrain, draft.painted) = (flat.terrain.clone(), flat.painted.clone());
+        let made = store::define(&base, draft).map(|(mut def, people)| {
             def.portal = portals;
             let things = &def.scene.things;
-            let blockers = blockers(things, &map.walls, map.min, map.max);
-            let parts = parts(things);
-            (def, people, blockers, parts)
+            let blockers = blockers(things, &state.map.walls, def.min, def.max);
+            Made {
+                parts: parts(things),
+                blockers,
+                def,
+                people,
+                flat,
+            }
         });
         // Nobody waits for it any more if the map was changed meanwhile.
         let _ = give.send(made);
@@ -281,7 +431,7 @@ impl Defining {
 
 impl Coming {
     pub fn new(store: &Store, doc: &Doc) -> Self {
-        Self(define(store, doc, None))
+        Self(define(store, doc, None, None))
     }
 
     pub fn is_of(&self, doc: &Doc) -> bool {
@@ -305,8 +455,18 @@ fn parts(things: &[Placed]) -> HashMap<u32, (usize, usize)> {
 }
 
 impl Stage {
-    fn new(from: &Defining, (def, people, blockers, parts): Made) -> Self {
+    fn new(from: &Defining, made: Made) -> Self {
+        let Made {
+            def,
+            people,
+            blockers,
+            parts,
+            flat,
+        } = made;
         Self {
+            sheets: Sheets::new(from.ground.clone(), flat),
+            nearly: false,
+            sound: true,
             of: from.of.clone(),
             ground: from.ground.clone(),
             ghost: None,
@@ -370,12 +530,26 @@ impl Stage {
         if same && self.exact || self.defining.is_some() {
             return;
         }
-        if !same && self.follow_things(store, doc, ghost) {
-            self.go_to(doc, ghost);
+        if !same {
+            let nearly =
+                self.sound && (self.exact || self.nearly) && only_things(&self.of, &doc.map);
+            let follows = timed("follow", || self.follow_things(store, doc, ghost));
+            if follows {
+                self.go_to(doc, ghost);
+            }
             self.exact = false;
+            self.nearly = follows && nearly;
         }
-        if resting {
-            self.defining = Some(define(store, doc, ghost));
+        if !resting {
+            return;
+        }
+        if self.nearly {
+            timed("blocks", || self.block());
+            self.be_exact(store, doc);
+        } else {
+            let flat = self.sheets.of.is(&doc.ground);
+            let flat = flat.then(|| self.sheets.front.clone());
+            self.defining = Some(define(store, doc, ghost, flat));
         }
     }
 
@@ -387,14 +561,22 @@ impl Stage {
 
     /// `made`: None if the game could make nothing of it. Then what was known stays.
     fn take(&mut self, store: &Store, doc: &Doc, ghost: Option<&Thing>, made: Option<Made>) {
-        if let Some((def, people, blockers, parts)) = made {
-            self.def = def;
-            self.people = people;
-            self.blockers = blockers;
-            self.parts = parts;
+        self.sound = made.is_some();
+        if let Some(made) = made {
+            self.def = made.def;
+            self.people = made.people;
+            self.blockers = made.blockers;
+            self.parts = made.parts;
+            if !self.sheets.of.is(&doc.ground) {
+                self.sheets = Sheets::new(doc.ground.clone(), made.flat);
+            }
         }
         self.go_to(doc, ghost);
-        self.exact = true;
+        self.be_exact(store, doc);
+    }
+
+    fn be_exact(&mut self, store: &Store, doc: &Doc) {
+        (self.exact, self.nearly) = (true, false);
         if !Arc::ptr_eq(&self.grown, &doc.map) {
             let beside = timed("beside", || beside(store, &self.grown, &doc.map));
             self.grass.extend(beside);
@@ -402,11 +584,26 @@ impl Stage {
         }
     }
 
+    /// What blocks, in the lists that the game has of it.
+    fn block(&mut self) {
+        let hard = || self.blockers.iter().filter(|blocker| !blocker.soft);
+        let soft = self.blockers.iter().filter(|blocker| blocker.soft);
+        self.def.obstacle = hard().map(|b| b.obstacle.clone()).collect();
+        let scene = Arc::make_mut(&mut self.def.scene);
+        scene.hard_of = hard().map(|b| b.thing).collect();
+        scene.soft = soft.map(|b| b.obstacle.clone()).collect();
+    }
+
+    /// A brush was taken. `heights`: one that shapes the ground.
+    pub fn expect_brush(&mut self, heights: bool) {
+        self.sheets.prepare(heights);
+    }
+
     /// Places only the things that are others now: quick enough for every picture of a drag.
     /// False: more than that has changed.
     fn follow_things(&mut self, store: &Store, doc: &Doc, ghost: Option<&Thing>) -> bool {
         let map = &*doc.map;
-        let work = Work::between(&self.of, map, doc.ground.painted.is_some());
+        let work = Work::between(&self.of, map, doc.ground.is_painted());
         let changes = self.ground.changes(&doc.ground);
         if work.all || changes.all {
             return false;
@@ -415,15 +612,21 @@ impl Stage {
             let scene = Arc::make_mut(&mut self.def.scene);
             scene.look.clone_from(&map.look);
         }
-        if !changes.is_empty() {
-            self.def.terrain.clone_from(&doc.ground.terrain);
-            Arc::make_mut(&mut self.def.scene)
-                .painted
-                .clone_from(&doc.ground.painted);
+        if !self.sheets.of.is(&doc.ground) {
+            // Given back first, so that they can be written into.
+            let scene = Arc::make_mut(&mut self.def.scene);
+            (self.def.terrain, scene.painted) = (None, None);
+            timed("sheets", || {
+                let heights = changes.heights.is_some();
+                self.sheets.turn_to(&doc.ground, heights);
+            });
+            self.def.terrain.clone_from(&self.sheets.front.terrain);
+            scene.painted.clone_from(&self.sheets.front.painted);
         }
         let shaped = area(changes.heights, &doc.ground);
         let same_walls = self.of.walls == map.walls;
-        if !work.things && same_walls && shaped.is_none() && self.ghost.as_ref() == ghost {
+        let same_ghost = self.ghost.as_ref() == ghost && self.of.next == map.next;
+        if !work.things && same_walls && shaped.is_none() && same_ghost {
             return true;
         }
         let stands_there = |thing: &Thing| {
@@ -432,28 +635,84 @@ impl Stage {
                 at.cmpge(low - STANDS).all() && at.cmple(high + STANDS).all()
             })
         };
+        let of = self.of.clone();
+        if self.ghost.is_some() {
+            self.put(of.next, Vec::new());
+        }
         let terrain = self.def.terrain.clone();
         let components = &store.base.components;
-        let before: HashMap<u32, &Thing> = self.of.things.iter().map(|t| (t.n, t)).collect();
-        let mut things = Vec::with_capacity(self.def.scene.things.len() + 4);
-        for thing in &map.things {
-            if before.get(&thing.n) == Some(&thing) && !stands_there(thing) {
-                things.extend_from_slice(self.placed(thing.n));
-            } else {
-                things.extend(place(thing, components, terrain.as_deref()));
+        let (old, mut new) = others(&of, map, Thing::eq);
+        if shaped.is_some() {
+            let known: HashSet<u32> = new.iter().map(|thing| thing.n).collect();
+            let there = map.things.iter().filter(|t| stands_there(t));
+            new.extend(there.filter(|t| !known.contains(&t.n)));
+        }
+        let is_in_place = same_walls
+            && old.len() + new.len() < FEW
+            && of.things.len() == map.things.len()
+            && of.things.iter().zip(&map.things).all(|(a, b)| a.n == b.n);
+        if is_in_place {
+            for thing in new {
+                self.put(thing.n, place(thing, components, terrain.as_deref()));
             }
+        } else {
+            let others: HashSet<u32> = new.iter().map(|thing| thing.n).collect();
+            let mut things = Vec::with_capacity(self.def.scene.things.len() + 4);
+            for thing in &map.things {
+                if others.contains(&thing.n) {
+                    things.extend(place(thing, components, terrain.as_deref()));
+                } else {
+                    things.extend_from_slice(self.placed(thing.n));
+                }
+            }
+            self.blockers = blockers(&things, &map.walls, map.min, map.max);
+            self.parts = parts(&things);
+            Arc::make_mut(&mut self.def.scene).things = things;
         }
         if let Some(ghost) = ghost {
             let ghost = Thing {
                 n: map.next,
                 ..ghost.clone()
             };
-            things.extend(place(&ghost, components, terrain.as_deref()));
+            self.put(ghost.n, place(&ghost, components, terrain.as_deref()));
         }
-        self.blockers = blockers(&things, &map.walls, map.min, map.max);
-        self.parts = parts(&things);
-        Arc::make_mut(&mut self.def.scene).things = things;
         true
+    }
+
+    /// Another state of one thing. It comes after all others if it was not there.
+    fn put(&mut self, n: u32, placed: Vec<Placed>) {
+        let blocks = blockers(&placed, &[], self.of.min, self.of.max);
+        let is_of = |blocker: &Blocker| blocker.thing == Some(n);
+        // Walls come last.
+        let first = self.blockers.iter().position(is_of).or_else(|| {
+            let is_wall = |blocker: &Blocker| blocker.thing.is_none();
+            self.blockers.iter().position(is_wall)
+        });
+        let first = first.unwrap_or(self.blockers.len());
+        let count = self.blockers[first..]
+            .iter()
+            .take_while(|b| is_of(b))
+            .count();
+        let is_new = count == 0 && !blocks.is_empty();
+        self.blockers.splice(first..first + count, blocks);
+        let things = &mut Arc::make_mut(&mut self.def.scene).things;
+        let end = (things.len(), things.len());
+        let (from, to) = self.parts.get(&n).copied().unwrap_or(end);
+        let (was, is) = (to - from, placed.len());
+        things.splice(from..to, placed);
+        if to == end.0 {
+            // Nothing comes after it.
+            self.parts.insert(n, (from, from + is));
+        } else if was != is {
+            self.parts = parts(things);
+        }
+        if is == 0 {
+            self.parts.remove(&n);
+        }
+        if is_new && to != end.0 {
+            // It did not block before: where it comes among the others is not known.
+            self.blockers = blockers(&*things, &self.of.walls, self.of.min, self.of.max);
+        }
     }
 
     /// Whether all of this is about this state, down to what blocks.
@@ -476,7 +735,7 @@ impl Stage {
     /// Whether so much has changed that the picture has to be made again.
     fn is_other(&self) -> bool {
         self.drawn_ground.changes(&self.ground).all
-            || Work::between(&self.drawn, &self.of, self.ground.painted.is_some()).all
+            || Work::between(&self.drawn, &self.of, self.ground.is_painted()).all
     }
 
     /// Makes all of the picture again. The one that is there is shown until then.
@@ -554,7 +813,7 @@ impl Stage {
     /// Nothing here takes long: what does is done by threads, which only ask for what goes
     /// to the graphics card.
     pub fn show(&mut self, ctx: &Context, workshop: &mut Workshop, resting: bool) {
-        let painted = self.ground.painted.is_some();
+        let painted = self.ground.is_painted();
         if self.go_on(ctx, workshop) {
             let old = self.building.as_ref().is_some_and(|building| {
                 building.ground.changes(&self.ground).all
@@ -605,7 +864,7 @@ impl Stage {
             self.drawn_ground.clone()
         };
         let changes = self.drawn_ground.changes(&ground);
-        let mut work = Work::between(&self.drawn, &self.of, self.ground.painted.is_some());
+        let mut work = Work::between(&self.drawn, &self.of, self.ground.is_painted());
         let mut touched = Touched {
             heights: area(changes.heights, &ground),
             cover: area(changes.cover, &ground),
@@ -689,13 +948,18 @@ impl Stage {
             .filter(|scenery| !scenery.things().is_empty())
     }
 
+    #[cfg(test)]
+    pub fn parts_in_order(&self) -> std::collections::BTreeMap<u32, (usize, usize)> {
+        self.parts.clone().into_iter().collect()
+    }
+
     pub fn placed(&self, n: u32) -> &[Placed] {
         let (from, to) = self.parts.get(&n).copied().unwrap_or_default();
         &self.def.scene.things[from..to]
     }
 
     pub fn height(&self, x: f32, z: f32) -> f32 {
-        gamedata::map::place::ground(self.def.terrain.as_deref(), [x, z])
+        self.ground.height_at(x, z)
     }
 
     pub fn on(&self, at: [f32; 2]) -> Vec3 {

@@ -562,3 +562,27 @@ fn the_server_lets_one_walk_the_same_way() {
     );
     assert_eq!(farthest, 0.0);
 }
+
+#[test]
+fn on_a_large_map_what_blocks_is_worked_out_on_the_way() {
+    let mut window = Window::new("walk-large", "town");
+    window.maps.make_map(&fresh::Wish {
+        name: "Far".to_owned(),
+        key: "far".to_owned(),
+        side: 1024.0,
+        spacing: 1.0,
+    });
+    window.wait(2);
+    assert_eq!(window.maps.open, "far");
+    // Farther away than what is known at the beginning.
+    let wall = [0.0, 200.0];
+    let well = window.component("well");
+    let new = acts::instance(&window.maps.store, well, wall, 0.0).unwrap();
+    window.maps.place(new);
+    window.wait(2);
+    window.walk_from([0.0, 0.0], [0.0, 1.0]);
+    window.ahead(1200);
+    let at = window.stands();
+    assert!((190.0..wall[1]).contains(&at[1]), "{at:?}");
+    assert!(matches!(window.walk().touched, Some(Touch::Obstacle(_))));
+}

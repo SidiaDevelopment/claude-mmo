@@ -82,6 +82,26 @@ the town 5 ms.
 **Fix:** `Stage::change` does the ground in one picture and what stands and grows on it
 in the next. Painting takes about 14 ms a picture and shaping 17 ms.
 
+### Editing a very large map is slow
+
+**Cause:** anything that copies or compares a whole ground picture (3073 x 3073 for
+1536 m) or a whole list of things (22 000) in a frame. Before this was changed a frame of
+painting took 130 ms and one of shaping 270 ms, without the scene.
+**Fix:** the ground of a document (`Pictures`) is a base and tiles of 64 x 64 that are
+copied when they are written to, so a snapshot costs nothing and a change is found by
+pointers. Undo keeps only the things that differ. `Stage` still needs the ground as whole
+pictures for the scenery: `Sheets` makes the copies on a thread when a brush is taken in
+hand and then only writes the touched rectangle. That costs about 300 MB.
+
+### A measurement of the editor contradicts the last one
+
+**Cause:** two versions of the program that differ in more than was meant. Checking and
+opening a large map depends almost only on whether `ways::around_people` is in it (2 s
+instead of 2 minutes, and 0.3 s instead of 5 s), far more than on the editor. Also two
+source folders that share a target directory overwrite each other's test program.
+**Fix:** `mmo_editor-*.exe --list` shows which tests, and so which source, it was built
+from. Measure old and new in turn, twice, and note the number of `rustc` processes.
+
 ### Does the scene follow a change completely?
 
 Take the picture twice, the second time with the step `again` after the change,
@@ -178,3 +198,10 @@ marks; `main.rs` has one arm for each in `panels()`.
 
 They are made once and kept in `.editor/components`, which is not checked in.
 Delete the folder if one looks out of date.
+
+### Measure the editor on a large map
+
+`MMO_PACE=FOLDER cargo test --release -p editor pace -- --ignored --nocapture` (see
+`maps/tests/pace.rs`) opens the map `world` of a **copy** of `data`, paints, shapes, moves,
+undoes, saves and walks, and says how long the window was held up. It saves into FOLDER.
+It has no graphics: what the scenery does with a change is not in the numbers.
