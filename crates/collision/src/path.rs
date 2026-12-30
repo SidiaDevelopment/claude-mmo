@@ -133,16 +133,17 @@ impl NavGrid {
         (index as i32 % self.columns, index as i32 / self.columns)
     }
 
-    /// Goes from cell to linked cell. `enter`: whether to go on from there.
-    fn flood(&self, mut next: Vec<usize>, mut enter: impl FnMut(usize) -> bool) {
+    /// Goes from cell to linked cell. `enter`: whether to go on from there, that is, whether
+    /// it is the first time. Asked before a cell is put aside, so that none waits twice: a
+    /// large map would need gigabytes otherwise.
+    fn flood(&self, start: Option<usize>, mut enter: impl FnMut(usize) -> bool) {
+        let mut next: Vec<usize> = start.into_iter().filter(|cell| enter(*cell)).collect();
         while let Some(cell) = next.pop() {
-            if !enter(cell) {
-                continue;
-            }
             let (x, z) = self.coords(cell);
             let beside = NEIGHBOURS.iter().enumerate();
             let linked = beside.filter(|(n, _)| self.links[cell] & (1 << n) != 0);
-            next.extend(linked.filter_map(|(_, (dx, dz))| self.index(x + dx, z + dz)));
+            let linked = linked.filter_map(|(_, (dx, dz))| self.index(x + dx, z + dz));
+            next.extend(linked.filter(|cell| enter(*cell)));
         }
     }
 
@@ -184,9 +185,7 @@ impl Region {
         let grid = NavGrid::with_cell(map, collision, radius, Self::CELL, whole);
         let mut reached = vec![false; grid.links.len()];
         let start = grid.cell_near(start, collision, radius);
-        grid.flood(start.into_iter().collect(), |cell| {
-            !std::mem::replace(&mut reached[cell], true)
-        });
+        grid.flood(start, |cell| !std::mem::replace(&mut reached[cell], true));
         Self { grid, reached }
     }
 
@@ -209,7 +208,7 @@ impl Region {
             }
             last += 1;
             let mut size = 0usize;
-            grid.flood(vec![cell], |cell| {
+            grid.flood(Some(cell), |cell| {
                 let new = parts[cell] == 0;
                 if new {
                     parts[cell] = last;

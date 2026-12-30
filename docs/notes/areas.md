@@ -26,6 +26,12 @@ only with a delay.
 Something that goes there and back takes about 7 ticks at worst: wait for
 10 before you look for the result.
 
+### "memory allocation of 2147483648 bytes failed" in a test with the real data
+
+**Cause:** the data has the map `world`, and a core that runs it in one piece
+looks at 38 million cells. Thirty tests at once do not fit into memory.
+**Fix:** `data.maps.retain(..)` the maps that the test is about.
+
 ### A character is written by nobody after a hand-over in a test
 
 **Cause:** `common::timings()` saves once an hour. The realm sets five
