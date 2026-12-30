@@ -28,6 +28,7 @@ If an entry turns out to be wrong or out of date, correct or delete it.
 | [windows-shell.md](windows-shell.md) | Git Bash, PowerShell and Python on this machine |
 | [engine.md](engine.md) | the engine and egui |
 | [editor.md](editor.md) | the editor: looking at it without a window, its tests |
+| [maps.md](maps.md) | map files, the generated large map, its tests |
 | [assets-and-import.md](assets-and-import.md) | pictures, models, sounds and how they are imported |
 
 A new area gets a new page and a line in this table.

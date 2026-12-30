@@ -158,6 +158,9 @@ pub struct Area {
     pub key: String,
     pub name: String,
     pub shape: Shape,
+    /// No fighting in it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub safe: bool,
 }
 
 /// Something that players can use. It stands at a place of its own or is a thing.

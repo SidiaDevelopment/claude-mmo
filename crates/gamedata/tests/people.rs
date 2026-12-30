@@ -20,7 +20,7 @@ fn stay(people: &People, key: &str) -> Stay {
 #[test]
 fn the_town_has_its_people_and_the_meadow_none() {
     let data = GameData::load(repository_data()).unwrap();
-    assert_eq!(data.maps.len(), 2);
+    assert_eq!(data.maps.len(), 3);
     assert!(!data.people.contains(data.maps["meadow"].id));
     let town = &data.people["town"];
     let count = |kind| town.persons.iter().filter(|p| p.kind == kind).count();
@@ -207,7 +207,7 @@ fn without_a_direct_way_one_goes_over_other_spots() {
 #[test]
 fn speeds_and_pauses_are_checked() {
     let folder = Folder::new("settings");
-    let game = std::fs::read_to_string(repository_data().join("game.toml")).unwrap();
+    let game = std::fs::read_to_string(folder.0.join("game.toml")).unwrap();
     for (old, new) in [
         ("walk_speed = 1.3", "walk_speed = 0.0"),
         ("cat_speed = 0.9", "cat_speed = nan"),

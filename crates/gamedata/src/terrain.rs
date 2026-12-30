@@ -151,6 +151,29 @@ impl Heightfield {
         &mut self.heights
     }
 
+    /// Only what is needed for this rectangle, on the same places of the grid, and which
+    /// of the columns and rows those are: the first and the last.
+    pub(crate) fn part(&self, min: [f32; 2], max: [f32; 2]) -> (Self, [[usize; 2]; 2]) {
+        let place = |at: f32, i: usize| ((at - self.min[i]) / self.cell[i]).max(0.0);
+        let first = [0, 1].map(|i| (place(min[i], i).floor() as usize).min(self.size[i] - 2));
+        let last = [0, 1].map(|i| {
+            let last = place(max[i], i).ceil() as usize;
+            last.clamp(first[i] + 1, self.size[i] - 1)
+        });
+        let rows = (first[1]..=last[1]).flat_map(|j| {
+            let row = j * self.size[0];
+            self.heights[row + first[0]..=row + last[0]].iter()
+        });
+        let part = Self {
+            min: self.position(first[0], first[1]),
+            max: self.position(last[0], last[1]),
+            cell: self.cell,
+            size: [0, 1].map(|i| last[i] + 1 - first[i]),
+            heights: rows.copied().collect(),
+        };
+        (part, [first, last])
+    }
+
     /// The rectangle with samples: [x, z] of its corners.
     pub fn bounds(&self) -> ([f32; 2], [f32; 2]) {
         (self.min, self.max)
@@ -307,6 +330,16 @@ impl Terrain {
             water_level,
             max_slope: tangent(rules.max_slope_degrees),
             wading_depth: rules.wading_depth,
+        }
+    }
+
+    /// Only what is needed for this rectangle.
+    pub(crate) fn part(&self, min: [f32; 2], max: [f32; 2]) -> Self {
+        Self {
+            heights: self.heights.part(min, max).0,
+            water_level: self.water_level,
+            max_slope: self.max_slope,
+            wading_depth: self.wading_depth,
         }
     }
 

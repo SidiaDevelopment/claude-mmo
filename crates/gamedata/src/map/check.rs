@@ -88,6 +88,8 @@ pub(super) fn map(file: &MapFile, map: &MapDef, report: &mut Report) {
             add("needs a place inside the map, a radius and a count above 0");
         } else if !on_ground(spawner.at) {
             add(NO_GROUND);
+        } else if map.is_safe_at(spawner.at[0], spawner.at[1]) && !file.safe {
+            add("it is in a safe area");
         }
     }
     for (i, npc) in file.npcs.iter().enumerate() {
@@ -204,11 +206,29 @@ fn overlaps(file: &MapFile, map: &MapDef, report: &mut Report) {
         .collect();
     let group = |n: &u32| groups.get(n).copied().flatten();
     let mut known = std::collections::BTreeSet::new();
-    for (i, (a, first)) in solids.iter().enumerate() {
-        for (b, second) in solids.iter().skip(i + 1) {
-            let together = a == b || group(a).is_some_and(|g| group(b) == Some(g));
-            if !together && first.depth_in(second) > DEEP {
-                known.insert((*a.min(b), *a.max(b)));
+    // Only those that share a square of the ground: a large map has tens of thousands.
+    const SQUARE: f32 = 8.0;
+    let mut squares = std::collections::HashMap::<[i32; 2], Vec<usize>>::new();
+    for (i, (_, outline)) in solids.iter().enumerate() {
+        let far = outline.farthest();
+        let [from, to] = [-far, far].map(|by| {
+            let corner = outline.center.map(|v| (v + by) / SQUARE);
+            corner.map(|v| v.floor() as i32)
+        });
+        for x in from[0]..=to[0] {
+            for z in from[1]..=to[1] {
+                squares.entry([x, z]).or_default().push(i);
+            }
+        }
+    }
+    for among in squares.values() {
+        for (k, first) in among.iter().enumerate() {
+            for second in among.iter().skip(k + 1) {
+                let ((a, first), (b, second)) = (&solids[*first], &solids[*second]);
+                let together = a == b || group(a).is_some_and(|g| group(b) == Some(g));
+                if !together && first.depth_in(second) > DEEP {
+                    known.insert((*a.min(b), *a.max(b)));
+                }
             }
         }
     }
@@ -260,6 +280,11 @@ impl Outline {
     fn axes(&self) -> [[f32; 2]; 2] {
         let (sin, cos) = self.turn;
         [[cos, -sin], [sin, cos]]
+    }
+
+    /// No part of it is farther from its middle.
+    fn farthest(&self) -> f32 {
+        (self.half[0] * self.half[0] + self.half[1] * self.half[1]).sqrt() + self.radius
     }
 
     /// How far it reaches along a direction, from its middle.
